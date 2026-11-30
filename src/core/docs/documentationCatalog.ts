@@ -142,8 +142,7 @@ export const SBC_GUIDELINES_DOCS: StandardDocSection[] = [
   {
     code: 'SBC • Formato Oficial de Simpósios',
     title: 'Sociedade Brasileira de Computação (Artigos Completos e Resumidos)',
-    summary:
-      'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
+    summary: 'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
     rulesApplied: [
       'Margens oficiais SBC: superior 3,5 cm, laterais 3,0 cm e inferior 2,5 cm em coluna única (12 pt, entrelinha simples).',
       'Cabeçalho direto na página 1 com título, autores, afiliação institucional e blocos bilíngues (Resumo e Abstract).',
@@ -253,11 +252,23 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         id: 'referencias-doi',
         badge: 'Referências',
         title: 'Cadastro Automático por DOI, ISBN e BibTeX (.bib)',
-        summary:
-          'Central universal de referências integrada ao editor e às chamadas normativas.',
+        summary: 'Central universal de referências integrada ao editor e às chamadas normativas.',
         bullets: [
           'Informe um DOI para preencher título, autores, periódico e ano automaticamente via CrossRef.',
           'Importe lotes completos de arquivos .bib ou escolha entre 5 estilos de chamada: (SILVA, 2023), (Silva, 2023), numérico [1], sobrescrito ¹ e APA.',
+        ],
+      },
+      {
+        id: 'minha-jornada-conquistas',
+        badge: 'Motivação',
+        title: 'Minha Jornada, Sequência de Dias e Cartões de Conquista',
+        summary:
+          'Acompanhe a evolução do trabalho com conquistas automáticas, sequência diária de escrita e linha do tempo privada.',
+        bullets: [
+          'Dia ativo: escrever ao menos 50 palavras líquidas no dia local (somando todos os seus projetos) mantém e amplia sua sequência diária, sincronizada entre aparelhos via Google Drive.',
+          'Minha Jornada reúne em ordem cronológica a criação do projeto, conquistas desbloqueadas, marcos e exportações de PDF — 100% privado, sem ranking nem perfil público.',
+          'Gere cartões comemorativos em PNG (1:1 para Feed/LinkedIn e 9:16 para Stories) direto no navegador; o título do trabalho só entra se você marcar a opção explícita.',
+          'Prefere foco absoluto? Desligue ou religue "Mostrar conquistas e sequência" a qualquer momento nas Configurações da Conta sem perder seu histórico.',
         ],
       },
     ],
@@ -383,8 +394,7 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         id: 'como-contribuir-resumo',
         badge: 'Open Source',
         title: 'Repositório Oficial, Issues e Guia de Contribuição',
-        summary:
-          'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
+        summary: 'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
         bullets: [
           'Código-fonte completo disponível no GitHub (React 19, TypeScript 6, Vite 8, Typst WASM).',
           'Abra Issues para relatar bugs de diagramação ou sugerir normas institucionais e templates do Typst Universe.',
