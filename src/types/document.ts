@@ -250,6 +250,35 @@ export interface SidebarConfig {
   hiddenFieldIds?: string[];
 }
 
+export interface UnlockedAchievementRecord {
+  id: string;
+  unlockedAt: string;
+}
+
+export interface ProjectPdfExportEvent {
+  id: string;
+  exportedAt: string;
+  wordCount: number;
+}
+
+export interface ProjectMilestoneEvent {
+  id: string;
+  title: string;
+  dueDate?: string;
+  completedAt?: string;
+}
+
+export interface ProjectJourneyData {
+  createdAt: string;
+  /** IDs das referências iniciais do template para distinguir referências adicionadas pelo autor. */
+  baselineReferenceIds?: string[];
+  /** Contagem inicial de palavras na criação/importação do projeto. */
+  baselineWordsCount?: number;
+  unlockedAchievements: Record<string, UnlockedAchievementRecord>;
+  pdfExports: ProjectPdfExportEvent[];
+  milestones?: ProjectMilestoneEvent[];
+}
+
 /**
  * Estado da lixeira de um projeto em relação ao Google Drive:
  * - `pending-trash`: está na lixeira local, mas o Drive ainda não confirmou o envio à lixeira.
@@ -287,6 +316,7 @@ export interface DocumentProject {
   templateType?: ProjectTemplateType;
   templateConfig?: TemplateConfig;
   sidebarConfig?: SidebarConfig;
+  journey?: ProjectJourneyData;
   metadata: DocumentMetadata;
   blocks: Block[];
   references: AcademicReference[];

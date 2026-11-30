@@ -3,7 +3,13 @@
 // Arquitetura Local-First sem Conflito (Zero Fricção)
 // =====================================================================
 
-import { Block, DocumentProject, AcademicReference, DocumentMetadata } from '@/types/document';
+import {
+  Block,
+  DocumentProject,
+  AcademicReference,
+  DocumentMetadata,
+  ProjectJourneyData,
+} from '@/types/document';
 import { stripHtmlTags } from '@/core/transpiler/escape';
 
 export interface MergeResult {
@@ -192,6 +198,49 @@ export function mergeMetadata(local: DocumentMetadata, remote: DocumentMetadata)
   };
 }
 
+function mergeProjectJourney(
+  local?: ProjectJourneyData,
+  remote?: ProjectJourneyData,
+): ProjectJourneyData | undefined {
+  if (!local && !remote) return undefined;
+  if (local && !remote) return local;
+  if (!local && remote) return remote;
+  if (!local || !remote) return undefined;
+
+  const unlockedAchievements = { ...remote.unlockedAchievements };
+  for (const [id, rec] of Object.entries(local.unlockedAchievements)) {
+    const existing = unlockedAchievements[id];
+    if (!existing || rec.unlockedAt < existing.unlockedAt) {
+      unlockedAchievements[id] = rec;
+    }
+  }
+
+  const seenExportIds = new Set<string>();
+  const pdfExports = [...local.pdfExports, ...remote.pdfExports]
+    .filter((exp) => {
+      if (seenExportIds.has(exp.id)) return false;
+      seenExportIds.add(exp.id);
+      return true;
+    })
+    .sort((a, b) => a.exportedAt.localeCompare(b.exportedAt));
+
+  const seenMilestoneIds = new Set<string>();
+  const milestones = [...(local.milestones ?? []), ...(remote.milestones ?? [])].filter((m) => {
+    if (seenMilestoneIds.has(m.id)) return false;
+    seenMilestoneIds.add(m.id);
+    return true;
+  });
+
+  return {
+    createdAt: local.createdAt <= remote.createdAt ? local.createdAt : remote.createdAt,
+    baselineReferenceIds: local.baselineReferenceIds ?? remote.baselineReferenceIds,
+    baselineWordsCount: local.baselineWordsCount ?? remote.baselineWordsCount,
+    unlockedAchievements,
+    pdfExports,
+    ...(milestones.length > 0 ? { milestones } : {}),
+  };
+}
+
 /**
  * Executa a mesclagem automática completa entre o projeto local e a versão recebida do Google Drive.
  * Garante que nenhum conteúdo de nenhum usuário seja perdido ou apagado.
@@ -200,11 +249,13 @@ export function autoMergeProjects(local: DocumentProject, remote: DocumentProjec
   const mergedBlocks = mergeBlocks(local.blocks, remote.blocks);
   const mergedRefs = mergeReferences(local.references, remote.references);
   const mergedMeta = mergeMetadata(local.metadata, remote.metadata);
+  const mergedJourney = mergeProjectJourney(local.journey, remote.journey);
 
   const hasMergedRemoteChanges =
     mergedBlocks.length !== local.blocks.length ||
     mergedRefs.length !== local.references.length ||
-    JSON.stringify(mergedBlocks) !== JSON.stringify(local.blocks);
+    JSON.stringify(mergedBlocks) !== JSON.stringify(local.blocks) ||
+    JSON.stringify(mergedJourney) !== JSON.stringify(local.journey);
 
   const mergedPublicLink = (() => {
     if (local.publicLink === null) return null;
@@ -224,6 +275,7 @@ export function autoMergeProjects(local: DocumentProject, remote: DocumentProjec
     references: mergedRefs,
     templateConfig: local.templateConfig || remote.templateConfig,
     sidebarConfig: local.sidebarConfig || remote.sidebarConfig,
+    ...(mergedJourney ? { journey: mergedJourney } : {}),
     driveFileId: local.driveFileId || remote.driveFileId,
     driveSyncedAt: remote.driveSyncedAt || local.driveSyncedAt,
     ...(mergedPublicLink !== undefined ? { publicLink: mergedPublicLink } : {}),

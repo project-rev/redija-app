@@ -19,8 +19,9 @@ import { SidebarPreTextualsSection } from './sidebar/SidebarPreTextualsSection';
 import { SidebarAbstractSection } from './sidebar/SidebarAbstractSection';
 import { SidebarReferencesSection } from './sidebar/SidebarReferencesSection';
 import { SidebarPostTextualsSection } from './sidebar/SidebarPostTextualsSection';
-import { PanelLeftClose, Sliders, SlidersHorizontal } from 'lucide-react';
+import { Compass, Flame, PanelLeftClose, Sliders, SlidersHorizontal, Trophy } from 'lucide-react';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
+import type { StreakStats } from '@/core/journey/streakTracker';
 
 interface SidebarProps {
   widthPx?: number;
@@ -43,6 +44,12 @@ interface SidebarProps {
   onRestoreLayout?: () => void;
   /** Este é o único painel visível. */
   isMaximized?: boolean;
+  // Jornada & Metas de Sequência (RDJ-11)
+  gamificationEnabled?: boolean;
+  streakStats?: StreakStats;
+  unlockedAchievementsCount?: number;
+  totalAchievementsCount?: number;
+  onOpenJourneyModal?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -63,14 +70,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onMaximize,
   onRestoreLayout,
   isMaximized = false,
+  gamificationEnabled = true,
+  streakStats,
+  unlockedAchievementsCount = 0,
+  totalAchievementsCount = 0,
+  onOpenJourneyModal,
 }) => {
   const isFullBleed = isCompact || widthPx == null;
   const [isFieldCustomizerOpen, setIsFieldCustomizerOpen] = useState(false);
 
-  const updateField = <K extends keyof DocumentMetadata>(
-    field: K,
-    value: DocumentMetadata[K],
-  ) => {
+  const updateField = <K extends keyof DocumentMetadata>(field: K, value: DocumentMetadata[K]) => {
     onChangeMetadata({ ...metadata, [field]: value });
   };
 
@@ -150,6 +159,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="divide-y divide-slate-100 flex-1 pb-12">
+          {gamificationEnabled && streakStats && onOpenJourneyModal && (
+            <section
+              aria-label="Painel de metas e sequência"
+              data-testid="sidebar-goals-streak-panel"
+              className="p-3.5 bg-gradient-to-br from-brand-50/50 to-amber-50/40 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span>Metas &amp; Jornada</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenJourneyModal}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-800 transition-colors"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  <span>Minha Jornada</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="p-2 rounded-lg bg-white border border-slate-200/80">
+                  <span className="text-[11px] text-slate-500 block">Sequência atual</span>
+                  <span data-testid="sidebar-current-streak" className="font-bold text-slate-900">
+                    {streakStats.currentStreak} {streakStats.currentStreak === 1 ? 'dia' : 'dias'}
+                  </span>
+                </div>
+                <div className="p-2 rounded-lg bg-white border border-slate-200/80">
+                  <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                    <Trophy className="w-3 h-3 text-brand-700" />
+                    <span>Recorde</span>
+                  </span>
+                  <span data-testid="sidebar-longest-streak" className="font-bold text-slate-900">
+                    {streakStats.longestStreak} {streakStats.longestStreak === 1 ? 'dia' : 'dias'}
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 flex items-center justify-between">
+                <span>
+                  {streakStats.todayIsActive
+                    ? 'Meta mínima de hoje concluída!'
+                    : `Hoje: ${Math.max(0, streakStats.todayNetWords)}/50 palavras`}
+                </span>
+                <span className="font-medium text-brand-700">
+                  {unlockedAchievementsCount}/{totalAchievementsCount} conquistas
+                </span>
+              </p>
+            </section>
+          )}
+
           <SidebarIdentificationSection
             metadata={metadata}
             templateConfig={project.templateConfig}
@@ -193,9 +252,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <SidebarLinterSection
             capabilities={capabilities}
             lintReport={lintReport}
-            onOpenGuide={
-              onOpenGuide ?? (onOpenAbntGuide ? () => onOpenAbntGuide() : undefined)
-            }
+            onOpenGuide={onOpenGuide ?? (onOpenAbntGuide ? () => onOpenAbntGuide() : undefined)}
           />
         </div>
       </aside>

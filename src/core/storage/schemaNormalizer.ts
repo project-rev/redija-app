@@ -13,6 +13,10 @@ import {
   ProjectTemplateType,
   NormPresetId,
   SidebarConfig,
+  ProjectJourneyData,
+  UnlockedAchievementRecord,
+  ProjectPdfExportEvent,
+  ProjectMilestoneEvent,
   FontFamilyId,
   CitationFormat,
   ReferenceHighlight,
@@ -608,12 +612,89 @@ export function normalizeProject(raw: unknown): DocumentProject {
     }
   }
 
+  // Dados opcionais de Minha Jornada (RDJ-11)
+  let journey: ProjectJourneyData | undefined = undefined;
+  if (data.journey && typeof data.journey === 'object') {
+    const rawJ = data.journey as Record<string, unknown>;
+    const createdAt =
+      typeof rawJ.createdAt === 'string' && !Number.isNaN(new Date(rawJ.createdAt).getTime())
+        ? rawJ.createdAt
+        : updatedAt;
+
+    const baselineReferenceIds = Array.isArray(rawJ.baselineReferenceIds)
+      ? rawJ.baselineReferenceIds.filter((idVal): idVal is string => typeof idVal === 'string')
+      : undefined;
+
+    const baselineWordsCount =
+      typeof rawJ.baselineWordsCount === 'number' && Number.isFinite(rawJ.baselineWordsCount)
+        ? Math.max(0, Math.floor(rawJ.baselineWordsCount))
+        : undefined;
+
+    const unlockedAchievements: Record<string, UnlockedAchievementRecord> = {};
+    if (rawJ.unlockedAchievements && typeof rawJ.unlockedAchievements === 'object') {
+      for (const [achId, rec] of Object.entries(
+        rawJ.unlockedAchievements as Record<string, unknown>,
+      )) {
+        if (!rec || typeof rec !== 'object') continue;
+        const r = rec as Record<string, unknown>;
+        if (typeof r.unlockedAt === 'string' && !Number.isNaN(new Date(r.unlockedAt).getTime())) {
+          unlockedAchievements[achId] = { id: achId, unlockedAt: r.unlockedAt };
+        }
+      }
+    }
+
+    const pdfExports: ProjectPdfExportEvent[] = Array.isArray(rawJ.pdfExports)
+      ? rawJ.pdfExports
+          .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+          .filter(
+            (e) =>
+              typeof e.exportedAt === 'string' && !Number.isNaN(new Date(e.exportedAt).getTime()),
+          )
+          .map((e) => ({
+            id: typeof e.id === 'string' && e.id ? e.id : crypto.randomUUID(),
+            exportedAt: e.exportedAt as string,
+            wordCount:
+              typeof e.wordCount === 'number' && Number.isFinite(e.wordCount)
+                ? Math.max(0, Math.floor(e.wordCount))
+                : 0,
+          }))
+      : [];
+
+    const milestones: ProjectMilestoneEvent[] | undefined = Array.isArray(rawJ.milestones)
+      ? rawJ.milestones
+          .filter((m): m is Record<string, unknown> =>
+            Boolean(
+              m &&
+              typeof m === 'object' &&
+              typeof (m as Record<string, unknown>).title === 'string',
+            ),
+          )
+          .map((m) => ({
+            id: typeof m.id === 'string' && m.id ? m.id : crypto.randomUUID(),
+            title: (m.title as string).trim(),
+            dueDate: typeof m.dueDate === 'string' ? m.dueDate : undefined,
+            completedAt: typeof m.completedAt === 'string' ? m.completedAt : undefined,
+          }))
+          .filter((m) => m.title.length > 0)
+      : undefined;
+
+    journey = {
+      createdAt,
+      ...(baselineReferenceIds ? { baselineReferenceIds } : {}),
+      ...(baselineWordsCount !== undefined ? { baselineWordsCount } : {}),
+      unlockedAchievements,
+      pdfExports,
+      ...(milestones ? { milestones } : {}),
+    };
+  }
+
   return {
     id,
     name,
     templateType,
     templateConfig,
     ...(sidebarConfig ? { sidebarConfig } : {}),
+    ...(journey ? { journey } : {}),
     metadata,
     blocks,
     references,

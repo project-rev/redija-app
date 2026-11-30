@@ -4,6 +4,8 @@ import { deleteProject, listProjects } from '@/core/storage/db';
 import { deleteAllUserDriveProjects } from '@/core/storage/googleDriveService';
 import { deleteAllCustomTemplatesDriveFiles } from '@/core/storage/customTemplatesDrive';
 import { purgeCustomTemplatesForOwner } from '@/core/storage/customTemplates';
+import { deleteAllJourneyDriveFiles } from '@/core/journey/journeyDrive';
+import { purgeAccountJourneyForOwner } from '@/core/journey/journeyStorage';
 
 const GUEST_MODE_STORAGE_KEY = 'redija:guestMode';
 
@@ -102,6 +104,7 @@ export function useAuthSession({
       if (token) {
         await deleteAllUserDriveProjects(token);
         await deleteAllCustomTemplatesDriveFiles(token);
+        await deleteAllJourneyDriveFiles(token);
       }
     } catch (err) {
       console.warn('Erro ao deletar arquivos do Google Drive:', err);
@@ -114,6 +117,7 @@ export function useAuthSession({
           await deleteProject(p.id);
         }
         await purgeCustomTemplatesForOwner(user.email);
+        purgeAccountJourneyForOwner(user.email);
       }
       onResetWorkspace();
     } catch (err) {
