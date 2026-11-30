@@ -3,6 +3,7 @@
 // =====================================================================
 
 import { DocumentProject, ProjectTemplateType, DEFAULT_TEMPLATE_CONFIG } from '@/types/document';
+import { countProjectWords } from '@/core/journey/achievementsCatalog';
 
 export interface ProjectTemplateInfo {
   type: ProjectTemplateType;
@@ -15,60 +16,69 @@ export const PROJECT_TEMPLATES: ProjectTemplateInfo[] = [
   {
     type: 'tcc',
     label: 'Trabalho de Conclusão de Curso (TCC)',
-    description: 'Estrutura completa com Capa, Folha de Rosto, Resumo, Sumário, Introdução, Metodologia e Referências (NBR 14724).',
+    description:
+      'Estrutura completa com Capa, Folha de Rosto, Resumo, Sumário, Introdução, Metodologia e Referências (NBR 14724).',
     badge: 'NBR 14724',
   },
   {
     type: 'artigo',
     label: 'Artigo Científico',
-    description: 'Estrutura enxuta para periódicos e congressos com Introdução, Referencial Teórico, Resultados e Conclusão.',
+    description:
+      'Estrutura enxuta para periódicos e congressos com Introdução, Referencial Teórico, Resultados e Conclusão.',
     badge: 'NBR 6022',
   },
   {
     type: 'relatorio',
     label: 'Relatório Técnico / Estágio',
-    description: 'Modelo voltado para relatórios de atividades, estágio supervisionado ou iniciação científica.',
+    description:
+      'Modelo voltado para relatórios de atividades, estágio supervisionado ou iniciação científica.',
     badge: 'NBR 10719',
   },
   {
     type: 'projeto_pesquisa',
     label: 'Projeto de Pesquisa',
-    description: 'Estrutura para qualificação ou seleção de pós-graduação: Tema, Problema, Justificativa, Objetivos e Metodologia.',
+    description:
+      'Estrutura para qualificação ou seleção de pós-graduação: Tema, Problema, Justificativa, Objetivos e Metodologia.',
     badge: 'NBR 15287',
   },
   {
     type: 'sbc',
     label: 'Artigo SBC (Sociedade Brasileira de Computação)',
-    description: 'Modelo oficial para congressos e periódicos da SBC com formatação de cabeçalho, afiliações e referências no padrão nacional de computação.',
+    description:
+      'Modelo oficial para congressos e periódicos da SBC com formatação de cabeçalho, afiliações e referências no padrão nacional de computação.',
     badge: 'SBC',
   },
   {
     type: 'ieee',
     label: 'Artigo IEEE Conference',
-    description: 'Padrão internacional de publicação em duas colunas para conferências e simpósios de engenharia, tecnologia e ciências exatas.',
+    description:
+      'Padrão internacional de publicação em duas colunas para conferências e simpósios de engenharia, tecnologia e ciências exatas.',
     badge: 'IEEE',
   },
   {
     type: 'poster',
     label: 'Pôster Acadêmico A0 (Banner)',
-    description: 'Banner de grande formato (A0 / 84 × 119 cm) com cabeçalho institucional em destaque e 3 colunas em caixas visuais para simpósios e mostras científicas.',
+    description:
+      'Banner de grande formato (A0 / 84 × 119 cm) com cabeçalho institucional em destaque e 3 colunas em caixas visuais para simpósios e mostras científicas.',
     badge: 'A0 / BANNER',
   },
   {
     type: 'universe_custom',
     label: 'Typst Universe (Template Comunitário)',
-    description: 'Conecte qualquer modelo da loja oficial do Typst Universe colando o identificador do pacote (ex: @preview/charged-ieee:0.1.4).',
+    description:
+      'Conecte qualquer modelo da loja oficial do Typst Universe colando o identificador do pacote (ex: @preview/charged-ieee:0.1.4).',
     badge: 'UNIVERSE',
   },
   {
     type: 'em_branco',
     label: 'Documento em Branco (100% Livre)',
-    description: 'Começa do zero com apenas um bloco vazio para você montar a estrutura e personalizar as normas como preferir.',
+    description:
+      'Começa do zero com apenas um bloco vazio para você montar a estrutura e personalizar as normas como preferir.',
     badge: 'LIVRE',
   },
 ];
 
-export function createProjectFromTemplate(
+function buildProjectFromTemplate(
   templateType: ProjectTemplateType = 'tcc',
   customName?: string,
 ): DocumentProject {
@@ -134,8 +144,7 @@ export function createProjectFromTemplate(
         {
           id: crypto.randomUUID(),
           type: 'paragraph',
-          content:
-            'Apresente os dados coletados e analise-os à luz da literatura revisada.',
+          content: 'Apresente os dados coletados e analise-os à luz da literatura revisada.',
         },
         { id: crypto.randomUUID(), type: 'h1', content: 'Considerações Finais' },
         {
@@ -758,5 +767,22 @@ export function createProjectFromTemplate(
         year: '2023',
       },
     ],
+  };
+}
+
+export function createProjectFromTemplate(
+  templateType: ProjectTemplateType = 'tcc',
+  customName?: string,
+): DocumentProject {
+  const base = buildProjectFromTemplate(templateType, customName);
+  return {
+    ...base,
+    journey: {
+      createdAt: base.updatedAt,
+      baselineReferenceIds: base.references.map((r) => r.id),
+      baselineWordsCount: countProjectWords(base),
+      unlockedAchievements: {},
+      pdfExports: [],
+    },
   };
 }

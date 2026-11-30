@@ -209,11 +209,18 @@ export async function duplicateProject(id: string): Promise<DocumentProject | un
   const original = await db.projects.get(id);
   if (!original) return undefined;
 
+  const nowIso = new Date().toISOString();
   const clone: DocumentProject = {
     ...structuredClone(original),
     id: crypto.randomUUID(),
     name: `${original.name} (Cópia)`,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
+    journey: {
+      createdAt: nowIso,
+      baselineReferenceIds: original.references.map((r) => r.id),
+      unlockedAchievements: {},
+      pdfExports: [],
+    },
   };
 
   await db.projects.put(clone);
@@ -411,6 +418,7 @@ export function parseBackup(jsonString: string): DocumentProject {
       annexes: candidate.metadata.annexes,
     },
     templateConfig: candidate.templateConfig,
+    ...(candidate.journey ? { journey: candidate.journey } : {}),
     blocks: candidate.blocks,
     references: candidate.references,
     updatedAt: new Date().toISOString(),

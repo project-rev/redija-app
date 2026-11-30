@@ -25,6 +25,11 @@ import {
   syncCustomTemplatesWithDrive,
 } from '@/core/storage/customTemplatesSync';
 import {
+  normalizeJourneyOwner,
+  subscribeAccountJourneyMutations,
+} from '@/core/journey/journeyStorage';
+import { JOURNEY_SYNC_DEBOUNCE_MS, syncJourneyWithDrive } from '@/core/journey/journeySync';
+import {
   deleteDriveProject,
   listDriveProjects,
   listTrashedDriveProjectIds,
@@ -42,6 +47,7 @@ export function getProjectContentSignature(p: DocumentProject): string {
     references: p.references,
     templateConfig: p.templateConfig,
     sidebarConfig: p.sidebarConfig,
+    journey: p.journey,
   });
 }
 
@@ -49,6 +55,13 @@ export function getProjectContentSignature(p: DocumentProject): string {
 function syncCustomTemplatesInBackground(ownerEmail: string, token: string): void {
   syncCustomTemplatesWithDrive(ownerEmail, token).catch((err) => {
     console.warn('Não foi possível sincronizar os modelos personalizados com o Drive:', err);
+  });
+}
+
+/** Jornada e sequência de dias da conta ↔ `redija-jornada.json` no Drive (nunca o perfil local). */
+function syncJourneyInBackground(ownerEmail: string, token: string): void {
+  syncJourneyWithDrive(ownerEmail, token).catch((err) => {
+    console.warn('Não foi possível sincronizar a jornada com o Drive:', err);
   });
 }
 
@@ -265,8 +278,9 @@ export function useDriveSyncOrchestrator({
         const token = await getValidAccessToken(interactive);
         if (!token) return;
 
-        // Modelos personalizados seguem em paralelo: uma falha neles não atrapalha os projetos.
+        // Modelos personalizados e dados da jornada seguem em paralelo: uma falha neles não atrapalha os projetos.
         syncCustomTemplatesInBackground(user.email, token);
+        syncJourneyInBackground(user.email, token);
 
         const [driveSummaries, trashedDriveIds] = await Promise.all([
           listDriveProjects(token),
@@ -282,7 +296,8 @@ export function useDriveSyncOrchestrator({
         // 1. Exclusões definitivas pendentes / arquivos compartilhados escondidos pelo usuário
         const tombstones = readDriveTombstones(user.email);
         for (const [fileId, tomb] of Object.entries(tombstones)) {
-          const isStillOnDrive = activeDriveIds.has(fileId) || Boolean(trashedDriveIds?.has(fileId));
+          const isStillOnDrive =
+            activeDriveIds.has(fileId) || Boolean(trashedDriveIds?.has(fileId));
           if (!isStillOnDrive) {
             if (trashedDriveIds) removeDriveTombstone(user.email, fileId);
             continue;
@@ -482,6 +497,34 @@ export function useDriveSyncOrchestrator({
         clearTimeout(timer);
         void getValidAccessToken().then((token) => {
           if (token) syncCustomTemplatesInBackground(ownerEmail, token);
+        });
+      }
+    };
+  }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
+
+  // Envia ao Drive a sequência diária, conquistas da conta e preferência de gamificação (com debounce).
+  useEffect(() => {
+    if (!isAuthenticated || !user || !isStorageReady) return;
+    const ownerEmail = user.email;
+    const normOwner = normalizeJourneyOwner(ownerEmail);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const unsubscribe = subscribeAccountJourneyMutations((changedOwner) => {
+      if (changedOwner !== normOwner) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        timer = null;
+        const token = await getValidAccessToken();
+        if (token) syncJourneyInBackground(ownerEmail, token);
+      }, JOURNEY_SYNC_DEBOUNCE_MS);
+    });
+
+    return () => {
+      unsubscribe();
+      if (timer) {
+        clearTimeout(timer);
+        void getValidAccessToken().then((token) => {
+          if (token) syncJourneyInBackground(ownerEmail, token);
         });
       }
     };

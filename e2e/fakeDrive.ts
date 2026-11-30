@@ -61,6 +61,13 @@ export class FakeDrive {
       .map((f) => ({ name: f.name, parentName: this.files.get(f.parents[0])?.name }));
   }
 
+  /** Dados de jornada gravados em `redija-jornada.json`. */
+  journeyState(): Record<string, unknown> | null {
+    const file = [...this.files.values()].find((f) => f.appProperties.isRedijaJourney === 'true');
+    if (!file?.content) return null;
+    return JSON.parse(file.content) as Record<string, unknown>;
+  }
+
   private matches(file: DriveFile, q: string): boolean {
     if (/trashed = true/.test(q)) return false;
     const prop = q.match(/appProperties has \{ key='([^']+)' and value='([^']+)' \}/);
@@ -145,7 +152,9 @@ export class FakeDrive {
   }
 
   async attach(context: BrowserContext, contextName: string) {
-    await context.route('https://www.googleapis.com/**', (route) => this.handle(route, contextName));
+    await context.route('https://www.googleapis.com/**', (route) =>
+      this.handle(route, contextName),
+    );
   }
 }
 
@@ -188,7 +197,11 @@ export function templatePackageTarGz(name: string, version: string): Buffer {
   ];
   const parts: Buffer[] = [];
   for (const [entryName, data] of entries) {
-    parts.push(tarHeader(entryName, data.length), data, Buffer.alloc((512 - (data.length % 512)) % 512));
+    parts.push(
+      tarHeader(entryName, data.length),
+      data,
+      Buffer.alloc((512 - (data.length % 512)) % 512),
+    );
   }
   parts.push(Buffer.alloc(1024));
   return gzipSync(Buffer.concat(parts));
@@ -197,7 +210,9 @@ export function templatePackageTarGz(name: string, version: string): Buffer {
 /** Atende o Typst Universe sem rede: HEAD/GET do pacote com capa. */
 export async function routeUniversePackages(context: BrowserContext) {
   await context.route('https://packages.typst.org/**', async (route) => {
-    const match = new URL(route.request().url()).pathname.match(/\/preview\/(.+)-([0-9.]+)\.tar\.gz$/);
+    const match = new URL(route.request().url()).pathname.match(
+      /\/preview\/(.+)-([0-9.]+)\.tar\.gz$/,
+    );
     if (!match) return route.fulfill({ status: 404, body: '' });
     return route.fulfill({
       status: 200,
