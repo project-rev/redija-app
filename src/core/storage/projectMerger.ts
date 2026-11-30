@@ -131,7 +131,7 @@ export function mergeBlocks(localBlocks: Block[], remoteBlocks: Block[]): Block[
  */
 export function mergeReferences(
   localRefs: AcademicReference[],
-  remoteRefs: AcademicReference[]
+  remoteRefs: AcademicReference[],
 ): AcademicReference[] {
   const result: AcademicReference[] = [...localRefs];
   const seenKeys = new Set<string>();
@@ -160,10 +160,7 @@ export function mergeReferences(
 /**
  * Mescla metadados de capa, instituição e autores preenchendo lacunas de forma não destrutiva.
  */
-export function mergeMetadata(
-  local: DocumentMetadata,
-  remote: DocumentMetadata
-): DocumentMetadata {
+export function mergeMetadata(local: DocumentMetadata, remote: DocumentMetadata): DocumentMetadata {
   return {
     title: local.title?.trim() || remote.title || 'Sem Título',
     subtitle: local.subtitle?.trim() || remote.subtitle,
@@ -199,10 +196,7 @@ export function mergeMetadata(
  * Executa a mesclagem automática completa entre o projeto local e a versão recebida do Google Drive.
  * Garante que nenhum conteúdo de nenhum usuário seja perdido ou apagado.
  */
-export function autoMergeProjects(
-  local: DocumentProject,
-  remote: DocumentProject
-): MergeResult {
+export function autoMergeProjects(local: DocumentProject, remote: DocumentProject): MergeResult {
   const mergedBlocks = mergeBlocks(local.blocks, remote.blocks);
   const mergedRefs = mergeReferences(local.references, remote.references);
   const mergedMeta = mergeMetadata(local.metadata, remote.metadata);
@@ -211,6 +205,17 @@ export function autoMergeProjects(
     mergedBlocks.length !== local.blocks.length ||
     mergedRefs.length !== local.references.length ||
     JSON.stringify(mergedBlocks) !== JSON.stringify(local.blocks);
+
+  const mergedPublicLink = (() => {
+    if (local.publicLink === null) return null;
+    if (local.publicLink && remote.publicLink) {
+      return new Date(remote.publicLink.publishedAt).getTime() >
+        new Date(local.publicLink.publishedAt).getTime()
+        ? remote.publicLink
+        : local.publicLink;
+    }
+    return local.publicLink !== undefined ? local.publicLink : remote.publicLink;
+  })();
 
   const mergedProject: DocumentProject = {
     ...local,
@@ -221,6 +226,7 @@ export function autoMergeProjects(
     sidebarConfig: local.sidebarConfig || remote.sidebarConfig,
     driveFileId: local.driveFileId || remote.driveFileId,
     driveSyncedAt: remote.driveSyncedAt || local.driveSyncedAt,
+    ...(mergedPublicLink !== undefined ? { publicLink: mergedPublicLink } : {}),
     updatedAt: new Date().toISOString(),
   };
 

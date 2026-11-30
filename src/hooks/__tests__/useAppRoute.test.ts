@@ -43,4 +43,19 @@ describe('resolveRouteFromLocation', () => {
       sectionId: 'importacao-exportacao',
     });
   });
+
+  it('resolve "/ler/:fileId" e "/ler" para leitura pública sem login', () => {
+    expect(resolveRouteFromLocation('/ler/1AbCdEf_123-xyz', '', '')).toEqual({
+      route: 'read',
+      readFileId: '1AbCdEf_123-xyz',
+    });
+    expect(resolveRouteFromLocation('/ler/1AbCdEf_123-xyz/', '', '')).toEqual({
+      route: 'read',
+      readFileId: '1AbCdEf_123-xyz',
+    });
+    expect(resolveRouteFromLocation('/ler', '', '')).toEqual({
+      route: 'read',
+      readFileId: undefined,
+    });
+  });
 });

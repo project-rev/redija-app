@@ -42,6 +42,7 @@ export function getProjectContentSignature(p: DocumentProject): string {
     references: p.references,
     templateConfig: p.templateConfig,
     sidebarConfig: p.sidebarConfig,
+    publicLink: p.publicLink ?? null,
   });
 }
 
@@ -282,7 +283,8 @@ export function useDriveSyncOrchestrator({
         // 1. Exclusões definitivas pendentes / arquivos compartilhados escondidos pelo usuário
         const tombstones = readDriveTombstones(user.email);
         for (const [fileId, tomb] of Object.entries(tombstones)) {
-          const isStillOnDrive = activeDriveIds.has(fileId) || Boolean(trashedDriveIds?.has(fileId));
+          const isStillOnDrive =
+            activeDriveIds.has(fileId) || Boolean(trashedDriveIds?.has(fileId));
           if (!isStillOnDrive) {
             if (trashedDriveIds) removeDriveTombstone(user.email, fileId);
             continue;

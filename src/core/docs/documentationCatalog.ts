@@ -142,8 +142,7 @@ export const SBC_GUIDELINES_DOCS: StandardDocSection[] = [
   {
     code: 'SBC • Formato Oficial de Simpósios',
     title: 'Sociedade Brasileira de Computação (Artigos Completos e Resumidos)',
-    summary:
-      'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
+    summary: 'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
     rulesApplied: [
       'Margens oficiais SBC: superior 3,5 cm, laterais 3,0 cm e inferior 2,5 cm em coluna única (12 pt, entrelinha simples).',
       'Cabeçalho direto na página 1 com título, autores, afiliação institucional e blocos bilíngues (Resumo e Abstract).',
@@ -253,8 +252,7 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         id: 'referencias-doi',
         badge: 'Referências',
         title: 'Cadastro Automático por DOI, ISBN e BibTeX (.bib)',
-        summary:
-          'Central universal de referências integrada ao editor e às chamadas normativas.',
+        summary: 'Central universal de referências integrada ao editor e às chamadas normativas.',
         bullets: [
           'Informe um DOI para preencher título, autores, periódico e ano automaticamente via CrossRef.',
           'Importe lotes completos de arquivos .bib ou escolha entre 5 estilos de chamada: (SILVA, 2023), (Silva, 2023), numérico [1], sobrescrito ¹ e APA.',
@@ -371,6 +369,18 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Mesclagem automática por timestamp de cada bloco (updatedAt) para evitar perda silenciosa de parágrafos.',
         ],
       },
+      {
+        id: 'link-publico-leitura',
+        badge: 'Compartilhamento',
+        title: 'Link Público de Leitura sem Login (/ler)',
+        summary:
+          'Gere um endereço público para banca, orientador ou família lerem o PDF direto no navegador sem criar conta.',
+        bullets: [
+          'O PDF compilado fica salvo exclusivamente na sua pasta do Google Drive com permissão somente leitura ("qualquer pessoa com o link"), sem passar por servidores do RedijaApp.',
+          'Edições posteriores não alteram o que está publicado até você clicar em "Atualizar versão publicada", mantendo exatamente o mesmo endereço /ler/<id>.',
+          'Opcionalmente, marque "Permitir baixar o projeto (.redija)" para liberar também o arquivo editável, e revogue o link com 1 clique quando desejar.',
+        ],
+      },
     ],
   },
   {
@@ -383,8 +393,7 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         id: 'como-contribuir-resumo',
         badge: 'Open Source',
         title: 'Repositório Oficial, Issues e Guia de Contribuição',
-        summary:
-          'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
+        summary: 'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
         bullets: [
           'Código-fonte completo disponível no GitHub (React 19, TypeScript 6, Vite 8, Typst WASM).',
           'Abra Issues para relatar bugs de diagramação ou sugerir normas institucionais e templates do Typst Universe.',
