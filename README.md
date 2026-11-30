@@ -62,7 +62,7 @@ O **RedijaApp** combina uma interface visual em blocos (estilo Notion, baseada e
 - **Normas atualizadas:** ABNT **NBR 10520:2023** (citações) e **NBR 6028:2021** (resumos), com avisos contextuais no Customizer quando uma alteração foge da norma.
 - **Figuras com até 4 imagens:** um único bloco de figura agrupa até quatro imagens (em linha, grade 2×2 ou empilhadas), com legenda e fonte compartilhadas.
 - **Norma & Layout simplificado:** abas do Customizer reorganizadas e com menos opções redundantes.
-- **Equações no PDF:** a fonte matemática *New Computer Modern Math* agora vem embutida, então blocos de equação e matemática inline compilam no WASM.
+- **Equações no PDF:** a fonte matemática _New Computer Modern Math_ agora vem embutida, então blocos de equação e matemática inline compilam no WASM.
 - **Lixeira sincronizada com o Google Drive:** mover um projeto para a Lixeira também o envia para a lixeira do Drive; restaurar e excluir de vez são refletidos lá e em outros dispositivos.
 - **Release automático:** cada merge na `main` cria a tag e a Release no GitHub a partir da versão do `package.json`.
 
@@ -73,15 +73,18 @@ O **RedijaApp** combina uma interface visual em blocos (estilo Notion, baseada e
 ## Capturas de Tela
 
 ### Editor Visual em Blocos + Compilação Typst WASM em Tempo Real
+
 ![Editor visual do RedijaApp com painel lateral normativo e PDF compilado ao lado](docs/screenshots/editor-preview.png)
 
 <details>
 <summary>Ver mais telas (Landing Page & Central de Documentação integrada)</summary>
 
 #### Página Inicial (Dark Mode)
+
 ![Landing page oficial do RedijaApp](docs/screenshots/landing-hero.png)
 
 #### Central de Documentação (`/docs`)
+
 ![Documentação integrada no RedijaApp](docs/screenshots/docs-page.png)
 
 </details>
@@ -90,24 +93,24 @@ O **RedijaApp** combina uma interface visual em blocos (estilo Notion, baseada e
 
 ## Arquitetura & Stack
 
-O projeto adota processamento *local-first* e separação clara entre thread de interface, motor WASM e regras de domínio:
+O projeto adota processamento _local-first_ e separação clara entre thread de interface, motor WASM e regras de domínio:
 
-- **Worker WASM Dedicado (`src/core/typst/typst.worker.ts`):** compilador e renderizador Typst operam fora da *main thread*, rasterizando páginas em `OffscreenCanvas` e transferindo `ImageBitmap` *zero-copy* para o preview.
+- **Worker WASM Dedicado (`src/core/typst/typst.worker.ts`):** compilador e renderizador Typst operam fora da _main thread_, rasterizando páginas em `OffscreenCanvas` e transferindo `ImageBitmap` _zero-copy_ para o preview.
 - **Transpilador & Verificadores Plurais (`src/core/transpiler/`):** gera código `.typ` multi-normas e valida regras via estratégias desacopladas (`linters/`).
-- **Persistência & Importadores (`src/core/storage/`):** IndexedDB (Dexie.js) com lixeira de 30 dias sincronizada com a lixeira do Google Drive, sincronização BYOS via Google Drive v3 API e *Auto-Merge* não destrutivo. A importação usa o mapper `importer/pandoc/astToProject.ts` (AST do Pandoc → `.redija`). Só `.redija` e `.zip` exportados pelo Redija são lidos localmente (`importer/redijaZip.ts`).
-- **Serviço de Importação (`server/`):** API Node ([Hono](https://hono.dev)) + Pandoc 3.6 empacotada em Docker e publicada no Railway. Não guarda arquivos e tem limites de upload, proteção contra *zip bomb*/*zip slip*, CORS restrito e *rate limit*. Infraestrutura descrita como código em [`.railway/railway.ts`](.railway/railway.ts).
+- **Persistência & Importadores (`src/core/storage/`):** IndexedDB (Dexie.js) com lixeira de 30 dias sincronizada com a lixeira do Google Drive, sincronização BYOS via Google Drive v3 API e _Auto-Merge_ não destrutivo. A importação usa o mapper `importer/pandoc/astToProject.ts` (AST do Pandoc → `.redija`). Só `.redija` e `.zip` exportados pelo Redija são lidos localmente (`importer/redijaZip.ts`).
+- **Serviço de Importação (`server/`):** API Node ([Hono](https://hono.dev)) + Pandoc 3.6 empacotada em Docker e publicada no Railway. Não guarda arquivos e tem limites de upload, proteção contra _zip bomb_/_zip slip_, CORS restrito e _rate limit_. Infraestrutura descrita como código em [`.railway/railway.ts`](.railway/railway.ts).
 - **Layout Responsivo (`src/hooks/usePaneLayout.ts`):** em telas a partir de 1280px, Estrutura, Texto e PDF ficam lado a lado, com larguras proporcionais à janela e cada painel podendo ser maximizado ou minimizado. Em telas menores, um painel por vez, alternado por abas.
 - **Colaboração P2P (`src/core/collaboration/`):** troca de diffs e presença em blocos via WebRTC (PeerJS) e BroadcastChannel, sem banco de dados central.
 - **Feedback Serverless (`api/feedback.ts`):** endpoint Vercel compatível com Resend estruturado via injeção de dependência (`EmailProvider`).
 
-| Camada | Tecnologias |
-| :--- | :--- |
-| **Interface & Editor** | React 19, Tailwind CSS v4, TipTap 3, Lucide Icons |
-| **Motor Tipográfico** | Typst 0.15 WASM (`typst-ts 0.8.0-rc4`: `typst-ts-web-compiler` + `typst-ts-renderer`) |
-| **Linguagem & Build** | TypeScript 6.0, Vite 8 |
-| **Armazenamento & P2P** | Dexie 4 (IndexedDB), Google Identity Services / Drive API, PeerJS, JSZip |
-| **Importação (servidor)** | Node 24, Hono 4, Pandoc 3.6, Docker, Railway (Infrastructure as Code) |
-| **Qualidade & Testes** | ESLint 10 (`--max-warnings 0`), Prettier 3, Vitest 5, Playwright Chromium |
+| Camada                    | Tecnologias                                                                           |
+| :------------------------ | :------------------------------------------------------------------------------------ |
+| **Interface & Editor**    | React 19, Tailwind CSS v4, TipTap 3, Lucide Icons                                     |
+| **Motor Tipográfico**     | Typst 0.15 WASM (`typst-ts 0.8.0-rc4`: `typst-ts-web-compiler` + `typst-ts-renderer`) |
+| **Linguagem & Build**     | TypeScript 6.0, Vite 8                                                                |
+| **Armazenamento & P2P**   | Dexie 4 (IndexedDB), Google Identity Services / Drive API, PeerJS, JSZip              |
+| **Importação (servidor)** | Node 24, Hono 4, Pandoc 3.6, Docker, Railway (Infrastructure as Code)                 |
+| **Qualidade & Testes**    | ESLint 10 (`--max-warnings 0`), Prettier 3, Vitest 5, Playwright Chromium             |
 
 ### Estrutura de Diretórios
 
@@ -167,25 +170,27 @@ Detalhes de endpoints, Docker e deploy em [`server/README.md`](server/README.md)
 
 ### Variáveis de Ambiente
 
-| Variável | Obrigatória? | Finalidade |
-| :--- | :---: | :--- |
-| `VITE_GOOGLE_CLIENT_ID` | Opcional | Client ID OAuth 2.0 (Google Cloud Console) para habilitar login e sync real com Google Drive. |
-| `VITE_IMPORT_API_URL` | Opcional | URL do serviço de importação (ex.: `http://localhost:8080`). Sem ela, só `.redija` e `.zip` exportados pelo Redija podem ser importados; os demais formatos mostram uma mensagem de serviço indisponível. |
-| `RESEND_API_KEY` | Opcional *(prod)* | Chave do Resend usada pela Vercel Serverless Function em `/api/feedback`. |
-| `RESEND_FROM_EMAIL` | Opcional *(prod)* | Remetente configurado no serviço Resend. |
-| `RESEND_TO_EMAIL` | Opcional *(prod)* | Caixa de destino para relatos de bug/contato (padrão: `contato.redija@gmail.com`). |
+| Variável                |   Obrigatória?    | Finalidade                                                                                                                                                                                                |
+| :---------------------- | :---------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_GOOGLE_CLIENT_ID` |     Opcional      | Client ID OAuth 2.0 (Google Cloud Console) para habilitar login e sync real com Google Drive.                                                                                                             |
+| `VITE_GOOGLE_API_KEY`   |     Opcional      | API Key restrita por HTTP Referrer (apenas Google Drive API) para leitura anônima de links públicos `/ler/:id` (com fallback automático para o preview direto do Drive).                                  |
+| `GOOGLE_API_KEY`        | Opcional _(prod)_ | API Key da Google Drive API usada pelo endpoint `/api/og-ler` para ler apenas metadados públicos e montar tags Open Graph em redes sociais.                                                               |
+| `VITE_IMPORT_API_URL`   |     Opcional      | URL do serviço de importação (ex.: `http://localhost:8080`). Sem ela, só `.redija` e `.zip` exportados pelo Redija podem ser importados; os demais formatos mostram uma mensagem de serviço indisponível. |
+| `RESEND_API_KEY`        | Opcional _(prod)_ | Chave do Resend usada pela Vercel Serverless Function em `/api/feedback`.                                                                                                                                 |
+| `RESEND_FROM_EMAIL`     | Opcional _(prod)_ | Remetente configurado no serviço Resend.                                                                                                                                                                  |
+| `RESEND_TO_EMAIL`       | Opcional _(prod)_ | Caixa de destino para relatos de bug/contato (padrão: `contato.redija@gmail.com`).                                                                                                                        |
 
 ### Scripts Disponíveis
 
-| Comando | Descrição |
-| :--- | :--- |
-| `npm run dev` | Inicia o servidor de desenvolvimento Vite na porta `3000`. |
-| `npm run typecheck` | Executa verificação estrita de tipos (`tsc --noEmit`). |
-| `npm run lint` | Roda ESLint exigindo zero warnings (`--max-warnings 0`). |
-| `npm test` | Executa todos os testes unitários e compilação WASM via Vitest. |
-| `npm run test:e2e` | Executa a suíte End-to-End no Chromium via Playwright. |
-| `npm run build` | Valida tipos e gera o bundle de produção em `dist/`. |
-| `npm run format` | Formata o código com Prettier. |
+| Comando             | Descrição                                                       |
+| :------------------ | :-------------------------------------------------------------- |
+| `npm run dev`       | Inicia o servidor de desenvolvimento Vite na porta `3000`.      |
+| `npm run typecheck` | Executa verificação estrita de tipos (`tsc --noEmit`).          |
+| `npm run lint`      | Roda ESLint exigindo zero warnings (`--max-warnings 0`).        |
+| `npm test`          | Executa todos os testes unitários e compilação WASM via Vitest. |
+| `npm run test:e2e`  | Executa a suíte End-to-End no Chromium via Playwright.          |
+| `npm run build`     | Valida tipos e gera o bundle de produção em `dist/`.            |
+| `npm run format`    | Formata o código com Prettier.                                  |
 
 ---
 
@@ -194,7 +199,7 @@ Detalhes de endpoints, Docker e deploy em [`server/README.md`](server/README.md)
 - **Hospedagem (`https://app.redija.com.br`):** configurada para **Vercel** via [`vercel.json`](vercel.json) (com suporte a rewrites SPA para `/docs`, cabeçalhos CSP/WASM e função serverless `/api/feedback`) e compatível com **Netlify** via [`netlify.toml`](netlify.toml).
 - **Serviço de Importação:** hospedado no **Railway** em dois ambientes, `production` (`main`, `api.redija.com.br`) e `dev` (`develop`, `api-dev.redija.com.br`), definidos em [`.railway/railway.ts`](.railway/railway.ts). O CSP de `vercel.json` e `netlify.toml` libera apenas esses domínios.
 - **Pipeline Contínua ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** executa `lint`, `typecheck`, `vitest`, `playwright` e `build` em pushes e PRs para `develop` e `main`, além de conter uma trava de segurança que bloqueia Pull Requests para `main` fora da branch `develop`.
-- **Releases:** a cada merge na `main`, o CI cria a tag `vX.Y.Z` e a Release no GitHub (marcada como *pre-release* quando a versão tem sufixo, como `-beta`) a partir de `package.json`. Para lançar uma nova versão, atualize `version` em `package.json` e em `src/core/version.ts`.
+- **Releases:** a cada merge na `main`, o CI cria a tag `vX.Y.Z` e a Release no GitHub (marcada como _pre-release_ quando a versão tem sufixo, como `-beta`) a partir de `package.json`. Para lançar uma nova versão, atualize `version` em `package.json` e em `src/core/version.ts`.
 
 ---
 

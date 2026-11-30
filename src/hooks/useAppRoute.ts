@@ -1,16 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
 import { scrollBehavior } from '@/core/motion';
 
-export type AppRoute = 'app' | 'docs';
+export type AppRoute = 'app' | 'docs' | 'read';
 
 export interface ResolvedAppRoute {
   route: AppRoute;
   sectionId?: string;
   /** Trabalho aberto no editor (`/?p=<id>`). Sem ele, o app mostra a Home. */
   projectId?: string;
+  /** ID do arquivo público na rota `/ler/:fileId`. */
+  readFileId?: string;
 }
 
 const VALID_DOCS_PATH_PREFIX = /^\/docs(?:\/([^/]+))?\/?$/i;
+const VALID_READ_PATH_PREFIX = /^\/ler(?:\/([^/]+))?\/?$/i;
 const PROJECT_PARAM = 'p';
 
 export function resolveRouteFromLocation(
@@ -19,11 +22,30 @@ export function resolveRouteFromLocation(
   hash: string,
 ): ResolvedAppRoute {
   const cleanHash = hash.replace(/^#/, '').trim();
+
+  const readMatch = pathname.match(VALID_READ_PATH_PREFIX);
+  if (readMatch) {
+    let readFileId: string | undefined;
+    if (readMatch[1]) {
+      try {
+        readFileId = decodeURIComponent(readMatch[1]).trim() || undefined;
+      } catch {
+        readFileId = undefined;
+      }
+    }
+    return {
+      route: 'read',
+      readFileId,
+    };
+  }
+
   const pathMatch = pathname.match(VALID_DOCS_PATH_PREFIX);
 
   if (pathMatch) {
     const subSection = pathMatch[1] ? decodeURIComponent(pathMatch[1]) : undefined;
-    const sectionFromHash = cleanHash.startsWith('docs:') ? cleanHash.slice(5) : cleanHash || undefined;
+    const sectionFromHash = cleanHash.startsWith('docs:')
+      ? cleanHash.slice(5)
+      : cleanHash || undefined;
     return {
       route: 'docs',
       sectionId: subSection || sectionFromHash,
@@ -88,7 +110,9 @@ export function useAppRoute() {
 
       if (target === '/docs' && sectionId) {
         requestAnimationFrame(() => {
-          document.getElementById(sectionId)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+          document
+            .getElementById(sectionId)
+            ?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
         });
       } else {
         window.scrollTo({ top: 0, behavior: scrollBehavior() });
@@ -117,6 +141,7 @@ export function useAppRoute() {
     route: locationState.route,
     sectionId: locationState.sectionId,
     projectId: locationState.projectId,
+    readFileId: locationState.readFileId,
     navigateTo,
     openProjectRoute,
     goHomeRoute,

@@ -5,6 +5,7 @@ import {
   DocumentMetadata,
   DocumentProject,
   ProjectTemplateType,
+  PublicReadingLink,
   SidebarConfig,
   TemplateConfig,
 } from '@/types/document';
@@ -39,6 +40,7 @@ import {
 } from '@/core/storage/db';
 import { resolveRestoredProjectName } from '@/core/storage/driveTrash';
 import { pushTrashStateToDrive, purgeProjectFromDrive } from '@/core/storage/driveTrashSync';
+import { revokeProjectReadingLink } from '@/core/storage/publicReadingLink';
 import { toast } from '@/components/ui/toastStore';
 
 export const FALLBACK_INITIAL_PROJECT = createProjectFromTemplate('tcc');
@@ -85,7 +87,12 @@ export function resolveTemplateTypeOnCustomizerApply(
   selectedTemplateType?: ProjectTemplateType,
 ): ProjectTemplateType | undefined {
   const preset = templateConfig.preset;
-  if (preset === 'sbc' || preset === 'ieee' || preset === 'poster' || preset === 'universe_custom') {
+  if (
+    preset === 'sbc' ||
+    preset === 'ieee' ||
+    preset === 'poster' ||
+    preset === 'universe_custom'
+  ) {
     return preset;
   }
   if (preset === 'article_1col' || preset === 'article_2col') {
@@ -130,9 +137,7 @@ export function generateUniqueCopyName(
 }
 
 export type BlocksChangeClassification =
-  | { kind: 'none' }
-  | { kind: 'structural' }
-  | { kind: 'content'; modifiedBlock: Block | null };
+  { kind: 'none' } | { kind: 'structural' } | { kind: 'content'; modifiedBlock: Block | null };
 
 export function classifyBlocksChange(
   prevBlocks: Block[],
@@ -339,9 +344,14 @@ export function useProjectWorkspace({
   );
 
   const handleApplyTemplateCustomizer = useCallback(
-    ({ config: templateConfig, metadata: nextMetadata, selectedTemplateType }: TemplateCustomizerApplyPayload) => {
+    ({
+      config: templateConfig,
+      metadata: nextMetadata,
+      selectedTemplateType,
+    }: TemplateCustomizerApplyPayload) => {
       setProject((prev) => {
-        const configChanged = JSON.stringify(prev.templateConfig) !== JSON.stringify(templateConfig);
+        const configChanged =
+          JSON.stringify(prev.templateConfig) !== JSON.stringify(templateConfig);
         const metadataChanged = JSON.stringify(prev.metadata) !== JSON.stringify(nextMetadata);
         const nextTemplateType = resolveTemplateTypeOnCustomizerApply(
           prev.templateType,
@@ -388,11 +398,7 @@ export function useProjectWorkspace({
         );
         recordHistorySnapshot(prev, false);
         if (modifiedBlock) {
-          onBroadcastBlockUpdate?.(
-            modifiedBlock.id,
-            modifiedBlock.content,
-            modifiedBlock.meta,
-          );
+          onBroadcastBlockUpdate?.(modifiedBlock.id, modifiedBlock.content, modifiedBlock.meta);
         }
         return { ...prev, blocks: updatedBlocks };
       });
@@ -582,10 +588,40 @@ export function useProjectWorkspace({
     }
   }, [activeOwner, project.id, setProject, onEmptyWorkspace]);
 
+  const handleUpdatePublicLink = useCallback(
+    async (id: string, nextPublicLink: PublicReadingLink | null) => {
+      const target = (await getProject(id)) ?? (id === project.id ? project : undefined);
+      if (!target) return;
+
+      const updated: DocumentProject = {
+        ...target,
+        publicLink: nextPublicLink,
+      };
+      await saveProject(updated, false);
+      const all = await listProjects(activeOwner);
+      setProjects(all);
+      if (id === project.id) {
+        skipNextAutoSaveRef.current = true;
+        setProject((prev) => ({
+          ...prev,
+          publicLink: nextPublicLink,
+        }));
+      }
+    },
+    [activeOwner, project, setProject],
+  );
+
   const handleMoveToTrash = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { revokePublicLink?: boolean }) => {
       const target = await getProject(id);
       if (!target) return;
+
+      const activeLinkToRevoke =
+        options?.revokePublicLink && target.publicLink ? target.publicLink : null;
+
+      if (activeLinkToRevoke) {
+        await saveProject({ ...target, publicLink: null }, false);
+      }
 
       // A lixeira local vale na hora; o Drive é atualizado em seguida (e re-tentado no sync).
       const usesDrive = isDriveLinked && Boolean(target.driveFileId);
@@ -610,9 +646,16 @@ export function useProjectWorkspace({
         onEmptyWorkspace();
       }
 
-      if (initialState === 'pending-trash' && getDriveAccessToken) {
+      if (getDriveAccessToken && (initialState === 'pending-trash' || activeLinkToRevoke)) {
         const token = await getDriveAccessToken().catch(() => null);
-        await pushTrashStateToDrive(target, true, token);
+        if (activeLinkToRevoke && token) {
+          await revokeProjectReadingLink(activeLinkToRevoke, token).catch((err) => {
+            console.warn('Não foi possível revogar o link público ao mover para a lixeira:', err);
+          });
+        }
+        if (initialState === 'pending-trash') {
+          await pushTrashStateToDrive(target, true, token);
+        }
       }
     },
     [activeOwner, project.id, setProject, onEmptyWorkspace, isDriveLinked, getDriveAccessToken],
@@ -653,7 +696,7 @@ export function useProjectWorkspace({
   );
 
   const handlePermanentDelete = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { revokePublicLink?: boolean }) => {
       const target = await getProject(id);
       await deleteProject(id);
       const all = await listProjects(activeOwner);
@@ -661,9 +704,20 @@ export function useProjectWorkspace({
       setProjects(all);
       setTrashedProjects(trashed);
 
-      if (target?.driveFileId && isDriveLinked && getDriveAccessToken) {
+      if (isDriveLinked && getDriveAccessToken && (target?.driveFileId || target?.publicLink)) {
         const token = await getDriveAccessToken().catch(() => null);
-        await purgeProjectFromDrive(activeOwner, target, token);
+        if (options?.revokePublicLink !== false && target?.publicLink && token) {
+          await revokeProjectReadingLink(target.publicLink, token).catch((err) => {
+            console.warn('Não foi possível revogar o link público na exclusão definitiva:', err);
+          });
+        }
+        if (target?.driveFileId) {
+          await purgeProjectFromDrive(
+            activeOwner,
+            options?.revokePublicLink === false ? { ...target, id: '' } : target,
+            token,
+          );
+        }
       }
     },
     [activeOwner, isDriveLinked, getDriveAccessToken],
@@ -767,6 +821,7 @@ export function useProjectWorkspace({
     handleCreateProject,
     handleRenameProject,
     handleDuplicateProject,
+    handleUpdatePublicLink,
     handleMoveToTrash,
     handleRestoreFromTrash,
     handlePermanentDelete,

@@ -10,6 +10,7 @@ import {
   DeleteForeverDialog,
   RenameProjectDialog,
   StorageInfoDialog,
+  TrashWithActiveLinkDialog,
 } from '@/components/home/ProjectDialogs';
 import { toast } from '@/components/ui/toastStore';
 import { WelcomeModal } from '@/components/WelcomeModal';
@@ -21,6 +22,7 @@ import { AccountSettingsModal } from '@/components/AccountSettingsModal';
 import { BackupNoticeBanner } from '@/components/BackupNoticeBanner';
 import { LoginScreen } from '@/components/LoginScreen';
 import { DocsPage } from '@/components/docs/DocsPage';
+import { PublicReadPage } from '@/components/public/PublicReadPage';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ImportProgressModal } from '@/components/import/ImportProgressModal';
 import { IMPORT_ACCEPT } from '@/core/storage/documentImporter';
@@ -39,10 +41,7 @@ import { useAppRoute } from '@/hooks/useAppRoute';
 import { MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH, usePaneLayout } from '@/hooks/usePaneLayout';
 import { useUndoRedoHistory } from '@/hooks/useUndoRedoHistory';
 import { useRealtimeCollab } from '@/hooks/useRealtimeCollab';
-import {
-  FALLBACK_INITIAL_PROJECT,
-  useProjectWorkspace,
-} from '@/hooks/useProjectWorkspace';
+import { FALLBACK_INITIAL_PROJECT, useProjectWorkspace } from '@/hooks/useProjectWorkspace';
 import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
 import { useCustomTemplates } from '@/hooks/useCustomTemplates';
@@ -60,6 +59,7 @@ export const App: React.FC = () => {
   const [renameTarget, setRenameTarget] = useState<DocumentProject | null>(null);
   const [storageTarget, setStorageTarget] = useState<DocumentProject | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentProject | null>(null);
+  const [trashActiveLinkTarget, setTrashActiveLinkTarget] = useState<DocumentProject | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
@@ -93,7 +93,8 @@ export const App: React.FC = () => {
 
   const activeOwner = isAuthenticated && user ? user.email : 'local';
   const isSessionActive = isAuthenticated || isGuestMode;
-  const { route, sectionId, projectId, navigateTo, openProjectRoute, goHomeRoute } = useAppRoute();
+  const { route, sectionId, projectId, readFileId, navigateTo, openProjectRoute, goHomeRoute } =
+    useAppRoute();
   const handleOpenFullDocs = useCallback(
     (targetSectionId?: string) => navigateTo('/docs', targetSectionId),
     [navigateTo],
@@ -122,26 +123,16 @@ export const App: React.FC = () => {
     toggleDarkMode,
   } = usePaneLayout();
 
-  const {
-    canUndo,
-    canRedo,
-    recordHistorySnapshot,
-    handleUndo,
-    handleRedo,
-    clearHistory,
-  } = useUndoRedoHistory(setProject);
+  const { canUndo, canRedo, recordHistorySnapshot, handleUndo, handleRedo, clearHistory } =
+    useUndoRedoHistory(setProject);
 
-  const {
-    activeCollaborators,
-    broadcastCursor,
-    broadcastBlocksSync,
-    broadcastBlockUpdate,
-  } = useRealtimeCollab({
-    isAuthenticated,
-    user,
-    driveFileId: project.driveFileId,
-    setProject,
-  });
+  const { activeCollaborators, broadcastCursor, broadcastBlocksSync, broadcastBlockUpdate } =
+    useRealtimeCollab({
+      isAuthenticated,
+      user,
+      driveFileId: project.driveFileId,
+      setProject,
+    });
 
   // Sem trabalhos, a própria Home mostra o estado vazio (não há modal para abrir)
   const handleEmptyWorkspace = useCallback(() => {}, []);
@@ -172,6 +163,7 @@ export const App: React.FC = () => {
     handleCreateProject,
     handleRenameProject,
     handleDuplicateProject,
+    handleUpdatePublicLink,
     handleMoveToTrash,
     handleRestoreFromTrash,
     handlePermanentDelete,
@@ -195,23 +187,19 @@ export const App: React.FC = () => {
     getDriveAccessToken: isAuthenticated && user ? getValidAccessToken : null,
   });
 
-  const {
-    driveSyncStatus,
-    isSyncingDrive,
-    handleSyncFromDrive,
-    handleEnsureProjectSavedToDrive,
-  } = useDriveSyncOrchestrator({
-    project,
-    setProject,
-    projectsCount: projects.length,
-    setProjects,
-    isStorageReady,
-    isAuthenticated,
-    user,
-    login,
-    getValidAccessToken,
-    onTrashStateChanged: reloadProjectLists,
-  });
+  const { driveSyncStatus, isSyncingDrive, handleSyncFromDrive, handleEnsureProjectSavedToDrive } =
+    useDriveSyncOrchestrator({
+      project,
+      setProject,
+      projectsCount: projects.length,
+      setProjects,
+      isStorageReady,
+      isAuthenticated,
+      user,
+      login,
+      getValidAccessToken,
+      onTrashStateChanged: reloadProjectLists,
+    });
 
   const {
     isExportingPdf,
@@ -253,7 +241,7 @@ export const App: React.FC = () => {
 
   // Aviso do Beta no primeiro acesso: não modal, para não interromper a entrada.
   useEffect(() => {
-    if (route !== 'docs' && isSessionActive && !isBetaNoticeDismissed()) {
+    if (route !== 'docs' && route !== 'read' && isSessionActive && !isBetaNoticeDismissed()) {
       const timer = setTimeout(() => {
         if (!isBetaNoticeDismissed()) {
           setIsBetaToastVisible(true);
@@ -279,7 +267,15 @@ export const App: React.FC = () => {
       goHomeRoute({ replace: true });
       toast.info('Esse trabalho não está mais disponível.');
     }
-  }, [isSessionActive, isStorageReady, projectId, project.id, projects, handleSelectProject, goHomeRoute]);
+  }, [
+    isSessionActive,
+    isStorageReady,
+    projectId,
+    project.id,
+    projects,
+    handleSelectProject,
+    goHomeRoute,
+  ]);
 
   const openProject = useCallback(
     (target: DocumentProject) => {
@@ -305,7 +301,11 @@ export const App: React.FC = () => {
     (template: { name: string; packageId: string }, name?: string) =>
       void createAndOpenProject(
         'universe_custom',
-        name || uniqueProjectName(template.name, projects.map((p) => p.name)),
+        name ||
+          uniqueProjectName(
+            template.name,
+            projects.map((p) => p.name),
+          ),
         template.packageId,
       ),
     [projects, createAndOpenProject],
@@ -334,17 +334,33 @@ export const App: React.FC = () => {
     [handleDuplicateProject],
   );
 
-  const handleMoveToTrashFromHome = useCallback(
-    async (target: DocumentProject) => {
-      await handleMoveToTrash(target.id);
-      toast.info(`"${target.name}" foi movido para a Lixeira.`, {
-        action: {
-          label: 'Desfazer',
-          onClick: () => void handleRestoreFromTrash(target.id, { activate: false }),
+  const executeMoveToTrashWithToast = useCallback(
+    async (target: DocumentProject, revokePublicLink = false) => {
+      await handleMoveToTrash(target.id, { revokePublicLink });
+      toast.info(
+        revokePublicLink
+          ? `"${target.name}" foi movido para a Lixeira e o link de leitura foi revogado.`
+          : `"${target.name}" foi movido para a Lixeira.`,
+        {
+          action: {
+            label: 'Desfazer',
+            onClick: () => void handleRestoreFromTrash(target.id, { activate: false }),
+          },
         },
-      });
+      );
     },
     [handleMoveToTrash, handleRestoreFromTrash],
+  );
+
+  const handleMoveToTrashFromHome = useCallback(
+    async (target: DocumentProject) => {
+      if (target.publicLink?.pdfFileId) {
+        setTrashActiveLinkTarget(target);
+        return;
+      }
+      await executeMoveToTrashWithToast(target, false);
+    },
+    [executeMoveToTrashWithToast],
   );
 
   const handleRestoreFromHome = useCallback(
@@ -367,6 +383,17 @@ export const App: React.FC = () => {
     else return;
     e.preventDefault();
   };
+
+  if (route === 'read') {
+    return (
+      <PublicReadPage
+        fileId={readFileId}
+        isDark={darkMode}
+        onToggleDarkMode={toggleDarkMode}
+        onNavigateHome={() => navigateTo('/')}
+      />
+    );
+  }
 
   if (route === 'docs') {
     return (
@@ -498,7 +525,10 @@ export const App: React.FC = () => {
           onConnectGoogle={handleLoginClick}
         />
       ) : !isEditorReady ? (
-        <main className="flex-1 flex items-center justify-center gap-2 text-sm text-fg-muted" aria-busy="true">
+        <main
+          className="flex-1 flex items-center justify-center gap-2 text-sm text-fg-muted"
+          aria-busy="true"
+        >
           <Loader2 className="w-4 h-4 animate-spin" />
           Abrindo trabalho…
         </main>
@@ -600,7 +630,9 @@ export const App: React.FC = () => {
                 blocks={project.blocks}
                 metadata={project.metadata}
                 references={project.references}
-                citationStyle={project.templateConfig?.citationStyle ?? DEFAULT_TEMPLATE_CONFIG.citationStyle}
+                citationStyle={
+                  project.templateConfig?.citationStyle ?? DEFAULT_TEMPLATE_CONFIG.citationStyle
+                }
                 citationFormat={project.templateConfig?.citationFormat}
                 referenceOrdering={project.templateConfig?.referenceOrdering}
                 isFullWidth={isCompact || (!showSidebar && !showPreview)}
@@ -732,14 +764,23 @@ export const App: React.FC = () => {
         onExportBackup={handleExportBackup}
       />
 
+      <TrashWithActiveLinkDialog
+        project={trashActiveLinkTarget}
+        onClose={() => setTrashActiveLinkTarget(null)}
+        onConfirm={(target, options) => {
+          setTrashActiveLinkTarget(null);
+          void executeMoveToTrashWithToast(target, options.revokePublicLink);
+        }}
+      />
+
       <DeleteForeverDialog
         project={deleteTarget}
         removesFromDrive={Boolean(
           isAuthenticated && deleteTarget?.driveFileId && !deleteTarget?.isSharedWithMe,
         )}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={(target) => {
-          void handlePermanentDelete(target.id);
+        onConfirm={(target, options) => {
+          void handlePermanentDelete(target.id, options);
           setDeleteTarget(null);
           toast.info(`"${target.name}" foi excluído permanentemente.`);
         }}
@@ -748,11 +789,11 @@ export const App: React.FC = () => {
       <ShareModal
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
-        projectName={project.name}
-        driveFileId={project.driveFileId}
+        project={project}
         getAccessToken={getValidAccessToken}
         currentUserEmail={user?.email}
         onEnsureProjectSavedToDrive={handleEnsureProjectSavedToDrive}
+        onPublicLinkChanged={(nextLink) => handleUpdatePublicLink(project.id, nextLink)}
       />
 
       <AccountSettingsModal

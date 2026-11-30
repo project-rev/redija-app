@@ -215,6 +215,7 @@ export async function duplicateProject(id: string): Promise<DocumentProject | un
     name: `${original.name} (Cópia)`,
     updatedAt: new Date().toISOString(),
   };
+  delete clone.publicLink;
 
   await db.projects.put(clone);
   return clone;

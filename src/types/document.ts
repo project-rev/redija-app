@@ -114,11 +114,7 @@ export type FontFamilyId =
   | 'custom';
 
 export type CitationFormat =
-  | 'abnt_upper'
-  | 'abnt_titlecase'
-  | 'ieee_numeric'
-  | 'superscript'
-  | 'author_date';
+  'abnt_upper' | 'abnt_titlecase' | 'ieee_numeric' | 'superscript' | 'author_date';
 
 export type ReferenceHighlight = 'bold' | 'italic' | 'underline' | 'none';
 export type ReferenceAlignment = 'left' | 'justify';
@@ -264,6 +260,27 @@ export interface SidebarConfig {
  */
 export type DriveTrashSyncState = 'pending-trash' | 'pending-restore' | 'local-only' | 'synced';
 
+/**
+ * Metadados da versão pública de leitura do trabalho (`/ler/<pdfFileId>`),
+ * armazenada no próprio Google Drive do autor (modelo BYOS).
+ */
+export interface PublicReadingLink {
+  /** ID do arquivo PDF público no Google Drive (compõe o endereço `/ler/<pdfFileId>`). */
+  pdfFileId: string;
+  /** ID da permissão pública (`anyoneWithLink`) do PDF no Google Drive. */
+  permissionId?: string;
+  /** Indica se o leitor também pode baixar o arquivo `.redija` da versão publicada. */
+  allowRedijaDownload: boolean;
+  /** ID do snapshot `.redija` público no Google Drive (quando `allowRedijaDownload` é `true`). */
+  redijaFileId?: string;
+  /** ID da permissão pública do snapshot `.redija`. */
+  redijaPermissionId?: string;
+  /** Data/hora ISO da última versão publicada. */
+  publishedAt: string;
+  /** Assinatura determinística do conteúdo no instante da publicação (detecta edições posteriores). */
+  publishedContentSignature?: string;
+}
+
 export interface DocumentProject {
   id: string;
   name: string;
@@ -288,6 +305,9 @@ export interface DocumentProject {
     email?: string;
     photoLink?: string;
   };
+
+  /** Link público de leitura ativo (`/ler/<pdfFileId>`), ou `null`/ausente quando não publicado. */
+  publicLink?: PublicReadingLink | null;
 }
 
 export interface RedijaBackupFile {
