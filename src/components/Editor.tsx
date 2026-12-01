@@ -17,8 +17,16 @@ import {
   MAX_IMAGES_PER_BLOCK,
   validateMultipleImageUploadsForProject,
 } from '@/core/storage/imageQuota';
-import { FileEdit, Minus, Plus } from 'lucide-react';
+import { FileEdit, Loader2, Mic, Minus, Plus, Sparkles, Square, X } from 'lucide-react';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
+import { useVoiceDictation } from '@/hooks/useVoiceDictation';
+import {
+  DictationAiSetupModal,
+  DictationErrorModal,
+  DictationFormalizeModal,
+  DictationPrivacyModal,
+  DictationUnsupportedModal,
+} from './dictation/DictationModals';
 import {
   SlashCommandType,
   computeSectionNumbers,
@@ -82,6 +90,7 @@ export const Editor: React.FC<EditorProps> = ({
   const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
   const [imageErrorByBlock, setImageErrorByBlock] = useState<Record<string, string | null>>({});
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
+  const dictation = useVoiceDictation();
 
   const refIndexMap = useMemo(
     () => getReferenceIndexMap(references, referenceOrdering, blocks),
@@ -101,9 +110,7 @@ export const Editor: React.FC<EditorProps> = ({
     if (current && JSON.stringify(current.meta) === JSON.stringify({ ...current.meta, ...meta })) {
       return;
     }
-    onChangeBlocks(
-      blocks.map((b) => (b.id === id ? { ...b, meta: { ...b.meta, ...meta } } : b)),
-    );
+    onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, meta: { ...b.meta, ...meta } } : b)));
   };
 
   const addBlock = (afterId: string, type: BlockType = 'paragraph') => {
@@ -154,7 +161,9 @@ export const Editor: React.FC<EditorProps> = ({
       row.scrollIntoView({ block: 'nearest' });
       if (!row.contains(document.activeElement)) {
         row
-          .querySelector<HTMLElement>('[contenteditable="true"], textarea, input:not([type="file"])')
+          .querySelector<HTMLElement>(
+            '[contenteditable="true"], textarea, input:not([type="file"])',
+          )
           ?.focus();
       }
     });
@@ -187,6 +196,12 @@ export const Editor: React.FC<EditorProps> = ({
         [id]: (prev[id] ?? 0) + 1,
       }));
       setFocusedBlockId(id);
+      return;
+    }
+    if (type === 'action_dictate') {
+      onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)));
+      setFocusedBlockId(id);
+      dictation.requestStartDictation(id);
       return;
     }
     changeBlockType(id, type);
@@ -258,9 +273,7 @@ export const Editor: React.FC<EditorProps> = ({
         let nextImages: SubImageItem[];
         if (isReplacingSingle && replaceIndex !== undefined) {
           nextImages = existingImages.map((item, idx) =>
-            idx === replaceIndex
-              ? { ...loadedItems[0], id: item.id, label: item.label }
-              : item,
+            idx === replaceIndex ? { ...loadedItems[0], id: item.id, label: item.label } : item,
           );
         } else {
           nextImages = [...existingImages, ...loadedItems].slice(0, MAX_IMAGES_PER_BLOCK);
@@ -345,6 +358,12 @@ export const Editor: React.FC<EditorProps> = ({
           citationFormat={citationFormat}
           autoFocus={autoFocus}
           openCitationTrigger={citationTriggerByBlock[block.id] ?? 0}
+          interimDictationText={
+            dictation.isRecording && dictation.recordingBlockId === block.id
+              ? dictation.interimText
+              : ''
+          }
+          onTriggerDictation={(targetId) => dictation.requestStartDictation(targetId)}
           onOpenNewReferenceModal={onOpenReferenceModal}
           onUpdateContent={updateBlockContent}
           onUpdateMeta={updateBlockMeta}
@@ -389,25 +408,115 @@ export const Editor: React.FC<EditorProps> = ({
     );
   };
 
+  const dictationControls = (
+    <div className="flex items-center gap-1.5 flex-wrap">
+      {dictation.isRecording && (
+        <span
+          role="status"
+          aria-live="polite"
+          data-testid="dictation-recording-indicator"
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 text-xs font-semibold"
+        >
+          <Mic className="w-3.5 h-3.5 text-rose-600 animate-pulse shrink-0" aria-hidden="true" />
+          <span>Gravando</span>
+        </span>
+      )}
+
+      {/* Botão de microfone: só aparece quando o navegador suporta Web Speech API (RDJ-12.1 Cenário 4) */}
+      {dictation.isSupported && (
+        <button
+          type="button"
+          onClick={() => dictation.requestStartDictation(focusedBlockId)}
+          aria-label={dictation.isRecording ? 'Parar ditado por voz' : 'Ditar texto por voz'}
+          aria-pressed={dictation.isRecording}
+          title={
+            dictation.isRecording
+              ? 'Parar ditado por voz (Esc)'
+              : 'Ditar texto por voz em português (/ditar)'
+          }
+          data-testid="editor-dictation-mic-button"
+          className={`touch-target inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition-colors ${
+            dictation.isRecording
+              ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
+          }`}
+        >
+          {dictation.isRecording ? (
+            <>
+              <Square className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+              <span>Parar</span>
+            </>
+          ) : (
+            <>
+              <Mic className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Ditar</span>
+            </>
+          )}
+        </button>
+      )}
+
+      {/* Ação pós-ditado: formalizar trecho ditado com IA (RDJ-12.2) */}
+      {!dictation.isRecording && dictation.lastSession && (
+        <div className="inline-flex items-center gap-1 rounded-lg bg-brand-50 border border-brand-200 px-2 py-0.5 text-xs">
+          <button
+            type="button"
+            onClick={dictation.handleClickFormalize}
+            disabled={dictation.isFormalizing}
+            data-testid="dictation-formalize-button"
+            className="inline-flex items-center gap-1 font-semibold text-brand-800 hover:text-brand-900 disabled:opacity-60"
+            title="Transformar o último trecho ditado em linguagem acadêmica"
+          >
+            {dictation.isFormalizing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-brand-700" />
+            )}
+            <span>Formalizar</span>
+          </button>
+          <button
+            type="button"
+            onClick={dictation.dismissLastSession}
+            aria-label="Dispensar ação de formalizar"
+            className="p-0.5 rounded text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <section aria-label="Editor de texto" className="flex-1 min-w-0 h-full flex flex-col bg-surface">
-      {/* Barra do painel: mesmo padrão do PDF, com os controles no canto superior direito */}
-      {!isCompact && (
+    <section
+      aria-label="Editor de texto"
+      className="flex-1 min-w-0 h-full flex flex-col bg-surface"
+    >
+      {/* Barra do painel: mesmo padrão do PDF, com ditado por voz e controles no canto superior direito */}
+      {!isCompact ? (
         <div className="min-h-10 shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-1 flex items-center justify-between gap-2 text-xs text-slate-600">
           <div className="flex items-center gap-1.5 min-w-0">
             <FileEdit className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
             <span className="font-medium truncate">Texto</span>
             <span className="text-slate-500 shrink-0">• {blocks.length} blocos</span>
           </div>
-          <PaneWindowControls
-            label="Texto"
-            isMaximized={isMaximized}
-            onMaximize={onMaximize}
-            onRestore={onRestoreLayout}
-            onMinimize={onMinimize}
-            minimizeIcon={<Minus className="w-4 h-4" />}
-          />
+          <div className="flex items-center gap-2">
+            {dictationControls}
+            <PaneWindowControls
+              label="Texto"
+              isMaximized={isMaximized}
+              onMaximize={onMaximize}
+              onRestore={onRestoreLayout}
+              onMinimize={onMinimize}
+              minimizeIcon={<Minus className="w-4 h-4" />}
+            />
+          </div>
         </div>
+      ) : (
+        (dictation.isSupported || dictation.isRecording || Boolean(dictation.lastSession)) && (
+          <div className="min-h-9 shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-1 flex items-center justify-end gap-2 text-xs">
+            {dictationControls}
+          </div>
+        )
       )}
 
       <div
@@ -415,125 +524,148 @@ export const Editor: React.FC<EditorProps> = ({
           isCompact ? 'px-4 py-4' : 'py-8 pl-24 pr-6 @3xl:pl-28 @3xl:pr-14'
         }`}
       >
-      <p className="sr-only" role="status" aria-live="polite">
-        {moveAnnouncement}
-      </p>
-      <div
-        className={`w-full ${
-          isFullWidth || isCompact ? 'max-w-5xl' : 'max-w-2xl'
-        } space-y-2 sm:space-y-3 pb-28 transition-all duration-200`}
-      >
-        {blocks.map((block, blockIndex) => {
-          const activeCollab = activeCollaborators.find((c) => c.activeBlockId === block.id);
-          return (
-            <div
-              key={block.id}
-              data-block-id={block.id}
-              onFocus={() => {
-                setFocusedBlockId(block.id);
-                onFocusBlock?.(block.id);
-              }}
-              onKeyDown={(e) => {
-                // Alternativa ao arrastar: Ctrl/Cmd + Shift + ↑/↓ move o bloco
-                if (
-                  (e.ctrlKey || e.metaKey) &&
-                  e.shiftKey &&
-                  (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-                ) {
-                  e.preventDefault();
-                  moveBlock(block.id, e.key === 'ArrowUp' ? -1 : 1);
-                }
-              }}
-              onDragOver={(e) => {
-                if (!draggedBlockId || draggedBlockId === block.id) return;
-                e.preventDefault();
-                setDragOverBlockId(block.id);
-              }}
-              onDragLeave={() => {
-                if (dragOverBlockId === block.id) setDragOverBlockId(null);
-              }}
-              onDrop={(e) => {
-                if (!draggedBlockId) return;
-                e.preventDefault();
-                onChangeBlocks(reorderBlocks(blocks, draggedBlockId, block.id));
-                setDraggedBlockId(null);
-                setDragOverBlockId(null);
-              }}
-              className={`group relative rounded-lg transition-all hover:bg-slate-50/80 dark:hover:bg-slate-900/50 ${
-                isCompact
-                  ? 'flex flex-col px-1 py-1.5'
-                  : 'flex items-start gap-2.5 -ml-24 pl-24 pr-3 py-1.5'
-              } ${draggedBlockId === block.id ? 'opacity-40' : ''} ${
-                dragOverBlockId === block.id
-                  ? 'border-t-2 border-brand-500 bg-brand-50/30'
-                  : ''
-              } ${activeCollab ? 'ring-1 ring-brand-400/80 bg-brand-50/15' : ''}`}
-            >
-              {/* Badge Flutuante do Colaborador Ativo no Bloco */}
-              {activeCollab && (
-                <div
-                  className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-100 text-brand-800 border border-brand-300 shadow-xs animate-in fade-in zoom-in-95 duration-150"
-                  title={`${activeCollab.user.name} (${activeCollab.user.email}) está editando este bloco`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />
-                  <span>{activeCollab.user.name.split(' ')[0]} está aqui</span>
-                </div>
-              )}
-
-              <BlockControlsGutter
-                blockId={block.id}
-                isMenuOpen={activeMenuBlockId === block.id}
-                isCompact={isCompact}
-                isActive={focusedBlockId === block.id || activeMenuBlockId === block.id}
-                canDelete={blocks.length > 1}
-                canMoveUp={blockIndex > 0}
-                canMoveDown={blockIndex < blocks.length - 1}
-                onMoveUp={(id) => moveBlock(id, -1)}
-                onMoveDown={(id) => moveBlock(id, 1)}
-                onAddBelow={(id) => addBlock(id)}
-                onToggleMenu={(id) => {
-                  setActiveMenuBlockId(activeMenuBlockId === id ? null : id);
-                  setMenuSearch('');
+        <p className="sr-only" role="status" aria-live="polite">
+          {moveAnnouncement}
+        </p>
+        <div
+          className={`w-full ${
+            isFullWidth || isCompact ? 'max-w-5xl' : 'max-w-2xl'
+          } space-y-2 sm:space-y-3 pb-28 transition-all duration-200`}
+        >
+          {blocks.map((block, blockIndex) => {
+            const activeCollab = activeCollaborators.find((c) => c.activeBlockId === block.id);
+            return (
+              <div
+                key={block.id}
+                data-block-id={block.id}
+                onFocus={() => {
+                  setFocusedBlockId(block.id);
+                  onFocusBlock?.(block.id);
                 }}
-                onRemove={removeBlock}
-                onDragStart={(id) => setDraggedBlockId(id)}
-                onDragEnd={() => {
+                onKeyDown={(e) => {
+                  // Alternativa ao arrastar: Ctrl/Cmd + Shift + ↑/↓ move o bloco
+                  if (
+                    (e.ctrlKey || e.metaKey) &&
+                    e.shiftKey &&
+                    (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+                  ) {
+                    e.preventDefault();
+                    moveBlock(block.id, e.key === 'ArrowUp' ? -1 : 1);
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (!draggedBlockId || draggedBlockId === block.id) return;
+                  e.preventDefault();
+                  setDragOverBlockId(block.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverBlockId === block.id) setDragOverBlockId(null);
+                }}
+                onDrop={(e) => {
+                  if (!draggedBlockId) return;
+                  e.preventDefault();
+                  onChangeBlocks(reorderBlocks(blocks, draggedBlockId, block.id));
                   setDraggedBlockId(null);
                   setDragOverBlockId(null);
                 }}
-              />
+                className={`group relative rounded-lg transition-all hover:bg-slate-50/80 dark:hover:bg-slate-900/50 ${
+                  isCompact
+                    ? 'flex flex-col px-1 py-1.5'
+                    : 'flex items-start gap-2.5 -ml-24 pl-24 pr-3 py-1.5'
+                } ${draggedBlockId === block.id ? 'opacity-40' : ''} ${
+                  dragOverBlockId === block.id ? 'border-t-2 border-brand-500 bg-brand-50/30' : ''
+                } ${activeCollab ? 'ring-1 ring-brand-400/80 bg-brand-50/15' : ''}`}
+              >
+                {/* Badge Flutuante do Colaborador Ativo no Bloco */}
+                {activeCollab && (
+                  <div
+                    className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-100 text-brand-800 border border-brand-300 shadow-xs animate-in fade-in zoom-in-95 duration-150"
+                    title={`${activeCollab.user.name} (${activeCollab.user.email}) está editando este bloco`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />
+                    <span>{activeCollab.user.name.split(' ')[0]} está aqui</span>
+                  </div>
+                )}
 
-              {activeMenuBlockId === block.id && (
-                <SlashCommandMenu
+                <BlockControlsGutter
                   blockId={block.id}
-                  searchQuery={menuSearch}
-                  onChangeSearch={setMenuSearch}
-                  onClose={() => setActiveMenuBlockId(null)}
-                  onSelect={handleSelectSlashOption}
-                  onMoveUp={blockIndex > 0 ? () => moveBlock(block.id, -1) : undefined}
-                  onMoveDown={
-                    blockIndex < blocks.length - 1 ? () => moveBlock(block.id, 1) : undefined
-                  }
+                  isMenuOpen={activeMenuBlockId === block.id}
+                  isCompact={isCompact}
+                  isActive={focusedBlockId === block.id || activeMenuBlockId === block.id}
+                  canDelete={blocks.length > 1}
+                  canMoveUp={blockIndex > 0}
+                  canMoveDown={blockIndex < blocks.length - 1}
+                  onMoveUp={(id) => moveBlock(id, -1)}
+                  onMoveDown={(id) => moveBlock(id, 1)}
+                  onAddBelow={(id) => addBlock(id)}
+                  onToggleMenu={(id) => {
+                    setActiveMenuBlockId(activeMenuBlockId === id ? null : id);
+                    setMenuSearch('');
+                  }}
+                  onRemove={removeBlock}
+                  onDragStart={(id) => setDraggedBlockId(id)}
+                  onDragEnd={() => {
+                    setDraggedBlockId(null);
+                    setDragOverBlockId(null);
+                  }}
                 />
-              )}
 
-              {/* Conteúdo do bloco */}
-              <div className="flex-1 min-w-0 w-full">{renderBlockContent(block)}</div>
-            </div>
-          );
-        })}
+                {activeMenuBlockId === block.id && (
+                  <SlashCommandMenu
+                    blockId={block.id}
+                    searchQuery={menuSearch}
+                    onChangeSearch={setMenuSearch}
+                    onClose={() => setActiveMenuBlockId(null)}
+                    onSelect={handleSelectSlashOption}
+                    onMoveUp={blockIndex > 0 ? () => moveBlock(block.id, -1) : undefined}
+                    onMoveDown={
+                      blockIndex < blocks.length - 1 ? () => moveBlock(block.id, 1) : undefined
+                    }
+                  />
+                )}
 
-        {/* Botão para adicionar bloco no final */}
-        <button
-          type="button"
-          onClick={() => addBlock(blocks[blocks.length - 1]?.id ?? '', 'paragraph')}
-          className="mt-4 flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Adicionar parágrafo</span>
-        </button>
+                {/* Conteúdo do bloco */}
+                <div className="flex-1 min-w-0 w-full">{renderBlockContent(block)}</div>
+              </div>
+            );
+          })}
+
+          {/* Botão para adicionar bloco no final */}
+          <button
+            type="button"
+            onClick={() => addBlock(blocks[blocks.length - 1]?.id ?? '', 'paragraph')}
+            className="mt-4 flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Adicionar parágrafo</span>
+          </button>
+        </div>
       </div>
-      </div>
+
+      <DictationPrivacyModal
+        isOpen={dictation.isPrivacyModalOpen}
+        onClose={dictation.closePrivacyModal}
+        onConfirm={dictation.confirmPrivacyAndStart}
+      />
+      <DictationUnsupportedModal
+        isOpen={dictation.isUnsupportedModalOpen}
+        onClose={dictation.closeUnsupportedModal}
+      />
+      <DictationErrorModal
+        error={dictation.dictationError}
+        onClose={dictation.clearDictationError}
+      />
+      <DictationAiSetupModal
+        isOpen={dictation.isAiSetupModalOpen}
+        existingConfig={dictation.aiConfig}
+        onClose={dictation.closeAiSetupModal}
+        onSaved={dictation.handleAiConfigSaved}
+      />
+      <DictationFormalizeModal
+        proposal={dictation.formalizeProposal}
+        onAccept={dictation.handleAcceptFormalization}
+        onReject={dictation.handleRejectFormalization}
+      />
     </section>
   );
 };

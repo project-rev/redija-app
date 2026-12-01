@@ -16,6 +16,7 @@ import {
   List,
   ListOrdered,
   MessageSquareQuote,
+  Mic,
   Quote,
   Scissors,
   Search,
@@ -24,14 +25,11 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import {
-  SLASH_OPTION_DEFS,
-  SlashCommandType,
-  filterSlashOptions,
-} from './blockHelpers';
+import { SLASH_OPTION_DEFS, SlashCommandType, filterSlashOptions } from './blockHelpers';
 
 const SLASH_ICONS: Record<SlashCommandType, React.ReactNode> = {
   action_cite: <Bookmark className="w-4 h-4 text-brand-700" />,
+  action_dictate: <Mic className="w-4 h-4 text-rose-600" />,
   paragraph: <AlignLeft className="w-4 h-4 text-slate-500" />,
   h1: <Heading1 className="w-4 h-4 text-slate-700" />,
   h2: <Heading2 className="w-4 h-4 text-slate-700" />,
