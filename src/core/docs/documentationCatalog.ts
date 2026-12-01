@@ -142,8 +142,7 @@ export const SBC_GUIDELINES_DOCS: StandardDocSection[] = [
   {
     code: 'SBC • Formato Oficial de Simpósios',
     title: 'Sociedade Brasileira de Computação (Artigos Completos e Resumidos)',
-    summary:
-      'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
+    summary: 'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
     rulesApplied: [
       'Margens oficiais SBC: superior 3,5 cm, laterais 3,0 cm e inferior 2,5 cm em coluna única (12 pt, entrelinha simples).',
       'Cabeçalho direto na página 1 com título, autores, afiliação institucional e blocos bilíngues (Resumo e Abstract).',
@@ -250,11 +249,22 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         ],
       },
       {
+        id: 'ditado-voz-formalizacao',
+        badge: 'Acessibilidade & Voz',
+        title: 'Ditado por Voz em Português (/ditar) e Formalização Acadêmica',
+        summary:
+          'Dite suas ideias diretamente no bloco atual e transforme o trecho falado em linguagem acadêmica com um clique.',
+        bullets: [
+          'Clique no microfone na barra do editor ou use o comando "/ditar" para transcrever sua fala em pt-BR via Web Speech API (Chrome e Edge), com prévia provisória em cinza e parada imediata pelo botão ou tecla Esc.',
+          'Comandos de pontuação por voz: fale "vírgula", "ponto final", "ponto de interrogação" ou "nova linha" para inserir os sinais correspondentes automaticamente.',
+          'Ao encerrar o ditado, clique em "Formalizar" usando sua própria chave de IA salva apenas neste navegador: apenas o trecho ditado na última sessão é enviado e exibido lado a lado para Aceitar ou Recusar.',
+        ],
+      },
+      {
         id: 'referencias-doi',
         badge: 'Referências',
         title: 'Cadastro Automático por DOI, ISBN e BibTeX (.bib)',
-        summary:
-          'Central universal de referências integrada ao editor e às chamadas normativas.',
+        summary: 'Central universal de referências integrada ao editor e às chamadas normativas.',
         bullets: [
           'Informe um DOI para preencher título, autores, periódico e ano automaticamente via CrossRef.',
           'Importe lotes completos de arquivos .bib ou escolha entre 5 estilos de chamada: (SILVA, 2023), (Silva, 2023), numérico [1], sobrescrito ¹ e APA.',
@@ -383,8 +393,7 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         id: 'como-contribuir-resumo',
         badge: 'Open Source',
         title: 'Repositório Oficial, Issues e Guia de Contribuição',
-        summary:
-          'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
+        summary: 'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
         bullets: [
           'Código-fonte completo disponível no GitHub (React 19, TypeScript 6, Vite 8, Typst WASM).',
           'Abra Issues para relatar bugs de diagramação ou sugerir normas institucionais e templates do Typst Universe.',
