@@ -249,6 +249,18 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         ],
       },
       {
+        id: 'ditado-voz-formalizacao',
+        badge: 'Acessibilidade & Voz',
+        title: 'Ditado por Voz em Português (/ditar) e Formalização Acadêmica',
+        summary:
+          'Dite suas ideias diretamente no bloco atual e transforme o trecho falado em linguagem acadêmica com um clique.',
+        bullets: [
+          'Clique no microfone na barra do editor ou use o comando "/ditar" para transcrever sua fala em pt-BR via Web Speech API (Chrome e Edge), com prévia provisória em cinza e parada imediata pelo botão ou tecla Esc.',
+          'Comandos de pontuação por voz: fale "vírgula", "ponto final", "ponto de interrogação" ou "nova linha" para inserir os sinais correspondentes automaticamente.',
+          'Ao encerrar o ditado, clique em "Formalizar" usando sua própria chave de IA salva apenas neste navegador: apenas o trecho ditado na última sessão é enviado e exibido lado a lado para Aceitar ou Recusar.',
+        ],
+      },
+      {
         id: 'referencias-doi',
         badge: 'Referências',
         title: 'Cadastro Automático por DOI, ISBN e BibTeX (.bib)',
