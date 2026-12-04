@@ -2,16 +2,23 @@
 // RedijaApp — Serviço Google Drive API v3 (CRUD de Projetos e Colaboração)
 // =====================================================================
 
-import { DocumentProject, RedijaBackupFile } from '@/types/document';
+import { DocumentProject } from '@/types/document';
+import {
+  mergeCollaborativeProjects,
+  parseRedijaPayload,
+  serializeRedijaPayload,
+} from '@/core/collaboration/yjsDocument';
 
 const REDIJA_MIME_TYPE = 'application/json';
-const BACKUP_VERSION = 1;
 
 export interface DriveProjectSummary {
   id: string; // Google Drive fileId
   name: string;
   modifiedTime: string;
+  headRevisionId?: string;
   isSharedWithMe: boolean;
+  ownedByMe?: boolean;
+  canEdit?: boolean;
   /** ID do projeto RedijaApp gravado em `appProperties` (ausente em arquivos legados). */
   redijaProjectId?: string;
   sharedBy?: {
@@ -19,6 +26,29 @@ export interface DriveProjectSummary {
     email?: string;
     photoLink?: string;
   };
+}
+
+export interface DriveFileAccessInfo {
+  id: string;
+  name: string;
+  modifiedTime: string;
+  headRevisionId?: string;
+  ownedByMe: boolean;
+  isSharedWithMe: boolean;
+  canEdit: boolean;
+  sharedBy?: {
+    name?: string;
+    email?: string;
+    photoLink?: string;
+  };
+}
+
+export function buildSharedOpenUrl(fileId: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://app.redija.com.br';
+  return `${origin}/abrir?file=${encodeURIComponent(fileId)}`;
 }
 
 /**
@@ -58,10 +88,78 @@ interface GoogleDriveApiFile {
   id: string;
   name: string;
   modifiedTime: string;
+  headRevisionId?: string;
+  ownedByMe?: boolean;
+  capabilities?: { canEdit?: boolean };
   sharedWithMeTime?: string;
   sharingUser?: { displayName?: string; emailAddress?: string; photoLink?: string };
   owners?: { displayName?: string; emailAddress?: string; photoLink?: string }[];
   appProperties?: Record<string, string>;
+}
+
+/**
+ * Consulta metadados, revisão atual (`headRevisionId`), propriedade (`ownedByMe`)
+ * e permissão efetiva (`capabilities.canEdit`) de um arquivo no Google Drive.
+ */
+export async function getDriveFileAccessInfo(
+  fileId: string,
+  accessToken: string,
+): Promise<DriveFileAccessInfo> {
+  if (accessToken.startsWith('mock_dev_token')) {
+    return {
+      id: fileId,
+      name: 'Trabalho Compartilhado',
+      modifiedTime: new Date().toISOString(),
+      headRevisionId: 'mock_rev_1',
+      ownedByMe: true,
+      isSharedWithMe: false,
+      canEdit: true,
+    };
+  }
+
+  const fields = encodeURIComponent(
+    'id, name, modifiedTime, headRevisionId, ownedByMe, capabilities(canEdit), sharedWithMeTime, sharingUser, owners',
+  );
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=${fields}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  );
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new DriveRequestError(
+      res.status === 404 || res.status === 403
+        ? 'Você não tem permissão para acessar este trabalho. Peça acesso ao proprietário.'
+        : 'Não foi possível consultar o arquivo no Google Drive.',
+      res.status,
+      err,
+    );
+  }
+
+  const f = (await res.json()) as GoogleDriveApiFile;
+  const ownedByMe = f.ownedByMe !== false && !f.sharedWithMeTime;
+  const isSharedWithMe = Boolean(f.sharedWithMeTime) || f.ownedByMe === false;
+  const owner = f.owners?.[0];
+  const sharing = f.sharingUser;
+
+  return {
+    id: f.id,
+    name: (f.name || 'Trabalho Compartilhado').replace(/\.redija$/i, ''),
+    modifiedTime: f.modifiedTime || new Date().toISOString(),
+    headRevisionId: f.headRevisionId,
+    ownedByMe,
+    isSharedWithMe,
+    canEdit: f.capabilities?.canEdit !== false,
+    sharedBy: isSharedWithMe
+      ? {
+          name: owner?.displayName || sharing?.displayName || 'Outro usuário',
+          email: owner?.emailAddress || sharing?.emailAddress || '',
+          photoLink: owner?.photoLink || sharing?.photoLink || '',
+        }
+      : undefined,
+  };
 }
 
 interface GoogleDrivePermissionApi {
@@ -312,97 +410,174 @@ export async function getOrCreateProjectFolder(
  */
 export async function saveProjectToDrive(
   project: DocumentProject,
-  accessToken: string
-): Promise<{ fileId: string; modifiedTime: string }> {
+  accessToken: string,
+): Promise<{
+  fileId: string;
+  modifiedTime: string;
+  headRevisionId?: string;
+  mergedProject?: DocumentProject;
+}> {
+  if (project.canEdit === false) {
+    throw new DriveRequestError(
+      'Este trabalho está em modo somente leitura e não pode ser gravado no Drive.',
+      403,
+      { error: { message: 'Read-only file', errors: [{ reason: 'insufficientFilePermissions' }] } },
+    );
+  }
+
   // Simulação para testes de desenvolvimento local sem credencial configurada
   if (accessToken.startsWith('mock_dev_token')) {
     await new Promise((r) => setTimeout(r, 400));
     return {
       fileId: project.driveFileId || `mock_drive_file_${Date.now()}`,
       modifiedTime: new Date().toISOString(),
+      headRevisionId: `mock_rev_${Date.now()}`,
     };
   }
 
-  // O estado da lixeira é local + lixeira nativa do Drive; não vai dentro do conteúdo do arquivo.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { deletedAt: _deletedAt, driveTrashSync: _driveTrashSync, ...projectContent } = project;
-  const backupPayload: RedijaBackupFile = {
-    version: BACKUP_VERSION,
-    exportedAt: new Date().toISOString(),
-    project: projectContent,
-  };
-
-  const fileContent = JSON.stringify(backupPayload, null, 2);
   const cleanName = project.name.replace(/\.redija$/i, '').trim() || 'Sem Titulo';
   const fileName = `${cleanName}.redija`;
 
   let targetFileId = project.driveFileId;
+  let effectiveProject = project;
+  let mergedProject: DocumentProject | undefined;
 
   // Se o projeto local não possui driveFileId registrado, verifica antes no Drive
   // se já existe um arquivo com esse nome ou ID para reaproveitá-lo e não gerar duplicata
-  if (!targetFileId) {
+  if (!targetFileId && !project.isSharedWithMe) {
     const existing = await findDriveFileForProject(project, accessToken);
     if (existing) {
       targetFileId = existing.id;
     }
   }
 
-  // Garante a existência da pasta dedicada do projeto dentro de RedijaApp/
-  const projectFolderId = await getOrCreateProjectFolder(project, accessToken);
-
   // CENÁRIO A: ATUALIZAR ARQUIVO EXISTENTE NO DRIVE
   if (targetFileId) {
-    // 1. Atualiza metadados (nome caso tenha mudado e vincula appProperties e pasta)
-    const patchUrl = projectFolderId
-      ? `https://www.googleapis.com/drive/v3/files/${targetFileId}?addParents=${projectFolderId}`
-      : `https://www.googleapis.com/drive/v3/files/${targetFileId}`;
+    // 1. Consulta revisão e propriedade atuais no Drive (RDJ-03.5 / RDJ-03.10 / RDJ-03.11)
+    let remoteInfo: DriveFileAccessInfo | null = null;
+    try {
+      remoteInfo = await getDriveFileAccessInfo(targetFileId, accessToken);
+    } catch (err) {
+      if (err instanceof DriveRequestError && err.status === 404) {
+        // Arquivo foi excluído no Drive: se o usuário for o dono, recria abaixo
+        if (project.isSharedWithMe) throw err;
+        targetFileId = undefined;
+      } else if (err instanceof DriveRequestError && err.status === 403) {
+        throw err;
+      }
+    }
 
-    const patchMetaRes = await fetch(patchUrl, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        name: fileName,
-        appProperties: {
-          redijaProjectId: project.id,
-        },
-      }),
-    });
+    if (targetFileId && remoteInfo) {
+      if (!remoteInfo.canEdit) {
+        throw new DriveRequestError(
+          'Você tem apenas permissão de leitura neste trabalho.',
+          403,
+          { error: { message: 'Read-only', errors: [{ reason: 'insufficientFilePermissions' }] } },
+        );
+      }
 
-    if (patchMetaRes.ok) {
-      // 2. Atualiza o conteúdo do arquivo
-      const updateRes = await fetch(
-        `https://www.googleapis.com/upload/drive/v3/files/${targetFileId}?uploadType=media`,
-        {
+      // Se a revisão no Drive mudou desde a última sincronização, baixa e junta via Yjs CRDT antes de gravar
+      if (
+        remoteInfo.headRevisionId &&
+        project.driveHeadRevisionId &&
+        remoteInfo.headRevisionId !== project.driveHeadRevisionId
+      ) {
+        try {
+          const remoteProject = await loadProjectFromDrive(targetFileId, accessToken);
+          const merged = mergeCollaborativeProjects(project, remoteProject);
+          effectiveProject = merged.mergedProject;
+          mergedProject = merged.mergedProject;
+        } catch (mergeErr) {
+          console.warn('Não foi possível baixar revisão concorrente antes de gravar:', mergeErr);
+        }
+      }
+    }
+
+    if (targetFileId) {
+      const fileContent = serializeRedijaPayload(effectiveProject);
+      const isOwnedByMe =
+        remoteInfo !== null ? remoteInfo.ownedByMe : !effectiveProject.isSharedWithMe;
+
+      // RDJ-03.10: Só move pasta (`addParents`) e altera metadados quando `ownedByMe === true`.
+      // Em arquivos compartilhados de outra pessoa, grava o conteúdo diretamente sem alterar a pasta do dono!
+      if (isOwnedByMe) {
+        const projectFolderId = await getOrCreateProjectFolder(effectiveProject, accessToken);
+        const patchUrl = projectFolderId
+          ? `https://www.googleapis.com/drive/v3/files/${targetFileId}?addParents=${projectFolderId}`
+          : `https://www.googleapis.com/drive/v3/files/${targetFileId}`;
+
+        const patchMetaRes = await fetch(patchUrl, {
           method: 'PATCH',
           headers: {
             Authorization: `Bearer ${accessToken}`,
-            'Content-Type': REDIJA_MIME_TYPE,
+            'Content-Type': 'application/json',
           },
-          body: fileContent,
-        }
-      );
+          body: JSON.stringify({
+            name: fileName,
+            appProperties: {
+              redijaProjectId: effectiveProject.id,
+            },
+          }),
+        });
 
-      if (updateRes.ok) {
-        const data = await updateRes.json().catch(() => ({}));
-        return { fileId: data.id || targetFileId, modifiedTime: new Date().toISOString() };
+        if (!patchMetaRes.ok && patchMetaRes.status !== 404) {
+          const err = await patchMetaRes.json().catch(() => ({}));
+          throw new Error(err.error?.message || 'Falha ao sincronizar alterações no Google Drive.');
+        }
+
+        if (patchMetaRes.status === 404) {
+          targetFileId = undefined;
+        }
       }
-    } else if (patchMetaRes.status !== 404) {
-      const err = await patchMetaRes.json().catch(() => ({}));
-      throw new Error(err.error?.message || 'Falha ao sincronizar alterações no Google Drive.');
+
+      if (targetFileId) {
+        const updateRes = await fetch(
+          `https://www.googleapis.com/upload/drive/v3/files/${targetFileId}?uploadType=media&fields=id,modifiedTime,headRevisionId`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': REDIJA_MIME_TYPE,
+            },
+            body: fileContent,
+          },
+        );
+
+        if (updateRes.ok) {
+          const data = (await updateRes.json().catch(() => ({}))) as {
+            id?: string;
+            modifiedTime?: string;
+            headRevisionId?: string;
+          };
+          return {
+            fileId: data.id || targetFileId,
+            modifiedTime: data.modifiedTime || new Date().toISOString(),
+            headRevisionId: data.headRevisionId,
+            ...(mergedProject ? { mergedProject } : {}),
+          };
+        }
+
+        if (updateRes.status !== 404 || !isOwnedByMe) {
+          const err = await updateRes.json().catch(() => ({}));
+          throw new DriveRequestError(
+            'Falha ao gravar alterações no Google Drive.',
+            updateRes.status,
+            err,
+          );
+        }
+      }
     }
-    // Se recebeu 404 (arquivo foi apagado no Drive pelo usuário), continua abaixo para recriar
   }
 
   // CENÁRIO B: CRIAR NOVO ARQUIVO NO DRIVE (Multipart com appProperties e pasta pai)
+  const fileContent = serializeRedijaPayload(effectiveProject);
+  const projectFolderId = await getOrCreateProjectFolder(effectiveProject, accessToken);
   const metadata: Record<string, unknown> = {
     name: fileName,
     mimeType: REDIJA_MIME_TYPE,
     description: 'Documento científico criado com RedijaApp',
     appProperties: {
-      redijaProjectId: project.id,
+      redijaProjectId: effectiveProject.id,
     },
   };
   if (projectFolderId) {
@@ -414,12 +589,12 @@ export async function saveProjectToDrive(
   form.append('file', new Blob([fileContent], { type: REDIJA_MIME_TYPE }));
 
   const createRes = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime',
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime,headRevisionId',
     {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}` },
       body: form,
-    }
+    },
   );
 
   if (!createRes.ok) {
@@ -427,8 +602,16 @@ export async function saveProjectToDrive(
     throw new Error(err.error?.message || 'Falha ao criar arquivo no Google Drive.');
   }
 
-  const data = await createRes.json();
-  return { fileId: data.id, modifiedTime: data.modifiedTime || new Date().toISOString() };
+  const data = (await createRes.json()) as {
+    id: string;
+    modifiedTime?: string;
+    headRevisionId?: string;
+  };
+  return {
+    fileId: data.id,
+    modifiedTime: data.modifiedTime || new Date().toISOString(),
+    headRevisionId: data.headRevisionId,
+  };
 }
 
 /**
@@ -442,6 +625,11 @@ export async function saveProjectPdfToDrive(
   pdfBytes: Uint8Array,
   accessToken: string,
 ): Promise<{ fileId: string; modifiedTime: string } | null> {
+  // RDJ-03.10 Cenário 3 / RDJ-03.11: Nunca cria pasta nem move PDF quando o trabalho pertence a outra pessoa ou é somente leitura
+  if (project.canEdit === false || project.isSharedWithMe) {
+    return null;
+  }
+
   // Simulação para testes de desenvolvimento local
   if (accessToken.startsWith('mock_dev_token')) {
     return {
@@ -603,14 +791,14 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 
   const query = encodeURIComponent("name contains '.redija' and trashed = false");
   const fields = encodeURIComponent(
-    'files(id, name, modifiedTime, sharedWithMeTime, sharingUser, owners, appProperties)'
+    'files(id, name, modifiedTime, headRevisionId, ownedByMe, capabilities(canEdit), sharedWithMeTime, sharingUser, owners, appProperties)',
   );
 
   const response = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=modifiedTime desc`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
-    }
+    },
   );
 
   if (!response.ok) {
@@ -626,7 +814,7 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
   );
 
   return projectFiles.map((f: GoogleDriveApiFile) => {
-    const isShared = Boolean(f.sharedWithMeTime);
+    const isShared = Boolean(f.sharedWithMeTime) || f.ownedByMe === false;
     const owner = f.owners?.[0];
     const sharing = f.sharingUser;
 
@@ -634,15 +822,18 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
       id: f.id,
       name: f.name.replace(/\.redija$/i, ''),
       modifiedTime: f.modifiedTime,
+      ...(f.headRevisionId ? { headRevisionId: f.headRevisionId } : {}),
       isSharedWithMe: isShared,
+      ownedByMe: !isShared,
+      canEdit: f.capabilities?.canEdit !== false,
       ...(f.appProperties?.redijaProjectId
         ? { redijaProjectId: f.appProperties.redijaProjectId }
         : {}),
       sharedBy: isShared
         ? {
-            name: sharing?.displayName || owner?.displayName || 'Outro usuário',
-            email: sharing?.emailAddress || owner?.emailAddress || '',
-            photoLink: sharing?.photoLink || owner?.photoLink || '',
+            name: owner?.displayName || sharing?.displayName || 'Outro usuário',
+            email: owner?.emailAddress || sharing?.emailAddress || '',
+            photoLink: owner?.photoLink || sharing?.photoLink || '',
           }
         : undefined,
     };
@@ -687,28 +878,41 @@ export async function listTrashedDriveProjectIds(accessToken: string): Promise<S
  */
 export async function loadProjectFromDrive(
   fileId: string,
-  accessToken: string
+  accessToken: string,
+  accessInfo?: DriveFileAccessInfo,
 ): Promise<DocumentProject> {
   const response = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
-    }
+    },
   );
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
-    throw new Error(err.error?.message || 'Erro ao carregar o arquivo do Google Drive.');
+    throw new DriveRequestError(
+      err.error?.message || 'Erro ao carregar o arquivo do Google Drive.',
+      response.status,
+      err,
+    );
   }
 
-  const backupData = (await response.json()) as RedijaBackupFile;
-  if (!backupData || !backupData.project) {
-    throw new Error('O arquivo selecionado não é um documento válido do RedijaApp.');
-  }
+  const rawText =
+    typeof response.text === 'function'
+      ? await response.text()
+      : JSON.stringify(await response.json());
+  const { project: loadedProject } = parseRedijaPayload(rawText, { assignNewId: false });
 
-  const loadedProject = backupData.project;
   loadedProject.driveFileId = fileId;
   loadedProject.driveSyncedAt = new Date().toISOString();
+  if (accessInfo) {
+    loadedProject.driveHeadRevisionId = accessInfo.headRevisionId;
+    loadedProject.canEdit = accessInfo.canEdit;
+    loadedProject.isSharedWithMe = accessInfo.isSharedWithMe;
+    if (accessInfo.sharedBy) {
+      loadedProject.sharedBy = accessInfo.sharedBy;
+    }
+  }
 
   return loadedProject;
 }
@@ -870,15 +1074,20 @@ export async function deleteAllUserDriveProjects(accessToken: string): Promise<n
 export async function inviteCollaborator(
   fileId: string,
   emailAddress: string,
-  accessToken: string
-): Promise<void> {
+  accessToken: string,
+  role: 'writer' | 'reader' = 'writer',
+): Promise<{ openUrl: string }> {
+  const openUrl = buildSharedOpenUrl(fileId);
   if (accessToken.startsWith('mock_dev_token')) {
     await new Promise((r) => setTimeout(r, 400));
-    return;
+    return { openUrl };
   }
 
+  const emailMessage = encodeURIComponent(
+    `Abra e colabore neste trabalho diretamente no RedijaApp: ${openUrl}`,
+  );
   const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${fileId}/permissions?sendNotificationEmail=true`,
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=true&emailMessage=${emailMessage}`,
     {
       method: 'POST',
       headers: {
@@ -886,17 +1095,18 @@ export async function inviteCollaborator(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        role: 'writer',
+        role,
         type: 'user',
         emailAddress: emailAddress.trim(),
       }),
-    }
+    },
   );
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error?.message || 'Não foi possível convidar este usuário.');
   }
+  return { openUrl };
 }
 
 /**

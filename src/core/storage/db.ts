@@ -3,11 +3,12 @@
 // =====================================================================
 
 import Dexie, { type Table } from 'dexie';
-import { DocumentProject, RedijaBackupFile } from '@/types/document';
+import { DocumentProject } from '@/types/document';
 import { validateProjectQuota } from './imageQuota';
 import { normalizeProject } from './schemaNormalizer';
 import { saveEmergencySnapshot } from './emergencyBackup';
 import { addDriveTombstone } from './driveTrash';
+import { parseRedijaPayload, serializeRedijaPayload } from '@/core/collaboration/yjsDocument';
 
 const ACTIVE_PROJECT_KEY = 'redija:activeProjectId';
 export const TRASH_RETENTION_DAYS = 30;
@@ -337,84 +338,18 @@ export function setActiveProjectId(id: string, ownerEmail?: string | null): void
 }
 
 /**
- * Serializa um projeto para o formato de arquivo de backup `.redija`.
+ * Serializa um projeto para o formato de arquivo de backup `.redija` (v2 colaborativo com Yjs + snapshot).
  */
 export function serializeBackup(project: DocumentProject): string {
-  const payload: RedijaBackupFile = {
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    project,
-  };
-  return JSON.stringify(payload, null, 2);
+  return serializeRedijaPayload(project);
 }
 
 /**
- * Lê e valida um arquivo `.redija` (ou JSON de projeto), atribuindo um novo ID
+ * Lê e valida um arquivo `.redija` (v1 ou v2 colaborativo), atribuindo um novo ID
  * para evitar colisões caso o projeto já exista localmente.
  */
 export function parseBackup(jsonString: string): DocumentProject {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(jsonString);
-  } catch {
-    throw new Error('Arquivo inválido: o conteúdo não é um JSON válido.');
-  }
-
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Estrutura de arquivo .redija inválida.');
-  }
-
-  const candidate =
-    'project' in parsed && parsed.project && typeof parsed.project === 'object'
-      ? (parsed.project as Partial<DocumentProject>)
-      : (parsed as Partial<DocumentProject>);
-
-  if (
-    typeof candidate.name !== 'string' ||
-    !candidate.metadata ||
-    !Array.isArray(candidate.blocks) ||
-    !Array.isArray(candidate.references)
-  ) {
-    throw new Error(
-      'O arquivo selecionado não contém os dados obrigatórios de um projeto do RedijaApp.',
-    );
-  }
-
-  const projectToImport: DocumentProject = {
-    id: crypto.randomUUID(),
-    name: candidate.name,
-    templateType: candidate.templateType ?? 'tcc',
-    metadata: {
-      title: candidate.metadata.title ?? '',
-      subtitle: candidate.metadata.subtitle ?? '',
-      author: candidate.metadata.author ?? '',
-      advisor: candidate.metadata.advisor ?? '',
-      nature: candidate.metadata.nature ?? '',
-      institution: candidate.metadata.institution ?? '',
-      course: candidate.metadata.course ?? '',
-      location: candidate.metadata.location ?? '',
-      year: candidate.metadata.year ?? String(new Date().getFullYear()),
-      abstract: candidate.metadata.abstract ?? '',
-      keywords: Array.isArray(candidate.metadata.keywords) ? candidate.metadata.keywords : [],
-      coadvisor: candidate.metadata.coadvisor,
-      includeApprovalPage: candidate.metadata.includeApprovalPage,
-      approvalDate: candidate.metadata.approvalDate,
-      committeeMembers: candidate.metadata.committeeMembers,
-      includeFiguresList: candidate.metadata.includeFiguresList,
-      includeBoxesList: candidate.metadata.includeBoxesList,
-      includeTablesList: candidate.metadata.includeTablesList,
-      institutionLogoDataUrl: candidate.metadata.institutionLogoDataUrl,
-      abbreviations: candidate.metadata.abbreviations,
-      symbols: candidate.metadata.symbols,
-      glossary: candidate.metadata.glossary,
-      appendices: candidate.metadata.appendices,
-      annexes: candidate.metadata.annexes,
-    },
-    templateConfig: candidate.templateConfig,
-    blocks: candidate.blocks,
-    references: candidate.references,
-    updatedAt: new Date().toISOString(),
-  };
+  const { project: projectToImport } = parseRedijaPayload(jsonString, { assignNewId: true });
 
   const quotaCheck = validateProjectQuota(projectToImport);
   if (!quotaCheck.valid) {

@@ -9,7 +9,10 @@ import {
   SubImageItem,
 } from '@/types/document';
 import { getReferenceIndexMap } from '@/core/transpiler/abntLinter';
-import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
+import {
+  CollaboratorPresence,
+  type RealtimeConnectionStatus,
+} from '@/core/collaboration/yjsCollabProvider';
 import {
   calculateProjectImageBytes,
   getBlockImages,
@@ -17,7 +20,16 @@ import {
   MAX_IMAGES_PER_BLOCK,
   validateMultipleImageUploadsForProject,
 } from '@/core/storage/imageQuota';
-import { FileEdit, Minus, Plus } from 'lucide-react';
+import {
+  FileEdit,
+  History,
+  Lock,
+  MessageSquare,
+  Minus,
+  PenLine,
+  Plus,
+  WifiOff,
+} from 'lucide-react';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
 import {
   SlashCommandType,
@@ -43,6 +55,28 @@ interface EditorProps {
   referenceOrdering?: ReferenceOrdering;
   isFullWidth?: boolean;
   isCompact?: boolean;
+  readOnly?: boolean;
+  suggestionMode?: boolean;
+  onToggleSuggestionMode?: () => void;
+  openCommentsCount?: number;
+  onOpenCommentsDrawer?: () => void;
+  onOpenVersionHistory?: () => void;
+  realtimeStatus?: RealtimeConnectionStatus;
+  currentAuthorName?: string;
+  onCreateComment?: (
+    blockId: string,
+    payload: { commentId: string; quotedText: string; content: string },
+  ) => void;
+  onSelectCommentId?: (commentId: string) => void;
+  onCreateSuggestion?: (
+    blockId: string,
+    payload: {
+      suggestionId: string;
+      kind: 'insert' | 'delete' | 'replace';
+      originalText: string;
+      suggestedText: string;
+    },
+  ) => void;
   activeCollaborators?: CollaboratorPresence[];
   onOpenReferenceModal?: () => void;
   onChangeBlocks: (blocks: Block[]) => void;
@@ -65,6 +99,17 @@ export const Editor: React.FC<EditorProps> = ({
   referenceOrdering = 'alphabetical',
   isFullWidth = false,
   isCompact = false,
+  readOnly = false,
+  suggestionMode = false,
+  onToggleSuggestionMode,
+  openCommentsCount = 0,
+  onOpenCommentsDrawer,
+  onOpenVersionHistory,
+  realtimeStatus = 'idle',
+  currentAuthorName,
+  onCreateComment,
+  onSelectCommentId,
+  onCreateSuggestion,
   activeCollaborators = [],
   onOpenReferenceModal,
   onChangeBlocks,
@@ -91,12 +136,14 @@ export const Editor: React.FC<EditorProps> = ({
   const sectionNumbers = useMemo(() => computeSectionNumbers(blocks), [blocks]);
 
   const updateBlockContent = (id: string, content: string) => {
+    if (readOnly) return;
     const current = blocks.find((b) => b.id === id);
     if (!current || shouldSkipContentUpdate(current.content, content)) return;
     onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, content } : b)));
   };
 
   const updateBlockMeta = (id: string, meta: NonNullable<Block['meta']>) => {
+    if (readOnly) return;
     const current = blocks.find((b) => b.id === id);
     if (current && JSON.stringify(current.meta) === JSON.stringify({ ...current.meta, ...meta })) {
       return;
@@ -107,6 +154,7 @@ export const Editor: React.FC<EditorProps> = ({
   };
 
   const addBlock = (afterId: string, type: BlockType = 'paragraph') => {
+    if (readOnly) return;
     const newId = crypto.randomUUID();
     const newBlock: Block = {
       id: newId,
@@ -129,7 +177,7 @@ export const Editor: React.FC<EditorProps> = ({
   };
 
   const removeBlock = (id: string) => {
-    if (blocks.length <= 1) return;
+    if (readOnly || blocks.length <= 1) return;
     const index = blocks.findIndex((b) => b.id === id);
     const next = blocks.filter((b) => b.id !== id);
     onChangeBlocks(next);
@@ -140,6 +188,7 @@ export const Editor: React.FC<EditorProps> = ({
 
   /** Move um bloco uma posição para cima (-1) ou para baixo (+1), mantendo o foco nele. */
   const moveBlock = (id: string, direction: -1 | 1) => {
+    if (readOnly) return;
     const index = blocks.findIndex((b) => b.id === id);
     const target = index + direction;
     if (index < 0 || target < 0 || target >= blocks.length) return;
@@ -161,6 +210,7 @@ export const Editor: React.FC<EditorProps> = ({
   };
 
   const changeBlockType = (id: string, type: BlockType) => {
+    if (readOnly) return;
     onChangeBlocks(
       blocks.map((b) =>
         b.id === id
@@ -344,8 +394,14 @@ export const Editor: React.FC<EditorProps> = ({
           citationStyle={citationStyle}
           citationFormat={citationFormat}
           autoFocus={autoFocus}
+          readOnly={readOnly}
+          suggestionMode={suggestionMode}
+          currentAuthorName={currentAuthorName}
           openCitationTrigger={citationTriggerByBlock[block.id] ?? 0}
           onOpenNewReferenceModal={onOpenReferenceModal}
+          onCreateComment={onCreateComment}
+          onSelectCommentId={onSelectCommentId}
+          onCreateSuggestion={onCreateSuggestion}
           onUpdateContent={updateBlockContent}
           onUpdateMeta={updateBlockMeta}
           onAddBlock={addBlock}
@@ -393,20 +449,91 @@ export const Editor: React.FC<EditorProps> = ({
     <section aria-label="Editor de texto" className="flex-1 min-w-0 h-full flex flex-col bg-surface">
       {/* Barra do painel: mesmo padrão do PDF, com os controles no canto superior direito */}
       {!isCompact && (
-        <div className="min-h-10 shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-1 flex items-center justify-between gap-2 text-xs text-slate-600">
+        <div className="min-h-10 shrink-0 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 px-3 py-1 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
           <div className="flex items-center gap-1.5 min-w-0">
-            <FileEdit className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
+            <FileEdit className="w-3.5 h-3.5 text-brand-700 dark:text-brand-400 shrink-0" aria-hidden="true" />
             <span className="font-medium truncate">Texto</span>
             <span className="text-slate-500 shrink-0">• {blocks.length} blocos</span>
           </div>
-          <PaneWindowControls
-            label="Texto"
-            isMaximized={isMaximized}
-            onMaximize={onMaximize}
-            onRestore={onRestoreLayout}
-            onMinimize={onMinimize}
-            minimizeIcon={<Minus className="w-4 h-4" />}
-          />
+          <div className="flex items-center gap-1.5">
+            {!readOnly && onToggleSuggestionMode && (
+              <button
+                type="button"
+                onClick={onToggleSuggestionMode}
+                aria-pressed={suggestionMode}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border transition-colors ${
+                  suggestionMode
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+                title="Quando ativo, suas edições são marcadas como sugestões para o autor aceitar ou recusar"
+              >
+                <PenLine className="w-3.5 h-3.5" />
+                <span>{suggestionMode ? 'Sugerindo' : 'Modo sugestão'}</span>
+              </button>
+            )}
+            {onOpenCommentsDrawer && (
+              <button
+                type="button"
+                onClick={onOpenCommentsDrawer}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-colors"
+                title="Abrir painel de comentários e sugestões"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>Comentários</span>
+                {openCommentsCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold text-[11px]">
+                    {openCommentsCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {onOpenVersionHistory && (
+              <button
+                type="button"
+                onClick={onOpenVersionHistory}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                title="Ver e restaurar histórico de versões"
+              >
+                <History className="w-3.5 h-3.5 text-brand-700 dark:text-brand-400" />
+                <span className="hidden xl:inline">Versões</span>
+              </button>
+            )}
+            <PaneWindowControls
+              label="Texto"
+              isMaximized={isMaximized}
+              onMaximize={onMaximize}
+              onRestore={onRestoreLayout}
+              onMinimize={onMinimize}
+              minimizeIcon={<Minus className="w-4 h-4" />}
+            />
+          </div>
+        </div>
+      )}
+
+      {readOnly && (
+        <div
+          role="status"
+          className="shrink-0 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 px-3 py-2 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <Lock className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            <strong>Somente leitura:</strong> você abriu este trabalho como leitor. Peça permissão
+            de edição ao autor ou duplique o projeto para editar uma cópia sua.
+          </span>
+        </div>
+      )}
+
+      {realtimeStatus === 'offline' && !readOnly && (
+        <div
+          role="status"
+          className="shrink-0 bg-slate-100 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 px-3 py-1.5 flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300"
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+          <span>
+            Edição em tempo real indisponível agora — suas alterações continuam sendo salvas no
+            Google Drive.
+          </span>
         </div>
       )}
 
@@ -472,36 +599,39 @@ export const Editor: React.FC<EditorProps> = ({
               {/* Badge Flutuante do Colaborador Ativo no Bloco */}
               {activeCollab && (
                 <div
-                  className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-100 text-brand-800 border border-brand-300 shadow-xs animate-in fade-in zoom-in-95 duration-150"
+                  className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-white shadow-xs animate-in fade-in zoom-in-95 duration-150"
+                  style={{ backgroundColor: activeCollab.user.color || '#0f766e' }}
                   title={`${activeCollab.user.name} (${activeCollab.user.email}) está editando este bloco`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                   <span>{activeCollab.user.name.split(' ')[0]} está aqui</span>
                 </div>
               )}
 
-              <BlockControlsGutter
-                blockId={block.id}
-                isMenuOpen={activeMenuBlockId === block.id}
-                isCompact={isCompact}
-                isActive={focusedBlockId === block.id || activeMenuBlockId === block.id}
-                canDelete={blocks.length > 1}
-                canMoveUp={blockIndex > 0}
-                canMoveDown={blockIndex < blocks.length - 1}
-                onMoveUp={(id) => moveBlock(id, -1)}
-                onMoveDown={(id) => moveBlock(id, 1)}
-                onAddBelow={(id) => addBlock(id)}
-                onToggleMenu={(id) => {
-                  setActiveMenuBlockId(activeMenuBlockId === id ? null : id);
-                  setMenuSearch('');
-                }}
-                onRemove={removeBlock}
-                onDragStart={(id) => setDraggedBlockId(id)}
-                onDragEnd={() => {
-                  setDraggedBlockId(null);
-                  setDragOverBlockId(null);
-                }}
-              />
+              {!readOnly && (
+                <BlockControlsGutter
+                  blockId={block.id}
+                  isMenuOpen={activeMenuBlockId === block.id}
+                  isCompact={isCompact}
+                  isActive={focusedBlockId === block.id || activeMenuBlockId === block.id}
+                  canDelete={blocks.length > 1}
+                  canMoveUp={blockIndex > 0}
+                  canMoveDown={blockIndex < blocks.length - 1}
+                  onMoveUp={(id) => moveBlock(id, -1)}
+                  onMoveDown={(id) => moveBlock(id, 1)}
+                  onAddBelow={(id) => addBlock(id)}
+                  onToggleMenu={(id) => {
+                    setActiveMenuBlockId(activeMenuBlockId === id ? null : id);
+                    setMenuSearch('');
+                  }}
+                  onRemove={removeBlock}
+                  onDragStart={(id) => setDraggedBlockId(id)}
+                  onDragEnd={() => {
+                    setDraggedBlockId(null);
+                    setDragOverBlockId(null);
+                  }}
+                />
+              )}
 
               {activeMenuBlockId === block.id && (
                 <SlashCommandMenu
@@ -524,14 +654,16 @@ export const Editor: React.FC<EditorProps> = ({
         })}
 
         {/* Botão para adicionar bloco no final */}
-        <button
-          type="button"
-          onClick={() => addBlock(blocks[blocks.length - 1]?.id ?? '', 'paragraph')}
-          className="mt-4 flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Adicionar parágrafo</span>
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => addBlock(blocks[blocks.length - 1]?.id ?? '', 'paragraph')}
+            className="mt-4 flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Adicionar parágrafo</span>
+          </button>
+        )}
       </div>
       </div>
     </section>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { FileEdit, Loader2, PanelLeftOpen, PanelRightOpen } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
@@ -23,22 +23,43 @@ import { LoginScreen } from '@/components/LoginScreen';
 import { DocsPage } from '@/components/docs/DocsPage';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ImportProgressModal } from '@/components/import/ImportProgressModal';
+import { OpenSharedProjectScreen } from '@/components/collaboration/OpenSharedProjectScreen';
+import { CommentsDrawer } from '@/components/collaboration/CommentsDrawer';
+import { VersionHistoryModal } from '@/components/collaboration/VersionHistoryModal';
 import { IMPORT_ACCEPT } from '@/core/storage/documentImporter';
+import { saveProject } from '@/core/storage/db';
 import { PaneRestoreRail } from '@/components/ui/PaneRestoreRail';
 import { useGoogleAuth } from '@/core/auth/GoogleAuthContext';
 import { isBetaNoticeDismissed } from '@/core/version';
 import { dismissBackupNotice, isBackupNoticeDismissed } from '@/core/backupNotice';
 import {
   AcademicReference,
+  CommentAuthor,
+  CommentThread,
   DEFAULT_TEMPLATE_CONFIG,
   DocumentProject,
   ProjectTemplateType,
+  TrackedSuggestion,
 } from '@/types/document';
 import { type ContextualGuideMode } from '@/core/templates/templateCapabilities';
+import {
+  addReplyToThread,
+  applySuggestionDecision,
+  createCommentThread,
+  deleteThreadReply,
+  editThreadReplyContent,
+  editThreadRootContent,
+  reconcileAndOrderComments,
+  recordVersionSnapshot,
+  removeCommentAnchorFromBlocks,
+  reopenCommentThread,
+  resolveCommentThread,
+  restoreVersionNonDestructively,
+} from '@/core/collaboration/editorialReview';
 import { useAppRoute } from '@/hooks/useAppRoute';
 import { MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH, usePaneLayout } from '@/hooks/usePaneLayout';
-import { useUndoRedoHistory } from '@/hooks/useUndoRedoHistory';
-import { useRealtimeCollab } from '@/hooks/useRealtimeCollab';
+import { useCollaborativeHistory } from '@/hooks/useCollaborativeHistory';
+import { useCollabSession } from '@/hooks/useCollabSession';
 import {
   FALLBACK_INITIAL_PROJECT,
   useProjectWorkspace,
@@ -75,6 +96,10 @@ export const App: React.FC = () => {
   );
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isAccountSettingsOpen, setIsAccountSettingsOpen] = useState(false);
+  const [isCommentsDrawerOpen, setIsCommentsDrawerOpen] = useState(false);
+  const [activeCommentThreadId, setActiveCommentThreadId] = useState<string | null>(null);
+  const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
+  const [suggestionMode, setSuggestionMode] = useState(false);
 
   // Autenticação Google e perfil convidado local
   const {
@@ -93,7 +118,16 @@ export const App: React.FC = () => {
 
   const activeOwner = isAuthenticated && user ? user.email : 'local';
   const isSessionActive = isAuthenticated || isGuestMode;
-  const { route, sectionId, projectId, navigateTo, openProjectRoute, goHomeRoute } = useAppRoute();
+  const isReadOnly = project.canEdit === false;
+  const currentAuthor: CommentAuthor = useMemo(
+    () =>
+      isAuthenticated && user
+        ? { name: user.name, email: user.email, picture: user.picture }
+        : { name: 'Você (local)', email: 'local' },
+    [isAuthenticated, user],
+  );
+  const { route, sectionId, projectId, sharedFileId, navigateTo, openProjectRoute, goHomeRoute } =
+    useAppRoute();
   const handleOpenFullDocs = useCallback(
     (targetSectionId?: string) => navigateTo('/docs', targetSectionId),
     [navigateTo],
@@ -126,22 +160,34 @@ export const App: React.FC = () => {
     canUndo,
     canRedo,
     recordHistorySnapshot,
+    applyRemoteYjsUpdate,
+    getEncodedYjsState,
     handleUndo,
     handleRedo,
     clearHistory,
-  } = useUndoRedoHistory(setProject);
+  } = useCollaborativeHistory(project, setProject);
 
-  const {
-    activeCollaborators,
-    broadcastCursor,
-    broadcastBlocksSync,
-    broadcastBlockUpdate,
-  } = useRealtimeCollab({
-    isAuthenticated,
-    user,
-    driveFileId: project.driveFileId,
-    setProject,
-  });
+  const { activeCollaborators, realtimeStatus, broadcastCursor, broadcastYjsState } =
+    useCollabSession({
+      isAuthenticated,
+      user,
+      driveFileId: project.driveFileId,
+      canEdit: !isReadOnly,
+      getValidAccessToken,
+      getLocalState: () => {
+        const state = getEncodedYjsState();
+        return state ? { base64: state.base64, assets: state.assets } : null;
+      },
+      onRemoteUpdate: applyRemoteYjsUpdate,
+    });
+
+  const emitYjsUpdate = useCallback(() => {
+    if (isReadOnly) return;
+    const state = getEncodedYjsState();
+    if (state) {
+      broadcastYjsState(state.update, state.assets);
+    }
+  }, [isReadOnly, getEncodedYjsState, broadcastYjsState]);
 
   // Sem trabalhos, a própria Home mostra o estado vazio (não há modal para abrir)
   const handleEmptyWorkspace = useCallback(() => {}, []);
@@ -187,8 +233,8 @@ export const App: React.FC = () => {
     isSessionActive,
     recordHistorySnapshot,
     clearHistory,
-    onBroadcastBlocksSync: broadcastBlocksSync,
-    onBroadcastBlockUpdate: broadcastBlockUpdate,
+    onBroadcastBlocksSync: emitYjsUpdate,
+    onBroadcastBlockUpdate: emitYjsUpdate,
     onEmptyWorkspace: handleEmptyWorkspace,
     onProjectImported: handleProjectImported,
     onReferenceUpdated: clearEditingReference,
@@ -368,6 +414,254 @@ export const App: React.FC = () => {
     e.preventDefault();
   };
 
+  // Em colaboração ativa, persiste no Drive também após 30s de inatividade ou ao fechar aba (RDJ-03.6)
+  useEffect(() => {
+    if (!isAuthenticated || isReadOnly || !project.driveFileId || activeCollaborators.length === 0) {
+      return;
+    }
+    const idleTimer = window.setTimeout(() => {
+      void handleEnsureProjectSavedToDrive();
+    }, 30_000);
+    const onPageHide = () => {
+      void handleEnsureProjectSavedToDrive();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearTimeout(idleTimer);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [
+    isAuthenticated,
+    isReadOnly,
+    project.driveFileId,
+    project.updatedAt,
+    activeCollaborators.length,
+    handleEnsureProjectSavedToDrive,
+  ]);
+
+  // Comentários reconciliados e ordenados conforme posição no texto (RDJ-03.3)
+  const reconciledComments = useMemo(
+    () => reconcileAndOrderComments(project.comments ?? [], project.blocks),
+    [project.comments, project.blocks],
+  );
+  const openCommentsCount = useMemo(
+    () => reconciledComments.filter((c) => c.status === 'open').length,
+    [reconciledComments],
+  );
+
+  const mutateReviewState = useCallback(
+    (updater: (prev: DocumentProject) => DocumentProject) => {
+      if (isReadOnly) return;
+      setProject((prev) => {
+        recordHistorySnapshot(prev, true);
+        return {
+          ...updater(prev),
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      queueMicrotask(emitYjsUpdate);
+    },
+    [isReadOnly, recordHistorySnapshot, emitYjsUpdate],
+  );
+
+  const handleCreateComment = useCallback(
+    (blockId: string, payload: { commentId: string; quotedText: string; content: string }) => {
+      try {
+        const thread = createCommentThread({
+          id: payload.commentId,
+          blockId,
+          quotedText: payload.quotedText,
+          content: payload.content,
+          author: currentAuthor,
+        });
+        mutateReviewState((prev) => ({
+          ...prev,
+          comments: [...(prev.comments ?? []), thread],
+        }));
+        setActiveCommentThreadId(thread.id);
+        setIsCommentsDrawerOpen(true);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Não foi possível criar o comentário.');
+      }
+    },
+    [currentAuthor, mutateReviewState],
+  );
+
+  const handleSelectCommentId = useCallback((commentId: string) => {
+    setActiveCommentThreadId(commentId);
+    setIsCommentsDrawerOpen(true);
+  }, []);
+
+  const handleSelectCommentThread = useCallback((thread: CommentThread) => {
+    setActiveCommentThreadId(thread.id);
+    const el = document.querySelector<HTMLElement>(`[data-block-id="${thread.blockId}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
+  const handleAddCommentReply = useCallback(
+    (threadId: string, content: string) => {
+      mutateReviewState((prev) => ({
+        ...prev,
+        comments: (prev.comments ?? []).map((t) =>
+          t.id === threadId ? addReplyToThread(t, content, currentAuthor) : t,
+        ),
+      }));
+    },
+    [currentAuthor, mutateReviewState],
+  );
+
+  const handleEditCommentRoot = useCallback(
+    (threadId: string, content: string) => {
+      mutateReviewState((prev) => ({
+        ...prev,
+        comments: (prev.comments ?? []).map((t) =>
+          t.id === threadId ? editThreadRootContent(t, content, currentAuthor.email) : t,
+        ),
+      }));
+    },
+    [currentAuthor.email, mutateReviewState],
+  );
+
+  const handleDeleteCommentThread = useCallback(
+    (threadId: string) => {
+      mutateReviewState((prev) => ({
+        ...prev,
+        blocks: removeCommentAnchorFromBlocks(prev.blocks, threadId),
+        comments: (prev.comments ?? []).filter((t) => t.id !== threadId),
+      }));
+      setActiveCommentThreadId((prev) => (prev === threadId ? null : prev));
+    },
+    [mutateReviewState],
+  );
+
+  const handleEditCommentReply = useCallback(
+    (threadId: string, replyId: string, content: string) => {
+      mutateReviewState((prev) => ({
+        ...prev,
+        comments: (prev.comments ?? []).map((t) =>
+          t.id === threadId
+            ? editThreadReplyContent(t, replyId, content, currentAuthor.email)
+            : t,
+        ),
+      }));
+    },
+    [currentAuthor.email, mutateReviewState],
+  );
+
+  const handleDeleteCommentReply = useCallback(
+    (threadId: string, replyId: string) => {
+      mutateReviewState((prev) => ({
+        ...prev,
+        comments: (prev.comments ?? []).map((t) =>
+          t.id === threadId ? deleteThreadReply(t, replyId, currentAuthor.email) : t,
+        ),
+      }));
+    },
+    [currentAuthor.email, mutateReviewState],
+  );
+
+  const handleResolveCommentThread = useCallback(
+    (threadId: string) => {
+      mutateReviewState((prev) => ({
+        ...prev,
+        comments: (prev.comments ?? []).map((t) =>
+          t.id === threadId ? resolveCommentThread(t, currentAuthor) : t,
+        ),
+      }));
+    },
+    [currentAuthor, mutateReviewState],
+  );
+
+  const handleReopenCommentThread = useCallback(
+    (threadId: string) => {
+      mutateReviewState((prev) => ({
+        ...prev,
+        comments: (prev.comments ?? []).map((t) =>
+          t.id === threadId ? reopenCommentThread(t) : t,
+        ),
+      }));
+    },
+    [mutateReviewState],
+  );
+
+  const handleCreateSuggestion = useCallback(
+    (
+      blockId: string,
+      payload: {
+        suggestionId: string;
+        kind: 'insert' | 'delete' | 'replace';
+        originalText: string;
+        suggestedText: string;
+      },
+    ) => {
+      const suggestion: TrackedSuggestion = {
+        id: payload.suggestionId,
+        blockId,
+        originalText: payload.originalText,
+        suggestedText: payload.suggestedText,
+        author: currentAuthor,
+        createdAt: new Date().toISOString(),
+        status: 'pending',
+      };
+      mutateReviewState((prev) => ({
+        ...prev,
+        suggestions: [...(prev.suggestions ?? []), suggestion],
+      }));
+    },
+    [currentAuthor, mutateReviewState],
+  );
+
+  const handleAcceptSuggestion = useCallback(
+    (suggestionId: string) => {
+      mutateReviewState((prev) => applySuggestionDecision(prev, suggestionId, 'accept'));
+    },
+    [mutateReviewState],
+  );
+
+  const handleRejectSuggestion = useCallback(
+    (suggestionId: string) => {
+      mutateReviewState((prev) => applySuggestionDecision(prev, suggestionId, 'reject'));
+    },
+    [mutateReviewState],
+  );
+
+  const handleSaveManualVersion = useCallback(() => {
+    mutateReviewState((prev) => ({
+      ...prev,
+      versions: recordVersionSnapshot(prev, currentAuthor, {
+        label: 'Versão salva manualmente',
+        force: true,
+      }),
+    }));
+    toast.success('Versão salva no histórico.');
+  }, [currentAuthor, mutateReviewState]);
+
+  const handleRestoreVersion = useCallback(
+    (versionId: string) => {
+      try {
+        mutateReviewState((prev) => restoreVersionNonDestructively(prev, versionId, currentAuthor));
+        setIsVersionHistoryOpen(false);
+        toast.success('Versão restaurada. A versão anterior continua preservada no histórico.');
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Não foi possível restaurar a versão.');
+      }
+    },
+    [currentAuthor, mutateReviewState],
+  );
+
+  const handleLoadedSharedProject = useCallback(
+    async (loaded: DocumentProject) => {
+      await saveProject(loaded);
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === loaded.id);
+        return exists ? prev.map((p) => (p.id === loaded.id ? loaded : p)) : [loaded, ...prev];
+      });
+      handleSelectProject(loaded);
+      openProjectRoute(loaded.id);
+    },
+    [setProjects, handleSelectProject, openProjectRoute],
+  );
+
   if (route === 'docs') {
     return (
       <DocsPage
@@ -376,6 +670,20 @@ export const App: React.FC = () => {
         isSessionActive={isSessionActive}
         initialSectionId={sectionId}
         onNavigateApp={() => navigateTo('/')}
+      />
+    );
+  }
+
+  if (route === 'open-shared') {
+    return (
+      <OpenSharedProjectScreen
+        fileId={sharedFileId}
+        isAuthenticated={isAuthenticated}
+        userEmail={user?.email}
+        onLogin={() => login(false)}
+        getValidAccessToken={getValidAccessToken}
+        onLoadedProject={handleLoadedSharedProject}
+        onGoHome={() => navigateTo('/')}
       />
     );
   }
@@ -456,6 +764,7 @@ export const App: React.FC = () => {
         user={user}
         isAuthenticated={isAuthenticated}
         isAuthLoading={isAuthLoading}
+        isReadOnly={isEditorView && isReadOnly}
         activeCollaborators={activeCollaborators}
         onLogin={handleLoginClick}
         onLogout={handleLogout}
@@ -522,6 +831,7 @@ export const App: React.FC = () => {
             >
               <Sidebar
                 project={project}
+                readOnly={isReadOnly}
                 metadata={project.metadata}
                 onChangeMetadata={handleMetadataChange}
                 onChangeSidebarConfig={handleChangeSidebarConfig}
@@ -605,6 +915,17 @@ export const App: React.FC = () => {
                 referenceOrdering={project.templateConfig?.referenceOrdering}
                 isFullWidth={isCompact || (!showSidebar && !showPreview)}
                 isCompact={isCompact}
+                readOnly={isReadOnly}
+                suggestionMode={suggestionMode}
+                onToggleSuggestionMode={() => setSuggestionMode((v) => !v)}
+                openCommentsCount={openCommentsCount}
+                onOpenCommentsDrawer={() => setIsCommentsDrawerOpen(true)}
+                onOpenVersionHistory={() => setIsVersionHistoryOpen(true)}
+                realtimeStatus={realtimeStatus}
+                currentAuthorName={currentAuthor.name}
+                onCreateComment={handleCreateComment}
+                onSelectCommentId={handleSelectCommentId}
+                onCreateSuggestion={handleCreateSuggestion}
                 activeCollaborators={activeCollaborators}
                 onOpenReferenceModal={() => {
                   setEditingReference(null);
@@ -753,6 +1074,35 @@ export const App: React.FC = () => {
         getAccessToken={getValidAccessToken}
         currentUserEmail={user?.email}
         onEnsureProjectSavedToDrive={handleEnsureProjectSavedToDrive}
+      />
+
+      <CommentsDrawer
+        isOpen={isCommentsDrawerOpen}
+        onClose={() => setIsCommentsDrawerOpen(false)}
+        comments={reconciledComments}
+        suggestions={project.suggestions ?? []}
+        activeThreadId={activeCommentThreadId}
+        currentUser={currentAuthor}
+        canEdit={!isReadOnly}
+        onSelectThread={handleSelectCommentThread}
+        onAddReply={handleAddCommentReply}
+        onEditRoot={handleEditCommentRoot}
+        onDeleteThread={handleDeleteCommentThread}
+        onEditReply={handleEditCommentReply}
+        onDeleteReply={handleDeleteCommentReply}
+        onResolveThread={handleResolveCommentThread}
+        onReopenThread={handleReopenCommentThread}
+        onAcceptSuggestion={handleAcceptSuggestion}
+        onRejectSuggestion={handleRejectSuggestion}
+      />
+
+      <VersionHistoryModal
+        isOpen={isVersionHistoryOpen}
+        onClose={() => setIsVersionHistoryOpen(false)}
+        versions={project.versions ?? []}
+        canEdit={!isReadOnly}
+        onSaveManualCheckpoint={handleSaveManualVersion}
+        onRestoreVersion={handleRestoreVersion}
       />
 
       <AccountSettingsModal

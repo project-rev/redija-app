@@ -32,9 +32,30 @@ export interface RichTextTypstContext {
 
 /** Verifica rapidamente se uma string HTML contém marcação rica ou nós estruturados suportados pelo editor. */
 export function hasRichHtmlMarkup(html: string): boolean {
-  return /<\/?(strong|b|em|i|u|s|sup|sub|code|a|cite)\b|<span\b[^>]*data-(?:cite-id|inline-math)/i.test(
+  return /<\/?(strong|b|em|i|u|s|sup|sub|code|a|cite|ins|del)\b|<span\b[^>]*data-(?:cite-id|inline-math|comment-ids)/i.test(
     html,
   );
+}
+
+/**
+ * Remove marcações editoriais de revisão (comentários e sugestões pendentes) para que
+ * o PDF compilado e o `.docx` exportado mostrem apenas o texto-base aprovado (RDJ-03.4 / RDJ-03.15):
+ * - Inserções sugeridas pendentes (`<ins data-suggestion-id="...">...</ins>`) são omitidas.
+ * - Exclusões sugeridas pendentes (`<del data-suggestion-id="...">texto</del>`) mantêm `texto`.
+ * - Âncoras de comentários (`<span data-comment-ids="...">texto</span>`) mantêm `texto`.
+ */
+export function stripPendingEditorialMarkup(html: string): string {
+  if (!html) return '';
+  let out = html;
+  for (let pass = 0; pass < 4; pass++) {
+    const next = out
+      .replace(/<ins\b[^>]*data-suggestion-id=[^>]*>[\s\S]*?<\/ins>/gi, '')
+      .replace(/<del\b[^>]*data-suggestion-id=[^>]*>([\s\S]*?)<\/del>/gi, '$1')
+      .replace(/<span\b[^>]*data-comment-ids=[^>]*>([\s\S]*?)<\/span>/gi, '$1');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
 }
 
 export function decodeHtmlEntities(str: string): string {
@@ -190,13 +211,16 @@ function convertSimpleHtmlToTypst(html: string): string {
 export function richTextToTypst(input: string, ctx?: RichTextTypstContext): string {
   if (!input) return '';
 
+  const editorialCleaned = stripPendingEditorialMarkup(input);
+  if (!editorialCleaned) return '';
+
   // Se não contiver tags HTML conhecidas, faz apenas o escape normal
-  if (!/<\/?[a-z][\s\S]*>/i.test(input)) {
-    return escapeMarkup(input);
+  if (!/<\/?[a-z][\s\S]*>/i.test(editorialCleaned)) {
+    return escapeMarkup(editorialCleaned);
   }
 
   // Remove sentinelas e tags executáveis perigosas com conteúdo
-  const sanitized = input
+  const sanitized = editorialCleaned
     .replace(/[\0\uE000\uE001]/g, '')
     .replace(/<(script|style|iframe)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi, '');
 
@@ -421,5 +445,6 @@ export function richTextToTypst(input: string, ctx?: RichTextTypstContext): stri
  */
 export function stripHtmlTags(input: string): string {
   if (!input) return '';
-  return decodeHtmlEntities(input.replace(/<[^>]+>/g, '')).trim();
+  const cleaned = stripPendingEditorialMarkup(input);
+  return decodeHtmlEntities(cleaned.replace(/<[^>]+>/g, '')).trim();
 }

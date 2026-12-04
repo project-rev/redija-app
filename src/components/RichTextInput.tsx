@@ -19,12 +19,14 @@ import {
   Plus,
   Search,
   X,
+  MessageSquarePlus,
 } from 'lucide-react';
 import {
   hasRichHtmlMarkup,
   sanitizeLinkUrl,
   stripHtmlTags,
 } from '@/core/transpiler/escape';
+import { MAX_COMMENT_CHARS } from '@/core/collaboration/editorialReview';
 import { AcademicReference, CitationFormat } from '@/types/document';
 import {
   getReferenceIndexMap,
@@ -33,7 +35,13 @@ import {
   type CitationCallMode,
 } from '@/core/transpiler/abntLinter';
 import { CitationRenderContext } from './editor/citationRenderContext';
-import { CitationNode, InlineMathNode } from './editor/tiptapNodes';
+import {
+  CitationNode,
+  CommentHighlightMark,
+  InlineMathNode,
+  SuggestionDeleteMark,
+  SuggestionInsertMark,
+} from './editor/tiptapNodes';
 
 interface RichTextInputProps {
   value: string;
@@ -45,8 +53,23 @@ interface RichTextInputProps {
   placeholder?: string;
   className?: string;
   autoFocus?: boolean;
+  readOnly?: boolean;
+  suggestionMode?: boolean;
+  currentAuthorName?: string;
   openCitationTrigger?: number;
   onOpenNewReferenceModal?: () => void;
+  onCreateComment?: (payload: {
+    commentId: string;
+    quotedText: string;
+    content: string;
+  }) => void;
+  onSelectCommentId?: (commentId: string) => void;
+  onCreateSuggestion?: (payload: {
+    suggestionId: string;
+    kind: 'insert' | 'delete' | 'replace';
+    originalText: string;
+    suggestedText: string;
+  }) => void;
   onEnter?: () => void;
   onBackspaceEmpty?: () => void;
   onSlashCommand?: () => void;
@@ -62,8 +85,14 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   placeholder = 'Escreva aqui. Use "/" para blocos ABNT, "@" para citar ou selecione o texto para formatar.',
   className = '',
   autoFocus = false,
+  readOnly = false,
+  suggestionMode = false,
+  currentAuthorName = 'Você',
   openCitationTrigger = 0,
   onOpenNewReferenceModal,
+  onCreateComment,
+  onSelectCommentId,
+  onCreateSuggestion,
   onEnter,
   onBackspaceEmpty,
   onSlashCommand,
@@ -82,8 +111,28 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   const [linkError, setLinkError] = useState<string | null>(null);
   const [showMathInput, setShowMathInput] = useState(false);
   const [mathDraft, setMathDraft] = useState('');
+  const [showCommentInput, setShowCommentInput] = useState(false);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [commentAnchor, setCommentAnchor] = useState<{
+    from: number;
+    to: number;
+    quotedText: string;
+  } | null>(null);
   const [lastSeenTrigger, setLastSeenTrigger] = useState(openCitationTrigger);
   const popoverOpenRef = useRef(false);
+  const suggestionModeRef = useRef(suggestionMode);
+  const readOnlyRef = useRef(readOnly);
+  const authorNameRef = useRef(currentAuthorName);
+  const onCreateSuggestionRef = useRef(onCreateSuggestion);
+  const onCreateCommentRef = useRef(onCreateComment);
+
+  useEffect(() => {
+    suggestionModeRef.current = suggestionMode;
+    readOnlyRef.current = readOnly;
+    authorNameRef.current = currentAuthorName;
+    onCreateSuggestionRef.current = onCreateSuggestion;
+    onCreateCommentRef.current = onCreateComment;
+  }, [suggestionMode, readOnly, currentAuthorName, onCreateSuggestion, onCreateComment]);
 
   // Permite abrir o seletor de referência quando o usuário escolhe "Chamar Referência" no menu `/`
   if (openCitationTrigger !== lastSeenTrigger) {
@@ -94,8 +143,9 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   }
 
   useEffect(() => {
-    popoverOpenRef.current = showCitationPicker || showLinkInput || showMathInput;
-  }, [showCitationPicker, showLinkInput, showMathInput]);
+    popoverOpenRef.current =
+      showCitationPicker || showLinkInput || showMathInput || showCommentInput;
+  }, [showCitationPicker, showLinkInput, showMathInput, showCommentInput]);
 
   // Extensão para interceptar Enter, Backspace em vazio e '/' no início
   const KeyboardShortcuts = Extension.create({
@@ -127,15 +177,30 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
             setShowCitationPicker(false);
             setShowLinkInput(false);
             setShowMathInput(false);
+            setShowCommentInput(false);
             return true;
           }
           return false;
+        },
+        'Mod-Alt-m': ({ editor: ed }) => {
+          if (readOnlyRef.current || !onCreateCommentRef.current) return false;
+          const { from, to } = ed.state.selection;
+          if (to <= from) return false;
+          const quotedText = ed.state.doc.textBetween(from, to, ' ').trim();
+          if (!quotedText) return false;
+          setCommentAnchor({ from, to, quotedText });
+          setCommentDraft('');
+          setShowCommentInput(true);
+          setShowLinkInput(false);
+          setShowMathInput(false);
+          return true;
         },
       };
     },
   });
 
   const editor = useEditor({
+    editable: !readOnly,
     extensions: [
       StarterKit.configure({
         heading: false,
@@ -157,6 +222,9 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
       Subscript,
       CitationNode,
       InlineMathNode,
+      CommentHighlightMark,
+      SuggestionInsertMark,
+      SuggestionDeleteMark,
       Placeholder.configure({
         placeholder,
       }),
@@ -168,7 +236,8 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
       attributes: {
         class: `focus:outline-none min-h-[1.5rem] ${className}`,
       },
-      handleTextInput: (view, _from, _to, text) => {
+      handleTextInput: (view, from, to, text) => {
+        if (readOnlyRef.current) return true;
         if (text === '/' && view.state.doc.textContent.trim() === '' && onSlashCommand) {
           onSlashCommand();
           return true;
@@ -176,6 +245,36 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
         if (text === '@') {
           setShowCitationPicker(true);
           return true;
+        }
+        if (suggestionModeRef.current && onCreateSuggestionRef.current) {
+          const selected = to > from ? view.state.doc.textBetween(from, to, ' ') : '';
+          const suggestionId = crypto.randomUUID();
+          const author = authorNameRef.current || 'Você';
+          const { schema, tr } = view.state;
+          const insMark = schema.marks.suggestionInsert?.create({
+            suggestionId,
+            suggestionAuthor: author,
+          });
+          const delMark = schema.marks.suggestionDelete?.create({
+            suggestionId,
+            suggestionAuthor: author,
+          });
+          if (insMark && delMark) {
+            const nodes = [];
+            if (selected) {
+              nodes.push(schema.text(selected, [delMark]));
+            }
+            nodes.push(schema.text(text, [insMark]));
+            tr.replaceWith(from, to, nodes);
+            view.dispatch(tr);
+            onCreateSuggestionRef.current({
+              suggestionId,
+              kind: selected ? 'replace' : 'insert',
+              originalText: selected,
+              suggestedText: text,
+            });
+            return true;
+          }
         }
         return false;
       },
@@ -216,6 +315,11 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
       editor.commands.setContent(value || '');
     }
   }, [value, editor]);
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!readOnly);
+  }, [editor, readOnly]);
 
   const contextValue = useMemo(
     () => ({
@@ -312,6 +416,50 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     setMathDraft('');
   };
 
+  const openCommentPopover = () => {
+    if (readOnly || !onCreateComment) return;
+    const { from, to } = editor.state.selection;
+    if (to <= from) return;
+    const quotedText = editor.state.doc.textBetween(from, to, ' ').trim();
+    if (!quotedText) return;
+    setCommentAnchor({ from, to, quotedText });
+    setCommentDraft('');
+    setShowCommentInput(true);
+    setShowLinkInput(false);
+    setShowMathInput(false);
+  };
+
+  const submitComment = () => {
+    if (!commentAnchor || !onCreateComment) return;
+    const clean = commentDraft.trim();
+    if (!clean || clean.length > MAX_COMMENT_CHARS) return;
+
+    const commentId = crypto.randomUUID();
+    const existingIds = String(
+      editor.getAttributes('commentHighlight').commentIds || '',
+    )
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const mergedIds = Array.from(new Set([...existingIds, commentId])).join(',');
+
+    editor
+      .chain()
+      .focus()
+      .setTextSelection({ from: commentAnchor.from, to: commentAnchor.to })
+      .setMark('commentHighlight', { commentIds: mergedIds })
+      .run();
+
+    onCreateComment({
+      commentId,
+      quotedText: commentAnchor.quotedText,
+      content: clean,
+    });
+    setShowCommentInput(false);
+    setCommentDraft('');
+    setCommentAnchor(null);
+  };
+
   const filteredReferences = references.filter((ref) => {
     if (!citationSearch.trim()) return true;
     const q = citationSearch.toLowerCase();
@@ -328,7 +476,7 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     <CitationRenderContext.Provider value={contextValue}>
       <div className="relative w-full">
         {/* Barra Flutuante de Formatação Inline (aparece ao selecionar texto) */}
-        {hasSelection && (
+        {hasSelection && !readOnly && (
           <div
             onMouseDown={(e) => e.preventDefault()}
             className="absolute -top-9 left-0 z-30 flex items-center gap-0.5 bg-slate-900 text-white rounded-lg shadow-lg px-1.5 py-1 text-xs animate-in fade-in duration-100"
@@ -441,6 +589,21 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
               <Bookmark className="w-3 h-3" />
               <span>Citar (@)</span>
             </button>
+            {onCreateComment && (
+              <>
+                <div className="w-px h-3.5 bg-slate-700 mx-0.5" />
+                <button
+                  type="button"
+                  onClick={openCommentPopover}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-700 text-amber-300 font-medium"
+                  title="Comentar trecho selecionado (Ctrl+Alt+M)"
+                  aria-label="Comentar trecho selecionado"
+                >
+                  <MessageSquarePlus className="w-3 h-3" />
+                  <span>Comentar</span>
+                </button>
+              </>
+            )}
           </div>
         )}
 
@@ -549,10 +712,106 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
           </div>
         )}
 
-        <div className="relative w-full group/cite">
+        {/* Popover de Comentário Ancorado (RDJ-03.1) */}
+        {showCommentInput && commentAnchor && (
+          <div className="absolute left-0 top-8 z-40 w-[min(22rem,calc(100vw-2rem))] max-w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-xl shadow-xl p-3 text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold uppercase text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                <MessageSquarePlus className="w-3.5 h-3.5" />
+                Novo comentário
+              </span>
+              <button
+                aria-label="Fechar"
+                type="button"
+                onClick={() => {
+                  setShowCommentInput(false);
+                  setCommentAnchor(null);
+                }}
+                className="text-slate-500 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] italic text-slate-500 border-l-2 border-amber-400 pl-2 line-clamp-2">
+              “{commentAnchor.quotedText}”
+            </p>
+            <textarea
+              rows={3}
+              value={commentDraft}
+              onChange={(e) => setCommentDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  submitComment();
+                } else if (e.key === 'Escape') {
+                  setShowCommentInput(false);
+                  setCommentAnchor(null);
+                }
+              }}
+              autoFocus
+              placeholder="Escreva sua observação de revisão..."
+              aria-label="Texto do comentário"
+              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-amber-500"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`text-[11px] ${
+                  commentDraft.length > MAX_COMMENT_CHARS
+                    ? 'text-red-600 font-semibold'
+                    : 'text-slate-500'
+                }`}
+              >
+                {commentDraft.trim().length === 0
+                  ? 'Digite ao menos 1 caractere.'
+                  : `${commentDraft.length}/${MAX_COMMENT_CHARS}`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCommentInput(false);
+                    setCommentAnchor(null);
+                  }}
+                  className="px-2.5 py-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={submitComment}
+                  disabled={
+                    commentDraft.trim().length === 0 ||
+                    commentDraft.length > MAX_COMMENT_CHARS
+                  }
+                  className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-50"
+                >
+                  Salvar comentário
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div
+          className="relative w-full group/cite"
+          onClick={(e) => {
+            if (!onSelectCommentId) return;
+            const target = e.target as HTMLElement | null;
+            const highlightEl = target?.closest?.('[data-comment-ids]') as HTMLElement | null;
+            if (!highlightEl) return;
+            const ids = (highlightEl.getAttribute('data-comment-ids') || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            if (ids[0]) {
+              onSelectCommentId(ids[0]);
+            }
+          }}
+        >
           <EditorContent editor={editor} />
 
           {/* Botões flutuantes: position absolute para não roubar largura do texto no mobile */}
+          {!readOnly && (
           <div className="absolute right-0 -top-7 lg:top-0 opacity-0 group-hover/cite:opacity-100 focus-within:opacity-100 flex items-center gap-1 transition-opacity select-none z-20">
             <button
               type="button"
@@ -574,6 +833,7 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
               <span className="hidden sm:inline">+ Referência</span>
             </button>
           </div>
+          )}
         </div>
 
         {/* Seletor de Chamada de Referência (abre com @, pelo menu / ou pelo botão "+ Referência") */}

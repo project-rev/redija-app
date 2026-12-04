@@ -50,5 +50,27 @@ export default defineRailway((ctx) => {
     },
   });
 
-  return project(ctx.projectName ?? 'redija', { resources: [importService] });
+  const collabService = service('redija-collab', {
+    source: github(REPO, { branch: prod ? 'main' : 'develop', rootDirectory: 'server-collab' }),
+    build: {
+      builder: 'DOCKERFILE',
+      watchPatterns: ['/server-collab/**'],
+    },
+    deploy: {
+      healthcheckPath: '/health',
+      healthcheckTimeout: 60,
+      restartPolicyType: 'ON_FAILURE',
+      restartPolicyMaxRetries: 5,
+      // Colaboração em tempo real não hiberna para manter conexões WebSocket estáveis (RDJ-03.12)
+      sleepApplication: false,
+      limitOverride: { containers: { memoryBytes: 1 * 1024 * 1024 * 1024 } },
+    },
+    domains: [prod ? 'collab.redija.com.br' : 'collab-dev.redija.com.br'],
+    env: {
+      PORT: '8080',
+      ALLOWED_ORIGINS: (prod ? FRONT_ORIGINS.production : FRONT_ORIGINS.dev).join(','),
+    },
+  });
+
+  return project(ctx.projectName ?? 'redija', { resources: [importService, collabService] });
 });

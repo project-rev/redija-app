@@ -344,9 +344,9 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
   },
   {
     id: 'nuvem-colaboracao',
-    label: 'Drive BYOS, P2P & Privacidade',
+    label: 'Drive BYOS, Colaboração & Privacidade',
     description:
-      'Arquitetura Privacy by Design: seus trabalhos não passam por bancos de dados proprietários de terceiros.',
+      'Arquitetura Privacy by Design: seus trabalhos ficam no seu Google Drive, com sincronização colaborativa CRDT (Yjs), comentários e revisão acadêmica.',
     articles: [
       {
         id: 'drive-byos',
@@ -356,19 +356,21 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Sincronização segura usando sua conta pessoal e retenção contra exclusões acidentais.',
         bullets: [
           'Tokens OAuth2 de acesso (escopo restrito drive.file) têm expiração curta (~1 hora) e são mantidos em sincronia entre memória (useRef) e localStorage — permitindo recarregar a página (F5) sem perder a sessão ativa nem abrir popups repetidos — sendo removidos imediatamente ao sair ou revogar o acesso.',
+          'Convites diretos via link (/abrir?file=<id>) com permissão de Editor ou Leitor (somente leitura) sem mover a pasta do dono original.',
           'Lixeira segura com contagem regressiva de 30 dias para restaurar projetos antes da remoção definitiva.',
           'Nas Configurações de Conta você pode revogar o acesso do aplicativo ou remover os arquivos da pasta no Drive.',
         ],
       },
       {
-        id: 'colaboracao-p2p',
+        id: 'colaboracao-tempo-real',
         badge: 'Tempo Real',
-        title: 'Colaboração ao Vivo via WebRTC (P2P) & Auto-Merge',
+        title: 'Colaboração CRDT (Yjs), Comentários, Modo Sugestão & Versões',
         summary:
-          'Edite simultaneamente com orientadores e coautores com indicadores de presença direto no bloco ativo.',
+          'Edite simultaneamente com orientadores e coautores com mesclagem automática sem conflitos, comentários ancorados e histórico não destrutivo.',
         bullets: [
-          'Comunicação direta navegador-a-navegador via WebRTC (PeerJS) e BroadcastChannel entre abas locais.',
-          'Mesclagem automática por timestamp de cada bloco (updatedAt) para evitar perda silenciosa de parágrafos.',
+          'Sincronização em tempo real por CRDT (Yjs) via relay WebSocket efêmero em memória com TLS (redija-collab) e BroadcastChannel entre abas locais — nenhum documento ou token é salvo em banco de dados do servidor.',
+          'Histórico individual de Desfazer/Refazer (Y.UndoManager): Ctrl+Z desfaz apenas as suas edições, preservando o trabalho simultâneo dos colegas.',
+          'Comentários ancorados no texto (Ctrl+Alt+M), Modo Sugestão (Aceitar/Recusar) e Histórico de Versões não destrutivo. Comentários e sugestões pendentes nunca aparecem no PDF ou .docx final.',
         ],
       },
     ],

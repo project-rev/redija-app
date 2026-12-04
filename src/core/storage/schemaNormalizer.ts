@@ -13,6 +13,11 @@ import {
   ProjectTemplateType,
   NormPresetId,
   SidebarConfig,
+  CommentThread,
+  CommentReply,
+  CommentAuthor,
+  TrackedSuggestion,
+  ProjectVersionSnapshot,
   FontFamilyId,
   CitationFormat,
   ReferenceHighlight,
@@ -556,6 +561,112 @@ export function normalizeProject(raw: unknown): DocumentProject {
     };
   }
 
+  const sanitizeAuthor = (rawAuth: unknown): CommentAuthor => {
+    const obj = rawAuth && typeof rawAuth === 'object' ? (rawAuth as Record<string, unknown>) : {};
+    return {
+      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : 'Colaborador',
+      email: typeof obj.email === 'string' ? obj.email.trim() : '',
+      ...(typeof obj.photoUrl === 'string' && obj.photoUrl ? { photoUrl: obj.photoUrl } : {}),
+    };
+  };
+
+  let comments: CommentThread[] | undefined = undefined;
+  if (Array.isArray(data.comments)) {
+    comments = data.comments
+      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+      .map((c) => {
+        const replies: CommentReply[] = Array.isArray(c.replies)
+          ? c.replies
+              .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+              .map((r) => ({
+                id: typeof r.id === 'string' && r.id ? r.id : crypto.randomUUID(),
+                author: sanitizeAuthor(r.author),
+                content: typeof r.content === 'string' ? r.content.slice(0, 5000) : '',
+                createdAt:
+                  typeof r.createdAt === 'string' && r.createdAt
+                    ? r.createdAt
+                    : new Date().toISOString(),
+                ...(typeof r.editedAt === 'string' ? { editedAt: r.editedAt } : {}),
+              }))
+              .filter((r) => r.content.trim().length > 0)
+          : [];
+
+        return {
+          id: typeof c.id === 'string' && c.id ? c.id : crypto.randomUUID(),
+          blockId: typeof c.blockId === 'string' ? c.blockId : '',
+          quotedText: typeof c.quotedText === 'string' ? c.quotedText : '',
+          author: sanitizeAuthor(c.author),
+          content: typeof c.content === 'string' ? c.content.slice(0, 5000) : '',
+          createdAt:
+            typeof c.createdAt === 'string' && c.createdAt ? c.createdAt : new Date().toISOString(),
+          ...(typeof c.editedAt === 'string' ? { editedAt: c.editedAt } : {}),
+          status: (c.status === 'resolved' ? 'resolved' : 'open') as 'open' | 'resolved',
+          ...(c.resolvedBy ? { resolvedBy: sanitizeAuthor(c.resolvedBy) } : {}),
+          ...(typeof c.resolvedAt === 'string' ? { resolvedAt: c.resolvedAt } : {}),
+          ...(typeof c.anchorRemoved === 'boolean' ? { anchorRemoved: c.anchorRemoved } : {}),
+          replies,
+        };
+      })
+      .filter((c) => c.content.trim().length > 0);
+  }
+
+  let suggestions: TrackedSuggestion[] | undefined = undefined;
+  if (Array.isArray(data.suggestions)) {
+    suggestions = data.suggestions
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+      .map((s) => ({
+        id: typeof s.id === 'string' && s.id ? s.id : crypto.randomUUID(),
+        blockId: typeof s.blockId === 'string' ? s.blockId : '',
+        author: sanitizeAuthor(s.author),
+        originalText: typeof s.originalText === 'string' ? s.originalText : '',
+        suggestedText: typeof s.suggestedText === 'string' ? s.suggestedText : '',
+        createdAt:
+          typeof s.createdAt === 'string' && s.createdAt ? s.createdAt : new Date().toISOString(),
+        status: (s.status === 'accepted' || s.status === 'rejected'
+          ? s.status
+          : 'pending') as TrackedSuggestion['status'],
+      }));
+  }
+
+  let versions: ProjectVersionSnapshot[] | undefined = undefined;
+  if (Array.isArray(data.versions)) {
+    versions = data.versions
+      .filter(
+        (v): v is Record<string, unknown> =>
+          Boolean(v && typeof v === 'object' && v.snapshot && typeof v.snapshot === 'object'),
+      )
+      .map((v) => {
+        const snap = v.snapshot as Record<string, unknown>;
+        return {
+          id: typeof v.id === 'string' && v.id ? v.id : crypto.randomUUID(),
+          savedAt:
+            typeof v.savedAt === 'string' && v.savedAt ? v.savedAt : new Date().toISOString(),
+          author: sanitizeAuthor(v.author),
+          ...(typeof v.label === 'string' && v.label ? { label: v.label } : {}),
+          snapshot: {
+            name: typeof snap.name === 'string' ? snap.name : name,
+            templateType:
+              typeof snap.templateType === 'string' &&
+              validTemplates.includes(snap.templateType as ProjectTemplateType)
+                ? (snap.templateType as ProjectTemplateType)
+                : templateType,
+            ...(snap.templateConfig && typeof snap.templateConfig === 'object'
+              ? { templateConfig: snap.templateConfig as TemplateConfig }
+              : {}),
+            ...(snap.sidebarConfig && typeof snap.sidebarConfig === 'object'
+              ? { sidebarConfig: snap.sidebarConfig as SidebarConfig }
+              : {}),
+            metadata:
+              snap.metadata && typeof snap.metadata === 'object'
+                ? (snap.metadata as DocumentMetadata)
+                : metadata,
+            blocks: Array.isArray(snap.blocks) ? (snap.blocks as Block[]) : [],
+            references: Array.isArray(snap.references) ? (snap.references as AcademicReference[]) : [],
+          },
+        };
+      });
+  }
+
   return {
     id,
     name,
@@ -565,21 +676,30 @@ export function normalizeProject(raw: unknown): DocumentProject {
     metadata,
     blocks,
     references,
+    ...(comments && comments.length > 0 ? { comments } : {}),
+    ...(suggestions && suggestions.length > 0 ? { suggestions } : {}),
+    ...(versions && versions.length > 0 ? { versions } : {}),
     updatedAt,
     deletedAt,
     ...(data.driveTrashSync === 'pending-trash' ||
     data.driveTrashSync === 'pending-restore' ||
     data.driveTrashSync === 'local-only' ||
     data.driveTrashSync === 'synced'
-      ?{ driveTrashSync: data.driveTrashSync }
+      ? { driveTrashSync: data.driveTrashSync }
       : {}),
     ownerEmail: typeof data.ownerEmail === 'string' ? data.ownerEmail : undefined,
     driveFileId: typeof data.driveFileId === 'string' ? data.driveFileId : undefined,
     driveSyncedAt: typeof data.driveSyncedAt === 'string' ? data.driveSyncedAt : undefined,
+    driveHeadRevisionId:
+      typeof data.driveHeadRevisionId === 'string' ? data.driveHeadRevisionId : undefined,
+    ...(typeof data.canEdit === 'boolean' ? { canEdit: data.canEdit } : {}),
     isSharedWithMe: Boolean(data.isSharedWithMe),
     sharedBy:
       data.sharedBy && typeof data.sharedBy === 'object'
         ? (data.sharedBy as DocumentProject['sharedBy'])
         : undefined,
+    ...(typeof data.yjsStateBase64 === 'string' && data.yjsStateBase64
+      ? { yjsStateBase64: data.yjsStateBase64 }
+      : {}),
   };
 }

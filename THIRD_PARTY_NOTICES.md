@@ -38,7 +38,7 @@ Como aplicação web executada diretamente no navegador do usuário (*local-firs
 | **Dexie.js** | `Apache-2.0` | Camada IndexedDB (*local-first*) |
 | **Mammoth** | `BSD-2-Clause` | Importação de arquivos Word (`.docx`) |
 | **JSZip** | `MIT OR GPL-3.0-or-later` | Empacotamento e importação de arquivos `.zip` |
-| **PeerJS** | `MIT` | Colaboração P2P em tempo real (WebRTC) |
+| **Yjs / y-protocols / lib0** | `MIT` | Motor CRDT para colaboração síncrona/assíncrona sem conflitos |
 | **Tailwind CSS** | `MIT` | Sistema de estilização |
 | **Lucide React** | `ISC` | Ícones de interface |
 | **Resend** | `MIT` | Envio de relatos no endpoint serverless `/api/feedback` |
