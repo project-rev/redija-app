@@ -31,7 +31,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com https://accounts.google.com; connect-src 'self' blob: data: https://api.redija.com.br https://api-dev.redija.com.br https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://packages.typst.org https://cdn.jsdelivr.net https://formsubmit.co https://*.peerjs.com wss://*.peerjs.com; worker-src 'self' blob:; frame-src 'self' https://accounts.google.com; object-src 'none'; base-uri 'self';"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com https://accounts.google.com; connect-src 'self' blob: data: https://api.redija.com.br https://api-dev.redija.com.br https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://packages.typst.org https://cdn.jsdelivr.net https://formsubmit.co https://*.peerjs.com wss://*.peerjs.com https://generativelanguage.googleapis.com https://api.openai.com; worker-src 'self' blob:; frame-src 'self' https://accounts.google.com; object-src 'none'; base-uri 'self';"
         }
       ]
     },

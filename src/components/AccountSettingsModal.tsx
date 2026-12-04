@@ -18,6 +18,7 @@ import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { checkStoragePersistence } from '@/core/storage/db';
 import { listDriveProjects } from '@/core/storage/googleDriveService';
 import { APP_VERSION } from '@/core/version';
+import { AiSettingsSection } from './ai/AiSettingsSection';
 
 interface AccountSettingsModalProps {
   isOpen: boolean;
@@ -341,6 +342,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Assistente de IA (BYOK ou Modo Local WebGPU — RDJ-10.2 / 10.6) */}
+          <AiSettingsSection />
 
           {/* Versão e Estágio da Aplicação */}
           <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">

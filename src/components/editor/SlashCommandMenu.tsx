@@ -20,6 +20,7 @@ import {
   Scissors,
   Search,
   Sigma,
+  Sparkles,
   Table as TableIcon,
   Terminal,
   X,
@@ -32,6 +33,7 @@ import {
 
 const SLASH_ICONS: Record<SlashCommandType, React.ReactNode> = {
   action_cite: <Bookmark className="w-4 h-4 text-brand-700" />,
+  action_ai: <Sparkles className="w-4 h-4 text-emerald-600" />,
   paragraph: <AlignLeft className="w-4 h-4 text-slate-500" />,
   h1: <Heading1 className="w-4 h-4 text-slate-700" />,
   h2: <Heading2 className="w-4 h-4 text-slate-700" />,

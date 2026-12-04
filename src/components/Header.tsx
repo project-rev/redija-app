@@ -599,6 +599,17 @@ export const Header: React.FC<HeaderProps> = ({
                         </button>
                       )}
                       {appearanceItem}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          onOpenAccountSettings();
+                        }}
+                        className={MENU_ITEM}
+                      >
+                        <Settings className="w-4 h-4 text-slate-500" />
+                        <span>Configurações e Assistente de IA</span>
+                      </button>
                       {docsItems}
                     </div>
 

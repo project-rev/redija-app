@@ -19,6 +19,9 @@ import {
 } from '@/core/storage/imageQuota';
 import { FileEdit, Minus, Plus } from 'lucide-react';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
+import { AiOnboardingModal } from '@/components/ai/AiOnboardingModal';
+import { toast } from '@/components/ui/toastStore';
+import { isAiReadyToUse, loadAiSettings } from '@/core/ai/aiSettingsStore';
 import {
   SlashCommandType,
   computeSectionNumbers,
@@ -82,6 +85,7 @@ export const Editor: React.FC<EditorProps> = ({
   const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
   const [imageErrorByBlock, setImageErrorByBlock] = useState<Record<string, string | null>>({});
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
+  const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
 
   const refIndexMap = useMemo(
     () => getReferenceIndexMap(references, referenceOrdering, blocks),
@@ -180,6 +184,18 @@ export const Editor: React.FC<EditorProps> = ({
   const handleSelectSlashOption = (id: string, type: SlashCommandType) => {
     setActiveMenuBlockId(null);
     setMenuSearch('');
+    if (type === 'action_ai') {
+      void loadAiSettings().then((settings) => {
+        if (!isAiReadyToUse(settings)) {
+          setIsAiOnboardingOpen(true);
+        } else {
+          toast.info(
+            'Selecione um trecho do texto (até 3.000 caracteres) e clique em "IA" na barra flutuante para reescrever.',
+          );
+        }
+      });
+      return;
+    }
     if (type === 'action_cite') {
       onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)));
       setCitationTriggerByBlock((prev) => ({
@@ -534,6 +550,11 @@ export const Editor: React.FC<EditorProps> = ({
         </button>
       </div>
       </div>
+
+      <AiOnboardingModal
+        isOpen={isAiOnboardingOpen}
+        onClose={() => setIsAiOnboardingOpen(false)}
+      />
     </section>
   );
 };

@@ -18,6 +18,8 @@ import {
   Bookmark,
   Plus,
   Search,
+  Sparkles,
+  Loader2,
   X,
 } from 'lucide-react';
 import {
@@ -32,6 +34,20 @@ import {
   resolveCitationFormat,
   type CitationCallMode,
 } from '@/core/transpiler/abntLinter';
+import {
+  isAiReadyToUse,
+  loadAiSettings,
+  saveAiSettings,
+} from '@/core/ai/aiSettingsStore';
+import {
+  MAX_AI_SELECTION_CHARS,
+  rewriteSelectedText,
+  type AiRewriteAction,
+  type AiRewriteResult,
+} from '@/core/ai/aiClient';
+import { AiOnboardingModal } from './ai/AiOnboardingModal';
+import { AiRewriteModal } from './ai/AiRewriteModal';
+import { toast } from './ui/toastStore';
 import { CitationRenderContext } from './editor/citationRenderContext';
 import { CitationNode, InlineMathNode } from './editor/tiptapNodes';
 
@@ -82,6 +98,16 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   const [linkError, setLinkError] = useState<string | null>(null);
   const [showMathInput, setShowMathInput] = useState(false);
   const [mathDraft, setMathDraft] = useState('');
+  const [showAiMenu, setShowAiMenu] = useState(false);
+  const [isAiRunning, setIsAiRunning] = useState(false);
+  const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
+  const [aiResult, setAiResult] = useState<{
+    from: number;
+    to: number;
+    title: string;
+    result: AiRewriteResult;
+    showIntegrityNotice: boolean;
+  } | null>(null);
   const [lastSeenTrigger, setLastSeenTrigger] = useState(openCitationTrigger);
   const popoverOpenRef = useRef(false);
 
@@ -94,8 +120,8 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   }
 
   useEffect(() => {
-    popoverOpenRef.current = showCitationPicker || showLinkInput || showMathInput;
-  }, [showCitationPicker, showLinkInput, showMathInput]);
+    popoverOpenRef.current = showCitationPicker || showLinkInput || showMathInput || showAiMenu;
+  }, [showCitationPicker, showLinkInput, showMathInput, showAiMenu]);
 
   // Extensão para interceptar Enter, Backspace em vazio e '/' no início
   const KeyboardShortcuts = Extension.create({
@@ -312,6 +338,56 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     setMathDraft('');
   };
 
+  const runAiRewrite = async (action: AiRewriteAction, label: string) => {
+    const { from, to } = editor.state.selection;
+    if (to <= from) {
+      toast.info('Selecione um trecho de texto para revisar com IA.');
+      setShowAiMenu(false);
+      return;
+    }
+    const selectedPlain = editor.state.doc.textBetween(from, to, ' ').trim();
+    if (selectedPlain.length > MAX_AI_SELECTION_CHARS) {
+      toast.error(
+        `O trecho selecionado ultrapassa ${MAX_AI_SELECTION_CHARS} caracteres. Selecione um trecho menor.`,
+      );
+      setShowAiMenu(false);
+      return;
+    }
+
+    const settings = await loadAiSettings();
+    if (!isAiReadyToUse(settings)) {
+      setShowAiMenu(false);
+      setIsAiOnboardingOpen(true);
+      return;
+    }
+
+    setShowAiMenu(false);
+    setIsAiRunning(true);
+    try {
+      const result = await rewriteSelectedText({
+        selectedHtml: editor.getHTML(),
+        selectedPlain,
+        action,
+        settings,
+      });
+      setAiResult({
+        from,
+        to,
+        title: `Assistente de IA — ${label}`,
+        result,
+        showIntegrityNotice: !settings.academicIntegrityAcknowledged,
+      });
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível obter a sugestão de IA. Seu texto original foi mantido.',
+      );
+    } finally {
+      setIsAiRunning(false);
+    }
+  };
+
   const filteredReferences = references.filter((ref) => {
     if (!citationSearch.trim()) return true;
     const q = citationSearch.toLowerCase();
@@ -441,6 +517,56 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
               <Bookmark className="w-3 h-3" />
               <span>Citar (@)</span>
             </button>
+            <div className="w-px h-3.5 bg-slate-700 mx-0.5" />
+            <div className="relative">
+              <button
+                type="button"
+                disabled={isAiRunning}
+                onClick={() => setShowAiMenu((v) => !v)}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-700 text-emerald-300 font-medium disabled:opacity-60"
+                title="Reescrever trecho selecionado com Assistente de IA"
+                aria-label="Assistente de IA"
+              >
+                {isAiRunning ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3 h-3" />
+                )}
+                <span>IA</span>
+              </button>
+              {showAiMenu && (
+                <div
+                  role="menu"
+                  aria-label="Ações do Assistente de IA"
+                  className="absolute right-0 top-7 z-50 w-48 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl py-1 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void runAiRewrite('academic', 'Deixar mais acadêmico')}
+                    className="w-full px-3 py-1.5 text-left hover:bg-brand-50 hover:text-brand-800 font-medium"
+                  >
+                    Deixar mais acadêmico
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void runAiRewrite('cohesion', 'Melhorar coesão')}
+                    className="w-full px-3 py-1.5 text-left hover:bg-brand-50 hover:text-brand-800 font-medium"
+                  >
+                    Melhorar coesão
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void runAiRewrite('summarize', 'Resumir')}
+                    className="w-full px-3 py-1.5 text-left hover:bg-brand-50 hover:text-brand-800 font-medium"
+                  >
+                    Resumir
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -734,6 +860,34 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
               </>
             )}
           </div>
+        )}
+
+        <AiOnboardingModal
+          isOpen={isAiOnboardingOpen}
+          onClose={() => setIsAiOnboardingOpen(false)}
+        />
+
+        {aiResult && (
+          <AiRewriteModal
+            isOpen
+            title={aiResult.title}
+            originalText={aiResult.result.originalPlain}
+            suggestedText={aiResult.result.suggestedText}
+            removedAcademicElements={aiResult.result.removedAcademicElements}
+            showIntegrityNotice={aiResult.showIntegrityNotice}
+            onAcknowledgeIntegrity={() => {
+              void saveAiSettings({ academicIntegrityAcknowledged: true });
+            }}
+            onAccept={(accepted) => {
+              editor
+                .chain()
+                .focus()
+                .insertContentAt({ from: aiResult.from, to: aiResult.to }, accepted)
+                .run();
+              setAiResult(null);
+            }}
+            onReject={() => setAiResult(null)}
+          />
         )}
       </div>
     </CitationRenderContext.Provider>
