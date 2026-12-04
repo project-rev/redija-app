@@ -27,6 +27,9 @@ import {
   DictationPrivacyModal,
   DictationUnsupportedModal,
 } from './dictation/DictationModals';
+import { AiOnboardingModal } from '@/components/ai/AiOnboardingModal';
+import { toast } from '@/components/ui/toastStore';
+import { isAiReadyToUse, loadAiSettings } from '@/core/ai/aiSettingsStore';
 import {
   SlashCommandType,
   computeSectionNumbers,
@@ -91,6 +94,7 @@ export const Editor: React.FC<EditorProps> = ({
   const [imageErrorByBlock, setImageErrorByBlock] = useState<Record<string, string | null>>({});
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
   const dictation = useVoiceDictation();
+  const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
 
   const refIndexMap = useMemo(
     () => getReferenceIndexMap(references, referenceOrdering, blocks),
@@ -189,6 +193,18 @@ export const Editor: React.FC<EditorProps> = ({
   const handleSelectSlashOption = (id: string, type: SlashCommandType) => {
     setActiveMenuBlockId(null);
     setMenuSearch('');
+    if (type === 'action_ai') {
+      void loadAiSettings().then((settings) => {
+        if (!isAiReadyToUse(settings)) {
+          setIsAiOnboardingOpen(true);
+        } else {
+          toast.info(
+            'Selecione um trecho do texto (até 3.000 caracteres) e clique em "IA" na barra flutuante para reescrever.',
+          );
+        }
+      });
+      return;
+    }
     if (type === 'action_cite') {
       onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)));
       setCitationTriggerByBlock((prev) => ({
@@ -665,6 +681,10 @@ export const Editor: React.FC<EditorProps> = ({
         proposal={dictation.formalizeProposal}
         onAccept={dictation.handleAcceptFormalization}
         onReject={dictation.handleRejectFormalization}
+      />
+      <AiOnboardingModal
+        isOpen={isAiOnboardingOpen}
+        onClose={() => setIsAiOnboardingOpen(false)}
       />
     </section>
   );

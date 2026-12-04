@@ -254,9 +254,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
 
           <SidebarAbstractSection
+            project={project}
             metadata={metadata}
             capabilities={capabilities}
             onUpdateField={updateField}
+            onUpdateFields={(patch) => onChangeMetadata({ ...metadata, ...patch })}
           />
 
           <SidebarReferencesSection
