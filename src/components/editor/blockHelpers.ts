@@ -1,7 +1,7 @@
 import { Block, BlockType } from '@/types/document';
 import { hasRichHtmlMarkup, stripHtmlTags } from '@/core/transpiler/escape';
 
-export type SlashCommandType = BlockType | 'action_cite' | 'action_dictate';
+export type SlashCommandType = BlockType | 'action_cite' | 'action_dictate' | 'action_ai';
 
 export interface SlashMenuOptionDef {
   type: SlashCommandType;
@@ -22,6 +22,12 @@ export const SLASH_OPTION_DEFS: SlashMenuOptionDef[] = [
     label: 'Ditar texto por voz (/ditar)',
     description: 'Transcreve sua fala em português direto no cursor (Chrome e Edge)',
     keywords: 'ditar voz microfone audio fala ditado /ditar',
+  },
+  {
+    type: 'action_ai',
+    label: 'Assistente de IA (/ia)',
+    description: 'Configurar chave própria ou revisar texto selecionado (até 3.000 caracteres)',
+    keywords: 'ia ai assistente reescrever academico coesao resumir gemini openai local',
   },
   {
     type: 'paragraph',

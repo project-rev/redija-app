@@ -408,6 +408,18 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Opcionalmente, marque "Permitir baixar o projeto (.redija)" para liberar também o arquivo editável, e revogue o link com 1 clique quando desejar.',
         ],
       },
+      {
+        id: 'assistente-ia-byok',
+        badge: 'IA Opcional',
+        title: 'Assistente de Escrita Acadêmica (BYOK & Modo Local WebGPU)',
+        summary:
+          'Reescreva trechos selecionados (até 3.000 caracteres), sugira resumos/palavras-chave e traduza o abstract para inglês usando sua própria chave ou modelo local offline.',
+        bullets: [
+          'Chaves do Google Gemini ou OpenAI ficam salvas apenas no IndexedDB local do navegador — nunca são incluídas em arquivos .redija nem enviadas ao Google Drive ou a servidores do RedijaApp.',
+          'Comparação lado a lado obrigatória com destaque de diferenças, suporte a Ctrl+Z e alerta automático se alguma citação ou equação for removida.',
+          'Modo local (experimental) via WebGPU baixa o modelo quantizado com confirmação explícita e funciona 100% offline, podendo ser removido do Cache Storage a qualquer momento.',
+        ],
+      },
     ],
   },
   {
