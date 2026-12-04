@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 
 const projectRoot = import.meta.dirname;
 const fsAllowList = [searchForWorkspaceRoot(projectRoot), projectRoot];
@@ -32,6 +33,48 @@ export default defineConfig({
           }
           next();
         });
+      },
+    },
+    {
+      name: 'redija-pwa-precache',
+      closeBundle() {
+        const distDir = path.resolve(projectRoot, 'dist');
+        const swPath = path.join(distDir, 'sw.js');
+        if (!fs.existsSync(swPath)) return;
+
+        const shellUrls = new Set<string>([
+          '/',
+          '/index.html',
+          '/manifest.webmanifest',
+          '/offline.html',
+          '/favicon.svg',
+          '/theme-init.js',
+          '/icons/icon-192.png',
+          '/icons/icon-512.png',
+        ]);
+
+        const assetsDir = path.join(distDir, 'assets');
+        if (fs.existsSync(assetsDir)) {
+          for (const file of fs.readdirSync(assetsDir)) {
+            // Exclui .wasm do precache inicial (RDJ-04.2: .wasm usa cache-first sob demanda)
+            if (file.endsWith('.js') || file.endsWith('.css')) {
+              shellUrls.add(`/assets/${file}`);
+            }
+          }
+        }
+
+        const sortedUrls = Array.from(shellUrls).sort();
+        const versionHash = crypto
+          .createHash('sha256')
+          .update(sortedUrls.join('|'))
+          .digest('hex')
+          .slice(0, 12);
+
+        const swSource = fs.readFileSync(swPath, 'utf8');
+        const updatedSw = swSource
+          .replace("'__REDIJA_PWA_VERSION__'", JSON.stringify(versionHash))
+          .replace('__REDIJA_PRECACHE_URLS__', JSON.stringify(sortedUrls));
+        fs.writeFileSync(swPath, updatedSw, 'utf8');
       },
     },
   ],
