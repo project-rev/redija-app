@@ -279,6 +279,62 @@ export interface ProjectJourneyData {
   milestones?: ProjectMilestoneEvent[];
 }
 
+export interface CommentAuthor {
+  name: string;
+  email: string;
+  picture?: string;
+  photoUrl?: string;
+}
+
+export interface CommentReply {
+  id: string;
+  author: CommentAuthor;
+  content: string;
+  createdAt: string;
+  editedAt?: string;
+}
+
+export interface CommentThread {
+  id: string;
+  blockId: string;
+  quotedText: string;
+  author: CommentAuthor;
+  content: string;
+  createdAt: string;
+  editedAt?: string;
+  status: 'open' | 'resolved';
+  resolvedBy?: CommentAuthor;
+  resolvedAt?: string;
+  anchorRemoved?: boolean;
+  replies: CommentReply[];
+}
+
+export interface TrackedSuggestion {
+  id: string;
+  blockId: string;
+  author: CommentAuthor;
+  originalText: string;
+  suggestedText: string;
+  createdAt: string;
+  status: 'pending' | 'accepted' | 'rejected';
+}
+
+export interface ProjectVersionSnapshot {
+  id: string;
+  savedAt: string;
+  author: CommentAuthor;
+  label?: string;
+    snapshot: {
+      name: string;
+      templateType?: ProjectTemplateType;
+      templateConfig?: TemplateConfig;
+      sidebarConfig?: SidebarConfig;
+      metadata: DocumentMetadata;
+      blocks: Block[];
+      references: AcademicReference[];
+    };
+  }
+
 /**
  * Estado da lixeira de um projeto em relação ao Google Drive:
  * - `pending-trash`: está na lixeira local, mas o Drive ainda não confirmou o envio à lixeira.
@@ -320,28 +376,42 @@ export interface DocumentProject {
   metadata: DocumentMetadata;
   blocks: Block[];
   references: AcademicReference[];
+  comments?: CommentThread[];
+  suggestions?: TrackedSuggestion[];
+  versions?: ProjectVersionSnapshot[];
   updatedAt: string;
   deletedAt?: string | null;
   /** Ausente/`null` quando a lixeira local e o Drive estão de acordo. */
   driveTrashSync?: DriveTrashSyncState | null;
 
-  // Gestão de Usuário e Google Drive Sync
+  // Gestão de Usuário, Permissões e Google Drive Sync
   ownerEmail?: string;
   driveFileId?: string;
   driveSyncedAt?: string;
+  driveHeadRevisionId?: string;
+  /** Permissão efetiva vinda de `capabilities.canEdit` do Google Drive (`true` por padrão para o dono). */
+  canEdit?: boolean;
   isSharedWithMe?: boolean;
   sharedBy?: {
     name?: string;
     email?: string;
     photoLink?: string;
   };
-
   /** Link público de leitura ativo (`/ler/<pdfFileId>`), ou `null`/ausente quando não publicado. */
   publicLink?: PublicReadingLink | null;
+  /** Estado colaborativo Yjs codificado em Base64 (persistência e junção CRDT). */
+  yjsStateBase64?: string;
 }
 
 export interface RedijaBackupFile {
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
+  /** Estado binário do documento colaborativo Yjs em Base64 (.redija v2). */
+  yjsState?: string;
+  /** Mapa de binários de imagens por identificador de referência, fora do estado CRDT (.redija v2). */
+  assets?: Record<string, string>;
+  /** Retrato legível do documento (.redija v2). */
+  snapshot?: DocumentProject;
+  /** Mantido também em `project` para retrocompatibilidade de ferramentas. */
   project: DocumentProject;
 }

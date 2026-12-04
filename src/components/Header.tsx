@@ -25,7 +25,7 @@ import {
   Flame,
 } from 'lucide-react';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
-import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
+import { CollaboratorPresence } from '@/core/collaboration/yjsCollabProvider';
 import { GITHUB_REPO_URL } from '@/core/links';
 import type { PaneId } from '@/hooks/usePaneLayout';
 import { Logo } from './Logo';
@@ -75,6 +75,7 @@ interface HeaderProps {
   user: GoogleUserProfile | null;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
+  isReadOnly?: boolean;
   activeCollaborators?: CollaboratorPresence[];
   onLogin: () => void;
   onLogout: () => void;
@@ -124,6 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
   user,
   isAuthenticated,
   isAuthLoading,
+  isReadOnly = false,
   activeCollaborators = [],
   onLogin,
   onLogout,
@@ -414,6 +416,11 @@ export const Header: React.FC<HeaderProps> = ({
                   aria-hidden="true"
                 />
                 <span className="truncate">{projectName}</span>
+                {isReadOnly && (
+                  <span className="shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
+                    Somente leitura
+                  </span>
+                )}
               </p>
             </>
           )}
@@ -442,7 +449,11 @@ export const Header: React.FC<HeaderProps> = ({
                   <div
                     key={c.peerId}
                     title={`${c.user.name} (${c.user.email}): Online agora`}
-                    className="w-5 h-5 rounded-full ring-1 ring-white dark:ring-slate-900 overflow-hidden bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0"
+                    style={{
+                      backgroundColor: c.user.picture ? undefined : c.user.color || '#0f766e',
+                      boxShadow: c.user.color ? `0 0 0 2px ${c.user.color}` : undefined,
+                    }}
+                    className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center text-xs font-bold text-white shrink-0"
                   >
                     {c.user.picture ? (
                       <img

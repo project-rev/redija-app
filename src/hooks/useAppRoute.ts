@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { scrollBehavior } from '@/core/motion';
 
-export type AppRoute = 'app' | 'docs' | 'read';
+export type AppRoute = 'app' | 'docs' | 'read' | 'open-shared';
 
 export interface ResolvedAppRoute {
   route: AppRoute;
@@ -10,10 +10,13 @@ export interface ResolvedAppRoute {
   projectId?: string;
   /** ID do arquivo público na rota `/ler/:fileId`. */
   readFileId?: string;
+  /** ID do arquivo no Google Drive para abertura compartilhada (`/abrir?file=<id>`). */
+  sharedFileId?: string;
 }
 
 const VALID_DOCS_PATH_PREFIX = /^\/docs(?:\/([^/]+))?\/?$/i;
 const VALID_READ_PATH_PREFIX = /^\/ler(?:\/([^/]+))?\/?$/i;
+const VALID_OPEN_SHARED_PATH = /^\/abrir\/?$/i;
 const PROJECT_PARAM = 'p';
 
 export function resolveRouteFromLocation(
@@ -22,6 +25,7 @@ export function resolveRouteFromLocation(
   hash: string,
 ): ResolvedAppRoute {
   const cleanHash = hash.replace(/^#/, '').trim();
+  const params = new URLSearchParams(search);
 
   const readMatch = pathname.match(VALID_READ_PATH_PREFIX);
   if (readMatch) {
@@ -39,6 +43,14 @@ export function resolveRouteFromLocation(
     };
   }
 
+  if (VALID_OPEN_SHARED_PATH.test(pathname)) {
+    const sharedFileId = params.get('file')?.trim() || undefined;
+    return {
+      route: 'open-shared',
+      sharedFileId,
+    };
+  }
+
   const pathMatch = pathname.match(VALID_DOCS_PATH_PREFIX);
 
   if (pathMatch) {
@@ -52,7 +64,6 @@ export function resolveRouteFromLocation(
     };
   }
 
-  const params = new URLSearchParams(search);
   const viewParam = params.get('view');
   if (params.has('docs') || viewParam === 'docs') {
     return {
@@ -142,6 +153,7 @@ export function useAppRoute() {
     sectionId: locationState.sectionId,
     projectId: locationState.projectId,
     readFileId: locationState.readFileId,
+    sharedFileId: locationState.sharedFileId,
     navigateTo,
     openProjectRoute,
     goHomeRoute,
