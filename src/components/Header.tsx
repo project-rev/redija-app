@@ -21,6 +21,7 @@ import {
   Loader2,
   BookOpen,
   PanelLeft,
+  WifiOff,
 } from 'lucide-react';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
@@ -82,6 +83,8 @@ interface HeaderProps {
   onExitGuestMode?: () => void;
   /** Exibe o botão "Entrar" (oculto enquanto o aviso de backup já oferece o login). */
   showLoginButton?: boolean;
+  /** Estado de conectividade do navegador (RDJ-04.4). */
+  isOnline?: boolean;
 }
 
 type PaneTab = { id: PaneId; label: string; icon: React.ReactNode; active: boolean };
@@ -126,6 +129,7 @@ export const Header: React.FC<HeaderProps> = ({
   isGuestMode = false,
   onExitGuestMode,
   showLoginButton = true,
+  isOnline = true,
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -408,6 +412,19 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Lado Direito: Status, Ações e Perfil */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {!isOnline && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="header-offline-badge"
+              title="Você está sem internet. Você pode continuar escrevendo e compilando PDFs; ações de nuvem voltarão quando a conexão retornar."
+              className="flex items-center gap-1 px-2 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-semibold"
+            >
+              <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Offline</span>
+            </div>
+          )}
+
           {saveStatusIndicator}
 
           {/* Presença de Colaboradores em Tempo Real (Nível 3 P2P) */}
@@ -447,10 +464,15 @@ export const Header: React.FC<HeaderProps> = ({
           {view === 'editor' && (
           <button
             type="button"
+            disabled={!isOnline}
             onClick={onOpenShareModal}
-            className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
-            title="Compartilhar projeto via e-mail do Google"
-            aria-label="Compartilhar trabalho"
+            className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+            title={
+              isOnline
+                ? 'Compartilhar projeto via e-mail do Google'
+                : 'Compartilhar precisa de internet. Reconecte-se para convidar colaboradores.'
+            }
+            aria-label={isOnline ? 'Compartilhar trabalho' : 'Compartilhar trabalho (indisponível offline)'}
           >
             <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
             <span className="hidden md:inline">Compartilhar</span>

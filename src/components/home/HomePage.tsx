@@ -64,6 +64,7 @@ export interface HomePageProps extends ProjectCardActions {
   isAuthenticated: boolean;
   downloadingId: string | null;
   isSyncingDrive?: boolean;
+  isOnline?: boolean;
   onSyncFromDrive?: () => void;
   onQuickCreate: (templateType: ProjectTemplateType, name?: string) => void;
   customTemplates: CustomTemplate[];
@@ -88,6 +89,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   isAuthenticated,
   downloadingId,
   isSyncingDrive = false,
+  isOnline = true,
   onSyncFromDrive,
   onQuickCreate,
   customTemplates,
@@ -290,16 +292,28 @@ export const HomePage: React.FC<HomePageProps> = ({
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
                 <button
                   type="button"
+                  disabled={!isOnline}
                   onClick={onImport}
-                  className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-brand-400"
+                  title={
+                    isOnline
+                      ? 'Importar arquivo .docx, .tex, .typ ou .zip'
+                      : 'Importar documentos precisa de internet. Conecte-se para converter arquivos.'
+                  }
+                  className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-brand-400 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Upload className="w-4 h-4" />
                   Importar arquivo <span className="text-fg-muted font-normal">(.docx, .tex, .typ, .zip)</span>
                 </button>
                 <button
                   type="button"
+                  disabled={!isOnline}
                   onClick={() => setUniverseOpen(true)}
-                  className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-brand-400"
+                  title={
+                    isOnline
+                      ? 'Buscar novos modelos no Typst Universe'
+                      : 'Buscar novos modelos precisa de internet.'
+                  }
+                  className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-brand-400 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Globe className="w-4 h-4" />
                   Buscar novos modelos
@@ -376,8 +390,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <button
                   type="button"
                   onClick={onSyncFromDrive}
-                  disabled={isSyncingDrive}
-                  className="touch-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-surface-sunken disabled:opacity-50"
+                  disabled={isSyncingDrive || !isOnline}
+                  title={
+                    isOnline
+                      ? 'Buscar alterações mais recentes no Google Drive'
+                      : 'Sincronizar com o Google Drive precisa de internet.'
+                  }
+                  className="touch-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-surface-sunken disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <RefreshCw className={`w-4 h-4 ${isSyncingDrive ? 'animate-spin' : ''}`} />
                   <span className="hidden sm:inline">{isSyncingDrive ? 'Buscando…' : 'Atualizar do Drive'}</span>

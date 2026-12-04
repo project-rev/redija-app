@@ -371,6 +371,19 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Mesclagem automática por timestamp de cada bloco (updatedAt) para evitar perda silenciosa de parágrafos.',
         ],
       },
+      {
+        id: 'pwa-offline',
+        badge: 'PWA & Offline',
+        title: 'App Instalável (PWA), Compilação Offline & Atualizações Seguras',
+        summary:
+          'Instale o Redija no computador ou celular e continue escrevendo e compilando PDFs mesmo sem conexão.',
+        bullets: [
+          'Manifesto PWA completo (display standalone, ícones 192px/512px e maskable) com banner discreto "Instalar o Redija" e dica para Safari no iOS.',
+          'Service Worker faz precache do shell do app e usa Cache-First para o compilador Typst (.wasm) e fontes locais, permitindo compilar PDFs offline.',
+          'Atualizações controladas: o app avisa "Nova versão disponível" e salva o trabalho no IndexedDB antes de recarregar, nunca interrompendo uma edição.',
+          'Indicador "Offline" no cabeçalho desabilita ações que dependem de rede (Drive, DOI/ISBN, Compartilhar e Importar) e sincroniza automaticamente ao reconectar.',
+        ],
+      },
     ],
   },
   {
