@@ -10,8 +10,25 @@ interface RichTextBlockItemsProps {
   citationStyle: 'uppercase' | 'titlecase';
   citationFormat?: CitationFormat;
   autoFocus: boolean;
+  readOnly?: boolean;
+  suggestionMode?: boolean;
+  currentAuthorName?: string;
   openCitationTrigger: number;
   onOpenNewReferenceModal?: () => void;
+  onCreateComment?: (
+    blockId: string,
+    payload: { commentId: string; quotedText: string; content: string },
+  ) => void;
+  onSelectCommentId?: (commentId: string) => void;
+  onCreateSuggestion?: (
+    blockId: string,
+    payload: {
+      suggestionId: string;
+      kind: 'insert' | 'delete' | 'replace';
+      originalText: string;
+      suggestedText: string;
+    },
+  ) => void;
   onUpdateContent: (id: string, content: string) => void;
   onUpdateMeta: (id: string, meta: NonNullable<Block['meta']>) => void;
   onAddBlock: (afterId: string, type: BlockType) => void;
@@ -27,8 +44,14 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
   citationStyle,
   citationFormat,
   autoFocus,
+  readOnly = false,
+  suggestionMode = false,
+  currentAuthorName,
   openCitationTrigger,
   onOpenNewReferenceModal,
+  onCreateComment,
+  onSelectCommentId,
+  onCreateSuggestion,
   onUpdateContent,
   onUpdateMeta,
   onAddBlock,
@@ -36,9 +59,29 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
   onChangeBlockType,
   onOpenSlashMenu,
 }) => {
+  const sharedCollabProps = {
+    readOnly,
+    suggestionMode,
+    currentAuthorName,
+    onCreateComment: onCreateComment
+      ? (payload: { commentId: string; quotedText: string; content: string }) =>
+          onCreateComment(block.id, payload)
+      : undefined,
+    onSelectCommentId,
+    onCreateSuggestion: onCreateSuggestion
+      ? (payload: {
+          suggestionId: string;
+          kind: 'insert' | 'delete' | 'replace';
+          originalText: string;
+          suggestedText: string;
+        }) => onCreateSuggestion(block.id, payload)
+      : undefined,
+  };
+
   if (block.type === 'paragraph') {
     return (
       <RichTextInput
+        {...sharedCollabProps}
         value={block.content}
         references={references}
         refIndexMap={refIndexMap}
@@ -62,6 +105,7 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
       <div className="flex items-start gap-2.5 pl-2">
         <span className="w-1.5 h-1.5 rounded-full bg-slate-500 mt-2 shrink-0" />
         <RichTextInput
+          {...sharedCollabProps}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}
@@ -84,6 +128,7 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
       <div className="flex items-start gap-2.5 pl-2">
         <span className="text-xs font-bold text-slate-500 mt-1 shrink-0">1.</span>
         <RichTextInput
+          {...sharedCollabProps}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}
@@ -111,6 +156,7 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
           </span>
         </div>
         <RichTextInput
+          {...sharedCollabProps}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}
@@ -126,27 +172,30 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/70">
           <input
             type="text"
+            disabled={readOnly}
             value={block.meta?.author || ''}
             onChange={(e) => onUpdateMeta(block.id, { author: e.target.value })}
             placeholder="Autor (ex: SILVA)"
             aria-label="Autor da citação"
-            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-brand-600"
+            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-brand-600 disabled:opacity-60"
           />
           <input
             type="text"
+            disabled={readOnly}
             value={block.meta?.year || ''}
             onChange={(e) => onUpdateMeta(block.id, { year: e.target.value })}
             placeholder="Ano (ex: 2024)"
             aria-label="Ano da citação"
-            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-brand-600"
+            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-brand-600 disabled:opacity-60"
           />
           <input
             type="text"
+            disabled={readOnly}
             value={block.meta?.page || ''}
             onChange={(e) => onUpdateMeta(block.id, { page: e.target.value })}
             placeholder="Página (ex: 42)"
             aria-label="Página da citação"
-            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-brand-600"
+            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-brand-600 disabled:opacity-60"
           />
         </div>
       </div>
@@ -161,6 +210,7 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
           Nota de Rodapé
         </span>
         <RichTextInput
+          {...sharedCollabProps}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}

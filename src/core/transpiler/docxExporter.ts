@@ -26,6 +26,7 @@ import {
   decodeHtmlEntities,
   sanitizeLinkUrl,
   stripHtmlTags,
+  stripPendingEditorialMarkup,
 } from './escape';
 import {
   formatCitationReference,
@@ -1592,7 +1593,14 @@ function getLocalizedLabels(lang?: DocumentLanguage): {
 /**
  * Monta o pacote `.docx` completo em memória com JSZip.
  */
-export async function buildDocxArchive(project: DocumentProject): Promise<DocxExportResult> {
+export async function buildDocxArchive(rawProject: DocumentProject): Promise<DocxExportResult> {
+  const project: DocumentProject = {
+    ...rawProject,
+    blocks: rawProject.blocks.map((b) => ({
+      ...b,
+      content: stripPendingEditorialMarkup(b.content),
+    })),
+  };
   const layout = resolveEffectiveDocxLayout(project);
   const cfg = layout.effectiveConfig;
   const ordering = cfg.referenceOrdering ?? 'alphabetical';

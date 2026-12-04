@@ -48,9 +48,20 @@ const ProjectMeta: React.FC<{ project: DocumentProject }> = ({ project }) => (
     </span>
     <span>editado {formatRelativeTime(project.updatedAt)}</span>
     {project.isSharedWithMe ? (
-      <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-300">
+      <span
+        className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-300"
+        title={
+          project.sharedBy?.name
+            ? `Compartilhado com você por ${project.sharedBy.name}`
+            : 'Compartilhado com você'
+        }
+      >
         <Users className="w-3.5 h-3.5" aria-hidden="true" />
-        <span>{project.sharedBy?.name ? `de ${project.sharedBy.name.split(' ')[0]}` : 'compartilhado'}</span>
+        <span>
+          {project.sharedBy?.name
+            ? `Compartilhado com você · ${project.sharedBy.name.split(' ')[0]}`
+            : 'Compartilhado com você'}
+        </span>
       </span>
     ) : (
       project.driveFileId && (
