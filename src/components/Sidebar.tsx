@@ -26,6 +26,7 @@ import type { StreakStats } from '@/core/journey/streakTracker';
 interface SidebarProps {
   widthPx?: number;
   isCompact?: boolean;
+  readOnly?: boolean;
   project: DocumentProject;
   metadata: DocumentMetadata;
   onChangeMetadata: (meta: DocumentMetadata) => void;
@@ -55,6 +56,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   widthPx,
   isCompact = false,
+  readOnly = false,
   project,
   metadata,
   onChangeMetadata,
@@ -79,7 +81,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isFullBleed = isCompact || widthPx == null;
   const [isFieldCustomizerOpen, setIsFieldCustomizerOpen] = useState(false);
 
-  const updateField = <K extends keyof DocumentMetadata>(field: K, value: DocumentMetadata[K]) => {
+  const updateField = <K extends keyof DocumentMetadata>(
+    field: K,
+    value: DocumentMetadata[K],
+  ) => {
+    if (readOnly) return;
     onChangeMetadata({ ...metadata, [field]: value });
   };
 
@@ -121,7 +127,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">{capabilities.headerSubtitle}</p>
-            {(onOpenTemplateCustomizer || onChangeSidebarConfig) && (
+            {!readOnly && (onOpenTemplateCustomizer || onChangeSidebarConfig) && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {onOpenTemplateCustomizer && (
                   <button
@@ -158,7 +164,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
         </div>
 
-        <div className="divide-y divide-slate-100 flex-1 pb-12">
+        <fieldset
+          disabled={readOnly}
+          className={`divide-y divide-slate-100 flex-1 pb-12 border-0 p-0 m-0 min-w-0 ${readOnly ? 'opacity-85' : ''}`}
+        >
           {gamificationEnabled && streakStats && onOpenJourneyModal && (
             <section
               aria-label="Painel de metas e sequência"
@@ -254,7 +263,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             lintReport={lintReport}
             onOpenGuide={onOpenGuide ?? (onOpenAbntGuide ? () => onOpenAbntGuide() : undefined)}
           />
-        </div>
+        </fieldset>
       </aside>
 
       {onChangeSidebarConfig && (
