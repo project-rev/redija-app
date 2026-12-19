@@ -25,6 +25,7 @@ import {
   Compass,
   Flame,
   Target,
+  HelpCircle,
 } from 'lucide-react';
 import { type WritingGoalStatus } from '@/core/goals/writingGoals';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
@@ -68,6 +69,8 @@ interface HeaderProps {
   readinessScore?: ComplianceScoreResult;
   onOpenWelcomeModal?: () => void;
   onOpenFullDocs?: () => void;
+  /** Abre o Assistente de Ajuda RAG 100% client-side (RDJ-14). */
+  onOpenHelpAssistant?: () => void;
   onDownloadPdf?: () => void;
   isExportingPdf?: boolean;
   onDownloadDocx?: () => void;
@@ -131,6 +134,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenReadinessCheck,
   readinessScore,
   onOpenFullDocs,
+  onOpenHelpAssistant,
   user,
   isAuthenticated,
   isAuthLoading,
@@ -289,7 +293,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          <span className="hidden xl:inline">Salvando…</span>
+          <span className="hidden 2xl:inline">Salvando…</span>
         </div>
       ) : driveSyncStatus === 'synced' ? (
         <div
@@ -298,7 +302,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <CloudCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden xl:inline">Salvo no Drive</span>
+          <span className="hidden 2xl:inline">Salvo no Drive</span>
         </div>
       ) : driveSyncStatus === 'error' ? (
         <button
@@ -318,7 +322,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden xl:inline">Salvo local</span>
+          <span className="hidden 2xl:inline">Salvo local</span>
         </div>
       )}
     </div>
@@ -342,6 +346,19 @@ export const Header: React.FC<HeaderProps> = ({
 
   const docsItems = (
     <>
+      {onOpenHelpAssistant && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsUserMenuOpen(false);
+            onOpenHelpAssistant();
+          }}
+          className={MENU_ITEM}
+        >
+          <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+          <span>Assistente de Ajuda (Tirar dúvida)</span>
+        </button>
+      )}
       <a
         href="/docs"
         onClick={(e) => {
@@ -501,7 +518,7 @@ export const Header: React.FC<HeaderProps> = ({
                 ) : (
                   <Compass className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
                 )}
-                <span className="hidden xl:inline text-xs font-semibold">Minha Jornada</span>
+                <span className="hidden 2xl:inline text-xs font-semibold">Minha Jornada</span>
               </button>
             )}
 
@@ -545,7 +562,7 @@ export const Header: React.FC<HeaderProps> = ({
               aria-label="Verificar antes de entregar"
             >
               <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-              <span className="hidden lg:inline">Verificar antes de entregar</span>
+              <span className="hidden 2xl:inline">Verificar antes de entregar</span>
               {readinessScore && !readinessScore.isPaused && readinessScore.score !== null && (
                 <span
                   className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
@@ -559,6 +576,21 @@ export const Header: React.FC<HeaderProps> = ({
                   {readinessScore.score}
                 </span>
               )}
+            </button>
+          )}
+
+          {/* Assistente de Ajuda RAG (RDJ-14) */}
+          {onOpenHelpAssistant && (
+            <button
+              type="button"
+              onClick={onOpenHelpAssistant}
+              data-testid="header-help-assistant-button"
+              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+              title="Tirar dúvidas sobre como usar o Redija (funciona offline)"
+              aria-label="Abrir Assistente de Ajuda"
+            >
+              <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+              <span className="hidden 2xl:inline text-xs font-semibold">Ajuda</span>
             </button>
           )}
 

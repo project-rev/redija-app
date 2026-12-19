@@ -30,6 +30,7 @@ import { PublicReadPage } from '@/components/public/PublicReadPage';
 import { ModelsPublicPages } from '@/components/modelos/ModelsPublicPages';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ImportProgressModal } from '@/components/import/ImportProgressModal';
+import { HelpAssistantModal } from '@/components/help/HelpAssistantModal';
 import { IMPORT_ACCEPT } from '@/core/storage/documentImporter';
 import { PaneRestoreRail } from '@/components/ui/PaneRestoreRail';
 import { useGoogleAuth } from '@/core/auth/GoogleAuthContext';
@@ -91,6 +92,20 @@ export const App: React.FC = () => {
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
   const [isReadinessCheckOpen, setIsReadinessCheckOpen] = useState(false);
   const [isBugReportOpen, setIsBugReportOpen] = useState(false);
+  const [isHelpAssistantOpen, setIsHelpAssistantOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
   const [isBetaNoticeOpen, setIsBetaNoticeOpen] = useState(false);
   const [isBetaToastVisible, setIsBetaToastVisible] = useState(false);
   const [isBackupNoticeVisible, setIsBackupNoticeVisible] = useState<boolean>(
@@ -665,6 +680,7 @@ export const App: React.FC = () => {
           setIsWelcomeModalOpen(true);
         }}
         onOpenFullDocs={() => handleOpenFullDocs()}
+        onOpenHelpAssistant={() => setIsHelpAssistantOpen(true)}
         onDownloadPdf={handleDownloadPdf}
         isExportingPdf={isExportingPdf}
         onDownloadDocx={handleDownloadDocx}
@@ -1094,6 +1110,22 @@ export const App: React.FC = () => {
         isOpen={isBugReportOpen}
         onClose={() => setIsBugReportOpen(false)}
         projectName={project.name}
+      />
+
+      <HelpAssistantModal
+        isOpen={isHelpAssistantOpen}
+        onClose={() => setIsHelpAssistantOpen(false)}
+        view={isEditorView ? 'editor' : 'home'}
+        isOnline={isOnline}
+        onOpenDocsSection={(targetSectionId) => handleOpenFullDocs(targetSectionId)}
+        onOpenAiSettings={() => {
+          setIsHelpAssistantOpen(false);
+          setIsAccountSettingsOpen(true);
+        }}
+        onOpenBugReport={() => {
+          setIsHelpAssistantOpen(false);
+          setIsBugReportOpen(true);
+        }}
       />
 
       <BetaNoticeModal
