@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { FileEdit, Loader2, PanelLeftOpen, PanelRightOpen } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
 import { Editor } from '@/components/Editor';
 import { PdfPreview } from '@/components/PdfPreview';
 import { ReferenceModal } from '@/components/ReferenceModal';
+import { WritingGoalsModal } from '@/components/goals/WritingGoalsModal';
 import { HomePage } from '@/components/home/HomePage';
 import {
   DeleteForeverDialog,
@@ -14,6 +15,7 @@ import {
 import { toast } from '@/components/ui/toastStore';
 import { WelcomeModal } from '@/components/WelcomeModal';
 import { TemplateCustomizerModal } from '@/components/TemplateCustomizerModal';
+import { ReadinessCheckModal } from '@/components/ReadinessCheckModal';
 import { BugReportModal } from '@/components/BugReportModal';
 import { BetaNoticeModal, BetaNoticeToast } from '@/components/BetaNoticeModal';
 import { ShareModal } from '@/components/ShareModal';
@@ -35,7 +37,16 @@ import {
   DocumentProject,
   ProjectTemplateType,
 } from '@/types/document';
-import { type ContextualGuideMode } from '@/core/templates/templateCapabilities';
+import {
+  getTemplateCapabilities,
+  type ContextualGuideMode,
+} from '@/core/templates/templateCapabilities';
+import { runDocumentLinter } from '@/core/transpiler/linters';
+import {
+  buildReadinessReport,
+  type ChecklistNavigationTarget,
+} from '@/core/transpiler/readiness';
+import { scrollBehavior } from '@/core/motion';
 import { useAppRoute } from '@/hooks/useAppRoute';
 import { MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH, usePaneLayout } from '@/hooks/usePaneLayout';
 import { useUndoRedoHistory } from '@/hooks/useUndoRedoHistory';
@@ -47,6 +58,12 @@ import {
 import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
 import { useCustomTemplates } from '@/hooks/useCustomTemplates';
+import { useWritingGoalReminder } from '@/hooks/useWritingGoalReminder';
+import {
+  countProjectWords,
+  estimateTextualPages,
+  evaluateWritingGoalStatus,
+} from '@/core/goals/writingGoals';
 import { uniqueProjectName } from '@/components/home/homeUtils';
 import { readInitialGuestMode, useAuthSession } from '@/hooks/useAuthSession';
 
@@ -68,6 +85,7 @@ export const App: React.FC = () => {
     'overview',
   );
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
+  const [isReadinessCheckOpen, setIsReadinessCheckOpen] = useState(false);
   const [isBugReportOpen, setIsBugReportOpen] = useState(false);
   const [isBetaNoticeOpen, setIsBetaNoticeOpen] = useState(false);
   const [isBetaToastVisible, setIsBetaToastVisible] = useState(false);
@@ -75,6 +93,7 @@ export const App: React.FC = () => {
     () => !isBackupNoticeDismissed(),
   );
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isGoalsModalOpen, setIsGoalsModalOpen] = useState(false);
   const [isAccountSettingsOpen, setIsAccountSettingsOpen] = useState(false);
 
   // Autenticação Google e perfil convidado local
@@ -175,6 +194,9 @@ export const App: React.FC = () => {
     resetWorkspaceState,
     handleMetadataChange,
     handleChangeSidebarConfig,
+    handleUpdateWritingGoals,
+    handleUpdateCompiledTextualPages,
+    handleMarkReminderNotified,
     handleApplyTemplateCustomizer,
     handleBlocksChange,
     handleAddReference,
@@ -239,6 +261,35 @@ export const App: React.FC = () => {
     project,
     isAuthenticated,
     getValidAccessToken,
+  });
+
+  // Prazos e metas de escrita (RDJ-06)
+  const currentWordCount = useMemo(() => countProjectWords(project.blocks), [project.blocks]);
+  const goalStatus = useMemo(
+    () =>
+      evaluateWritingGoalStatus(
+        project.writingGoals,
+        currentWordCount,
+        project.writingGoals?.lastCompiledTextualPages,
+      ),
+    [project.writingGoals, currentWordCount],
+  );
+
+  const handleCompiledPagesChange = useCallback(
+    (totalCompiledPages: number) => {
+      const textualPages = estimateTextualPages(totalCompiledPages, project);
+      if (textualPages !== undefined) {
+        handleUpdateCompiledTextualPages(textualPages);
+      }
+    },
+    [project, handleUpdateCompiledTextualPages],
+  );
+
+  useWritingGoalReminder({
+    projectName: project.name,
+    reminder: project.writingGoals?.reminder,
+    goalStatus,
+    onMarkReminderNotified: handleMarkReminderNotified,
   });
 
   const handleResetSessionWorkspace = useCallback(() => {
@@ -398,6 +449,59 @@ export const App: React.FC = () => {
     [handleRestoreFromTrash],
   );
 
+  const readinessReport = useMemo(() => {
+    const caps = getTemplateCapabilities(project);
+    const lint = runDocumentLinter(project, caps);
+    return buildReadinessReport(project, caps, lint);
+  }, [project]);
+
+  const handleNavigateToChecklistTarget = useCallback(
+    (target: ChecklistNavigationTarget) => {
+      if (target.kind === 'customizer') {
+        setIsCustomizerOpen(true);
+        return;
+      }
+
+      if (target.kind === 'block') {
+        if (isCompact) selectPane('editor');
+        else if (!showEditor) toggleEditor();
+      } else {
+        if (isCompact) selectPane('sidebar');
+        else if (!showSidebar) toggleSidebar();
+      }
+
+      const highlightAndFocus = (el: HTMLElement | null) => {
+        if (!el) return;
+        el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+        el.classList.add('ring-2', 'ring-brand-600', 'ring-offset-2');
+        if (typeof el.focus === 'function') {
+          el.focus({ preventScroll: true });
+        }
+        window.setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-brand-600', 'ring-offset-2');
+        }, 2200);
+      };
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (target.kind === 'block') {
+            const el = document.querySelector<HTMLElement>(`[data-block-id="${target.blockId}"]`);
+            highlightAndFocus(el);
+          } else if (target.kind === 'sidebar-field') {
+            const el = document.getElementById(target.elementId);
+            highlightAndFocus(el);
+          } else if (target.kind === 'references') {
+            const el = target.referenceId
+              ? document.querySelector<HTMLElement>(`[data-ref-id="${target.referenceId}"]`)
+              : document.getElementById('sidebar-references');
+            highlightAndFocus(el ?? document.getElementById('sidebar-references'));
+          }
+        });
+      });
+    },
+    [isCompact, selectPane, showEditor, toggleEditor, showSidebar, toggleSidebar],
+  );
+
   const handleResizerKeyDown = (pane: 'sidebar' | 'preview') => (e: React.KeyboardEvent) => {
     const step = e.shiftKey ? 64 : 16;
     // Divisor da sidebar: seta para a direita alarga; divisor do PDF: seta para a esquerda alarga.
@@ -494,6 +598,8 @@ export const App: React.FC = () => {
         view={isEditorView ? 'editor' : 'home'}
         onGoHome={goHome}
         onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
+        onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+        readinessScore={readinessReport.scoreResult}
         onOpenBugReportModal={() => setIsBugReportOpen(true)}
         onOpenBetaNoticeModal={() => setIsBetaNoticeOpen(true)}
         onOpenWelcomeModal={() => {
@@ -519,6 +625,8 @@ export const App: React.FC = () => {
         isGuestMode={isGuestMode}
         onExitGuestMode={handleExitGuestMode}
         onOpenShareModal={() => setIsShareModalOpen(true)}
+        onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
+        goalStatus={goalStatus}
         onOpenAccountSettings={() => setIsAccountSettingsOpen(true)}
         showLoginButton={!showBackupNotice}
       />
@@ -597,6 +705,9 @@ export const App: React.FC = () => {
                 }}
                 onRemoveReference={handleRemoveReference}
                 onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
+                onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
+                onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+                readinessReport={readinessReport}
                 onOpenAbntGuide={() => {
                   setWelcomeInitialTab('abnt');
                   setIsWelcomeModalOpen(true);
@@ -725,6 +836,7 @@ export const App: React.FC = () => {
                 onExportProjectZip={handleExportProjectZip}
                 onExportTypst={handleExportTypst}
                 isExportingProject={isExportingProject}
+                onCompiledPagesChange={handleCompiledPagesChange}
                 widthPx={previewWidth}
                 isFullWidth={isCompact || !showEditor}
                 isCompact={isCompact}
@@ -816,6 +928,14 @@ export const App: React.FC = () => {
         onEnsureProjectSavedToDrive={handleEnsureProjectSavedToDrive}
       />
 
+      <WritingGoalsModal
+        isOpen={isGoalsModalOpen}
+        onClose={() => setIsGoalsModalOpen(false)}
+        project={project}
+        goalStatus={goalStatus}
+        onSaveGoals={handleUpdateWritingGoals}
+      />
+
       <AccountSettingsModal
         isOpen={isAccountSettingsOpen}
         onClose={() => setIsAccountSettingsOpen(false)}
@@ -843,6 +963,16 @@ export const App: React.FC = () => {
         templateType={project.templateType}
         blocks={project.blocks}
         onApply={handleApplyTemplateCustomizer}
+      />
+
+      <ReadinessCheckModal
+        isOpen={isReadinessCheckOpen}
+        projectName={project.name}
+        report={readinessReport}
+        isExportingPdf={isExportingPdf}
+        onClose={() => setIsReadinessCheckOpen(false)}
+        onDownloadPdf={() => void handleDownloadPdf()}
+        onNavigateToTarget={handleNavigateToChecklistTarget}
       />
 
       <BugReportModal
