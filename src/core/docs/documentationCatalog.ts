@@ -420,6 +420,18 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Modo local (experimental) via WebGPU baixa o modelo quantizado com confirmação explícita e funciona 100% offline, podendo ser removido do Cache Storage a qualquer momento.',
         ],
       },
+      {
+        id: 'assistente-ajuda-rag',
+        badge: 'Ajuda & RAG',
+        title: 'Assistente de Ajuda sobre o Redija (RAG 100% no Navegador)',
+        summary:
+          'Tire dúvidas sobre normas ABNT, citações, atalhos, exportação, modo offline e colaboração diretamente pelo botão "Ajuda" no cabeçalho.',
+        bullets: [
+          'Base de conhecimento local indexada com BM25 em português brasileiro (ignora acentos e reconhece sinônimos acadêmicos) — funciona 100% offline e sem custo de servidor.',
+          'Sem chave de IA configurada, responde instantaneamente com os trechos mais relevantes e links clicáveis para a documentação (/docs).',
+          'Com Google Gemini (BYOK), OpenAI ou Modo Local (WebGPU) configurado, sintetiza a resposta usando exclusivamente os trechos recuperados (RAG), mantendo zero armazenamento em servidores.',
+        ],
+      },
     ],
   },
   {
