@@ -11,6 +11,8 @@ interface RichTextBlockItemsProps {
   citationFormat?: CitationFormat;
   autoFocus: boolean;
   openCitationTrigger: number;
+  interimDictationText?: string;
+  onTriggerDictation?: (blockId: string) => void;
   onOpenNewReferenceModal?: () => void;
   onUpdateContent: (id: string, content: string) => void;
   onUpdateMeta: (id: string, meta: NonNullable<Block['meta']>) => void;
@@ -28,6 +30,8 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
   citationFormat,
   autoFocus,
   openCitationTrigger,
+  interimDictationText,
+  onTriggerDictation,
   onOpenNewReferenceModal,
   onUpdateContent,
   onUpdateMeta,
@@ -39,6 +43,7 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
   if (block.type === 'paragraph') {
     return (
       <RichTextInput
+        blockId={block.id}
         value={block.content}
         references={references}
         refIndexMap={refIndexMap}
@@ -46,6 +51,8 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
         citationFormat={citationFormat}
         autoFocus={autoFocus}
         openCitationTrigger={openCitationTrigger}
+        interimDictationText={interimDictationText}
+        onTriggerDictation={onTriggerDictation ? () => onTriggerDictation(block.id) : undefined}
         onOpenNewReferenceModal={onOpenNewReferenceModal}
         onChange={(html) => onUpdateContent(block.id, html)}
         onEnter={() => onAddBlock(block.id, 'paragraph')}
@@ -62,12 +69,15 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
       <div className="flex items-start gap-2.5 pl-2">
         <span className="w-1.5 h-1.5 rounded-full bg-slate-500 mt-2 shrink-0" />
         <RichTextInput
+          blockId={block.id}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
           citationFormat={citationFormat}
           autoFocus={autoFocus}
+          interimDictationText={interimDictationText}
+          onTriggerDictation={onTriggerDictation ? () => onTriggerDictation(block.id) : undefined}
           onOpenNewReferenceModal={onOpenNewReferenceModal}
           onChange={(html) => onUpdateContent(block.id, html)}
           onEnter={() => onAddBlock(block.id, 'bullet')}
@@ -84,12 +94,15 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
       <div className="flex items-start gap-2.5 pl-2">
         <span className="text-xs font-bold text-slate-500 mt-1 shrink-0">1.</span>
         <RichTextInput
+          blockId={block.id}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
           citationFormat={citationFormat}
           autoFocus={autoFocus}
+          interimDictationText={interimDictationText}
+          onTriggerDictation={onTriggerDictation ? () => onTriggerDictation(block.id) : undefined}
           onOpenNewReferenceModal={onOpenNewReferenceModal}
           onChange={(html) => onUpdateContent(block.id, html)}
           onEnter={() => onAddBlock(block.id, 'numbered')}
@@ -111,12 +124,15 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
           </span>
         </div>
         <RichTextInput
+          blockId={block.id}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
           citationFormat={citationFormat}
           autoFocus={autoFocus}
+          interimDictationText={interimDictationText}
+          onTriggerDictation={onTriggerDictation ? () => onTriggerDictation(block.id) : undefined}
           onOpenNewReferenceModal={onOpenNewReferenceModal}
           onChange={(html) => onUpdateContent(block.id, html)}
           onEnter={() => onAddBlock(block.id, 'paragraph')}
@@ -161,12 +177,15 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
           Nota de Rodapé
         </span>
         <RichTextInput
+          blockId={block.id}
           value={block.content}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
           citationFormat={citationFormat}
           autoFocus={autoFocus}
+          interimDictationText={interimDictationText}
+          onTriggerDictation={onTriggerDictation ? () => onTriggerDictation(block.id) : undefined}
           onOpenNewReferenceModal={onOpenNewReferenceModal}
           onChange={(html) => onUpdateContent(block.id, html)}
           onEnter={() => onAddBlock(block.id, 'paragraph')}

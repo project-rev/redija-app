@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { createProject } from './helpers';
 
 test.describe('RedijaApp — Épico 9 (RDJ-09): Do TCC aos Slides de Defesa e Pôster em 1 Clique', () => {
   test.beforeEach(async ({ page }) => {
@@ -18,9 +19,7 @@ test.describe('RedijaApp — Épico 9 (RDJ-09): Do TCC aos Slides de Defesa e P�
     page,
   }) => {
     // 1. Cria um projeto TCC inicial na HomePage
-    await page.getByRole('button', { name: /Ver todos os modelos/i }).click();
-    await page.getByPlaceholder(/Se deixar em branco/i).fill('TCC Defesa E2E');
-    await page.getByRole('button', { name: /Monografia \/ TCC/i }).first().click();
+    await createProject(page, 'TCC Defesa E2E');
     await expect(page.getByText('TCC Defesa E2E')).toBeVisible();
 
     // 2. Clica em "Gerar slides de defesa" na barra lateral
@@ -61,9 +60,7 @@ test.describe('RedijaApp — Épico 9 (RDJ-09): Do TCC aos Slides de Defesa e P�
   test('gera pôster A0 em 1 clique a partir do TCC sem avisos estruturais no linter (RDJ-09.7)', async ({
     page,
   }) => {
-    await page.getByRole('button', { name: /Ver todos os modelos/i }).click();
-    await page.getByPlaceholder(/Se deixar em branco/i).fill('TCC Poster E2E');
-    await page.getByRole('button', { name: /Monografia \/ TCC/i }).first().click();
+    await createProject(page, 'TCC Poster E2E');
 
     const generatePosterBtn = page.getByRole('button', { name: /Gerar pôster/i }).first();
     await expect(generatePosterBtn).toBeVisible();

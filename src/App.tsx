@@ -1,28 +1,36 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { FileEdit, Loader2, PanelLeftOpen, PanelRightOpen } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
 import { Editor } from '@/components/Editor';
 import { PdfPreview } from '@/components/PdfPreview';
-import { ReferenceModal } from '@/components/ReferenceModal';
+import { ReferenceModal, type ReferenceModalTab } from '@/components/ReferenceModal';
+import { WritingGoalsModal } from '@/components/goals/WritingGoalsModal';
 import { HomePage } from '@/components/home/HomePage';
 import {
   DeleteForeverDialog,
   RenameProjectDialog,
   StorageInfoDialog,
+  TrashWithActiveLinkDialog,
 } from '@/components/home/ProjectDialogs';
 import { toast } from '@/components/ui/toastStore';
 import { WelcomeModal } from '@/components/WelcomeModal';
 import { TemplateCustomizerModal } from '@/components/TemplateCustomizerModal';
+import { ReadinessCheckModal } from '@/components/ReadinessCheckModal';
 import { BugReportModal } from '@/components/BugReportModal';
 import { BetaNoticeModal, BetaNoticeToast } from '@/components/BetaNoticeModal';
 import { ShareModal } from '@/components/ShareModal';
 import { AccountSettingsModal } from '@/components/AccountSettingsModal';
+import { JourneyModal } from '@/components/journey/JourneyModal';
+import { ShareAchievementCardModal } from '@/components/journey/ShareAchievementCardModal';
 import { BackupNoticeBanner } from '@/components/BackupNoticeBanner';
 import { LoginScreen } from '@/components/LoginScreen';
 import { DocsPage } from '@/components/docs/DocsPage';
+import { PublicReadPage } from '@/components/public/PublicReadPage';
+import { ModelsPublicPages } from '@/components/modelos/ModelsPublicPages';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ImportProgressModal } from '@/components/import/ImportProgressModal';
+import { HelpAssistantModal } from '@/components/help/HelpAssistantModal';
 import { IMPORT_ACCEPT } from '@/core/storage/documentImporter';
 import { PaneRestoreRail } from '@/components/ui/PaneRestoreRail';
 import { useGoogleAuth } from '@/core/auth/GoogleAuthContext';
@@ -36,19 +44,32 @@ import {
   PresentationTheme,
   ProjectTemplateType,
 } from '@/types/document';
-import { type ContextualGuideMode } from '@/core/templates/templateCapabilities';
+import {
+  getTemplateCapabilities,
+  type ContextualGuideMode,
+} from '@/core/templates/templateCapabilities';
 import { canGenerateDefenseFromProject } from '@/core/transpiler/slideGenerator';
+import { runDocumentLinter } from '@/core/transpiler/linters';
+import {
+  buildReadinessReport,
+  type ChecklistNavigationTarget,
+} from '@/core/transpiler/readiness';
+import { scrollBehavior } from '@/core/motion';
 import { useAppRoute } from '@/hooks/useAppRoute';
 import { MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH, usePaneLayout } from '@/hooks/usePaneLayout';
 import { useUndoRedoHistory } from '@/hooks/useUndoRedoHistory';
 import { useRealtimeCollab } from '@/hooks/useRealtimeCollab';
-import {
-  FALLBACK_INITIAL_PROJECT,
-  useProjectWorkspace,
-} from '@/hooks/useProjectWorkspace';
+import { FALLBACK_INITIAL_PROJECT, useProjectWorkspace } from '@/hooks/useProjectWorkspace';
 import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
 import { useCustomTemplates } from '@/hooks/useCustomTemplates';
+import { useJourney } from '@/hooks/useJourney';
+import { useWritingGoalReminder } from '@/hooks/useWritingGoalReminder';
+import {
+  countProjectWords,
+  estimateTextualPages,
+  evaluateWritingGoalStatus,
+} from '@/core/goals/writingGoals';
 import { uniqueProjectName } from '@/components/home/homeUtils';
 import { readInitialGuestMode, useAuthSession } from '@/hooks/useAuthSession';
 
@@ -58,11 +79,13 @@ export const App: React.FC = () => {
   // Estado de modais e interface local
   const [showCode, setShowCode] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [referenceModalTab, setReferenceModalTab] = useState<ReferenceModalTab>('form');
   const [editingReference, setEditingReference] = useState<AcademicReference | null>(null);
   // Home (lista de trabalhos) e seus diálogos
   const [renameTarget, setRenameTarget] = useState<DocumentProject | null>(null);
   const [storageTarget, setStorageTarget] = useState<DocumentProject | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentProject | null>(null);
+  const [trashActiveLinkTarget, setTrashActiveLinkTarget] = useState<DocumentProject | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
@@ -70,13 +93,29 @@ export const App: React.FC = () => {
     'overview',
   );
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
+  const [isReadinessCheckOpen, setIsReadinessCheckOpen] = useState(false);
   const [isBugReportOpen, setIsBugReportOpen] = useState(false);
+  const [isHelpAssistantOpen, setIsHelpAssistantOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
   const [isBetaNoticeOpen, setIsBetaNoticeOpen] = useState(false);
   const [isBetaToastVisible, setIsBetaToastVisible] = useState(false);
   const [isBackupNoticeVisible, setIsBackupNoticeVisible] = useState<boolean>(
     () => !isBackupNoticeDismissed(),
   );
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isGoalsModalOpen, setIsGoalsModalOpen] = useState(false);
   const [isAccountSettingsOpen, setIsAccountSettingsOpen] = useState(false);
 
   // Autenticação Google e perfil convidado local
@@ -96,7 +135,20 @@ export const App: React.FC = () => {
 
   const activeOwner = isAuthenticated && user ? user.email : 'local';
   const isSessionActive = isAuthenticated || isGuestMode;
-  const { route, sectionId, projectId, navigateTo, openProjectRoute, goHomeRoute } = useAppRoute();
+  const {
+    route,
+    sectionId,
+    projectId,
+    readFileId,
+    modelSlug,
+    pendingModelSlug,
+    navigateTo,
+    openProjectRoute,
+    goHomeRoute,
+    navigateToModels,
+    useModelRoute,
+  } = useAppRoute();
+  const consumedPendingModelRef = useRef<string | null>(null);
   const handleOpenFullDocs = useCallback(
     (targetSectionId?: string) => navigateTo('/docs', targetSectionId),
     [navigateTo],
@@ -125,26 +177,16 @@ export const App: React.FC = () => {
     toggleDarkMode,
   } = usePaneLayout();
 
-  const {
-    canUndo,
-    canRedo,
-    recordHistorySnapshot,
-    handleUndo,
-    handleRedo,
-    clearHistory,
-  } = useUndoRedoHistory(setProject);
+  const { canUndo, canRedo, recordHistorySnapshot, handleUndo, handleRedo, clearHistory } =
+    useUndoRedoHistory(setProject);
 
-  const {
-    activeCollaborators,
-    broadcastCursor,
-    broadcastBlocksSync,
-    broadcastBlockUpdate,
-  } = useRealtimeCollab({
-    isAuthenticated,
-    user,
-    driveFileId: project.driveFileId,
-    setProject,
-  });
+  const { activeCollaborators, broadcastCursor, broadcastBlocksSync, broadcastBlockUpdate } =
+    useRealtimeCollab({
+      isAuthenticated,
+      user,
+      driveFileId: project.driveFileId,
+      setProject,
+    });
 
   // Sem trabalhos, a própria Home mostra o estado vazio (não há modal para abrir)
   const handleEmptyWorkspace = useCallback(() => { }, []);
@@ -165,6 +207,9 @@ export const App: React.FC = () => {
     resetWorkspaceState,
     handleMetadataChange,
     handleChangeSidebarConfig,
+    handleUpdateWritingGoals,
+    handleUpdateCompiledTextualPages,
+    handleMarkReminderNotified,
     handleApplyTemplateCustomizer,
     handleBlocksChange,
     handleAddReference,
@@ -173,10 +218,12 @@ export const App: React.FC = () => {
     handleRemoveReference,
     handleSelectProject,
     handleCreateProject,
+    handleCreateInstitutionalProject,
     handleRenameProject,
     handleDuplicateProject,
     handleGenerateDefenseSlides,
     handleGeneratePosterFromWork,
+    handleUpdatePublicLink,
     handleMoveToTrash,
     handleRestoreFromTrash,
     handlePermanentDelete,
@@ -200,22 +247,40 @@ export const App: React.FC = () => {
     getDriveAccessToken: isAuthenticated && user ? getValidAccessToken : null,
   });
 
+  const { driveSyncStatus, isSyncingDrive, handleSyncFromDrive, handleEnsureProjectSavedToDrive } =
+    useDriveSyncOrchestrator({
+      project,
+      setProject,
+      projectsCount: projects.length,
+      setProjects,
+      isStorageReady,
+      isAuthenticated,
+      user,
+      login,
+      getValidAccessToken,
+      onTrashStateChanged: reloadProjectLists,
+    });
+
   const {
-    driveSyncStatus,
-    isSyncingDrive,
-    handleSyncFromDrive,
-    handleEnsureProjectSavedToDrive,
-  } = useDriveSyncOrchestrator({
+    gamificationEnabled,
+    streakStats,
+    achievements,
+    timeline,
+    isJourneyModalOpen,
+    setIsJourneyModalOpen,
+    shareCardTarget,
+    setShareCardTarget,
+    handleToggleGamification,
+    handleRecordPdfExport,
+    openShareCardForAchievement,
+    openShareCardForTimelineEvent,
+  } = useJourney({
     project,
     setProject,
-    projectsCount: projects.length,
     setProjects,
+    activeOwner,
     isStorageReady,
-    isAuthenticated,
-    user,
-    login,
-    getValidAccessToken,
-    onTrashStateChanged: reloadProjectLists,
+    isSessionActive,
   });
 
   const {
@@ -230,6 +295,36 @@ export const App: React.FC = () => {
     project,
     isAuthenticated,
     getValidAccessToken,
+    onPdfExported: (exportedProj) => void handleRecordPdfExport(exportedProj),
+  });
+
+  // Prazos e metas de escrita (RDJ-06)
+  const currentWordCount = useMemo(() => countProjectWords(project.blocks), [project.blocks]);
+  const goalStatus = useMemo(
+    () =>
+      evaluateWritingGoalStatus(
+        project.writingGoals,
+        currentWordCount,
+        project.writingGoals?.lastCompiledTextualPages,
+      ),
+    [project.writingGoals, currentWordCount],
+  );
+
+  const handleCompiledPagesChange = useCallback(
+    (totalCompiledPages: number) => {
+      const textualPages = estimateTextualPages(totalCompiledPages, project);
+      if (textualPages !== undefined) {
+        handleUpdateCompiledTextualPages(textualPages);
+      }
+    },
+    [project, handleUpdateCompiledTextualPages],
+  );
+
+  useWritingGoalReminder({
+    projectName: project.name,
+    reminder: project.writingGoals?.reminder,
+    goalStatus,
+    onMarkReminderNotified: handleMarkReminderNotified,
   });
 
   const handleResetSessionWorkspace = useCallback(() => {
@@ -258,7 +353,7 @@ export const App: React.FC = () => {
 
   // Aviso do Beta no primeiro acesso: não modal, para não interromper a entrada.
   useEffect(() => {
-    if (route !== 'docs' && isSessionActive && !isBetaNoticeDismissed()) {
+    if (route !== 'docs' && route !== 'read' && isSessionActive && !isBetaNoticeDismissed()) {
       const timer = setTimeout(() => {
         if (!isBetaNoticeDismissed()) {
           setIsBetaToastVisible(true);
@@ -284,7 +379,15 @@ export const App: React.FC = () => {
       goHomeRoute({ replace: true });
       toast.info('Esse trabalho não está mais disponível.');
     }
-  }, [isSessionActive, isStorageReady, projectId, project.id, projects, handleSelectProject, goHomeRoute]);
+  }, [
+    isSessionActive,
+    isStorageReady,
+    projectId,
+    project.id,
+    projects,
+    handleSelectProject,
+    goHomeRoute,
+  ]);
 
   const openProject = useCallback(
     (target: DocumentProject) => {
@@ -304,13 +407,46 @@ export const App: React.FC = () => {
     [handleCreateProject, openProjectRoute],
   );
 
+  const createAndOpenInstitutionalProject = useCallback(
+    async (slug: string, name?: string) => {
+      const created = await handleCreateInstitutionalProject(slug, name);
+      if (created) openProjectRoute(created.id);
+    },
+    [handleCreateInstitutionalProject, openProjectRoute],
+  );
+
+  // Consome `/?modelo=<slug>` (vindo de `/modelos/<slug>` -> "Usar este modelo") após login/guest
+  useEffect(() => {
+    if (!isSessionActive || !isStorageReady || !pendingModelSlug) return;
+    if (consumedPendingModelRef.current === pendingModelSlug) return;
+    consumedPendingModelRef.current = pendingModelSlug;
+    void handleCreateInstitutionalProject(pendingModelSlug).then((created) => {
+      if (created) {
+        openProjectRoute(created.id, { replace: true });
+      } else {
+        goHomeRoute({ replace: true });
+      }
+    });
+  }, [
+    isSessionActive,
+    isStorageReady,
+    pendingModelSlug,
+    handleCreateInstitutionalProject,
+    openProjectRoute,
+    goHomeRoute,
+  ]);
+
   const customTemplates = useCustomTemplates(activeOwner);
 
   const createFromCustomTemplate = useCallback(
     (template: { name: string; packageId: string }, name?: string) =>
       void createAndOpenProject(
         'universe_custom',
-        name || uniqueProjectName(template.name, projects.map((p) => p.name)),
+        name ||
+          uniqueProjectName(
+            template.name,
+            projects.map((p) => p.name),
+          ),
         template.packageId,
       ),
     [projects, createAndOpenProject],
@@ -323,12 +459,16 @@ export const App: React.FC = () => {
       if (downloadingId) return;
       setDownloadingId(target.id);
       try {
-        await downloadProjectPdf(target, { isAuthenticated, getValidAccessToken });
+        await downloadProjectPdf(target, {
+          isAuthenticated,
+          getValidAccessToken,
+          onPdfExported: (exportedProj) => void handleRecordPdfExport(exportedProj),
+        });
       } finally {
         setDownloadingId(null);
       }
     },
-    [downloadingId, isAuthenticated, getValidAccessToken],
+    [downloadingId, isAuthenticated, getValidAccessToken, handleRecordPdfExport],
   );
 
   const handleDuplicateFromHome = useCallback(
@@ -389,17 +529,33 @@ export const App: React.FC = () => {
     project.generatedFrom?.sourceProjectName ||
     sourceProject?.name;
 
-  const handleMoveToTrashFromHome = useCallback(
-    async (target: DocumentProject) => {
-      await handleMoveToTrash(target.id);
-      toast.info(`"${target.name}" foi movido para a Lixeira.`, {
-        action: {
-          label: 'Desfazer',
-          onClick: () => void handleRestoreFromTrash(target.id, { activate: false }),
+  const executeMoveToTrashWithToast = useCallback(
+    async (target: DocumentProject, revokePublicLink = false) => {
+      await handleMoveToTrash(target.id, { revokePublicLink });
+      toast.info(
+        revokePublicLink
+          ? `"${target.name}" foi movido para a Lixeira e o link de leitura foi revogado.`
+          : `"${target.name}" foi movido para a Lixeira.`,
+        {
+          action: {
+            label: 'Desfazer',
+            onClick: () => void handleRestoreFromTrash(target.id, { activate: false }),
+          },
         },
-      });
+      );
     },
     [handleMoveToTrash, handleRestoreFromTrash],
+  );
+
+  const handleMoveToTrashFromHome = useCallback(
+    async (target: DocumentProject) => {
+      if (target.publicLink?.pdfFileId) {
+        setTrashActiveLinkTarget(target);
+        return;
+      }
+      await executeMoveToTrashWithToast(target, false);
+    },
+    [executeMoveToTrashWithToast],
   );
 
   const handleRestoreFromHome = useCallback(
@@ -408,6 +564,59 @@ export const App: React.FC = () => {
       toast.success(`"${target.name}" voltou para Meus trabalhos.`);
     },
     [handleRestoreFromTrash],
+  );
+
+  const readinessReport = useMemo(() => {
+    const caps = getTemplateCapabilities(project);
+    const lint = runDocumentLinter(project, caps);
+    return buildReadinessReport(project, caps, lint);
+  }, [project]);
+
+  const handleNavigateToChecklistTarget = useCallback(
+    (target: ChecklistNavigationTarget) => {
+      if (target.kind === 'customizer') {
+        setIsCustomizerOpen(true);
+        return;
+      }
+
+      if (target.kind === 'block') {
+        if (isCompact) selectPane('editor');
+        else if (!showEditor) toggleEditor();
+      } else {
+        if (isCompact) selectPane('sidebar');
+        else if (!showSidebar) toggleSidebar();
+      }
+
+      const highlightAndFocus = (el: HTMLElement | null) => {
+        if (!el) return;
+        el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+        el.classList.add('ring-2', 'ring-brand-600', 'ring-offset-2');
+        if (typeof el.focus === 'function') {
+          el.focus({ preventScroll: true });
+        }
+        window.setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-brand-600', 'ring-offset-2');
+        }, 2200);
+      };
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (target.kind === 'block') {
+            const el = document.querySelector<HTMLElement>(`[data-block-id="${target.blockId}"]`);
+            highlightAndFocus(el);
+          } else if (target.kind === 'sidebar-field') {
+            const el = document.getElementById(target.elementId);
+            highlightAndFocus(el);
+          } else if (target.kind === 'references') {
+            const el = target.referenceId
+              ? document.querySelector<HTMLElement>(`[data-ref-id="${target.referenceId}"]`)
+              : document.getElementById('sidebar-references');
+            highlightAndFocus(el ?? document.getElementById('sidebar-references'));
+          }
+        });
+      });
+    },
+    [isCompact, selectPane, showEditor, toggleEditor, showSidebar, toggleSidebar],
   );
 
   const handleResizerKeyDown = (pane: 'sidebar' | 'preview') => (e: React.KeyboardEvent) => {
@@ -423,6 +632,17 @@ export const App: React.FC = () => {
     e.preventDefault();
   };
 
+  if (route === 'read') {
+    return (
+      <PublicReadPage
+        fileId={readFileId}
+        isDark={darkMode}
+        onToggleDarkMode={toggleDarkMode}
+        onNavigateHome={() => navigateTo('/')}
+      />
+    );
+  }
+
   if (route === 'docs') {
     return (
       <DocsPage
@@ -431,6 +651,20 @@ export const App: React.FC = () => {
         isSessionActive={isSessionActive}
         initialSectionId={sectionId}
         onNavigateApp={() => navigateTo('/')}
+      />
+    );
+  }
+
+  if (route === 'modelos') {
+    return (
+      <ModelsPublicPages
+        modelSlug={modelSlug}
+        darkMode={darkMode}
+        onToggleDarkMode={toggleDarkMode}
+        onNavigateHome={() => navigateTo('/')}
+        onNavigateDocs={() => navigateTo('/docs')}
+        onNavigateToModels={navigateToModels}
+        onUseModel={useModelRoute}
       />
     );
   }
@@ -494,6 +728,8 @@ export const App: React.FC = () => {
         canGenerateDefense={canGenerateDefense}
         onGenerateDefenseSlides={() => void handleGenerateSlidesAndOpen(project)}
         onGeneratePosterFromWork={() => void handleGeneratePosterAndOpen(project)}
+        onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+        readinessScore={readinessReport.scoreResult}
         onOpenBugReportModal={() => setIsBugReportOpen(true)}
         onOpenBetaNoticeModal={() => setIsBetaNoticeOpen(true)}
         onOpenWelcomeModal={() => {
@@ -501,6 +737,7 @@ export const App: React.FC = () => {
           setIsWelcomeModalOpen(true);
         }}
         onOpenFullDocs={() => handleOpenFullDocs()}
+        onOpenHelpAssistant={() => setIsHelpAssistantOpen(true)}
         onDownloadPdf={handleDownloadPdf}
         isExportingPdf={isExportingPdf}
         onDownloadDocx={handleDownloadDocx}
@@ -519,8 +756,13 @@ export const App: React.FC = () => {
         isGuestMode={isGuestMode}
         onExitGuestMode={handleExitGuestMode}
         onOpenShareModal={() => setIsShareModalOpen(true)}
+        onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
+        goalStatus={goalStatus}
         onOpenAccountSettings={() => setIsAccountSettingsOpen(true)}
         showLoginButton={!showBackupNotice}
+        gamificationEnabled={gamificationEnabled}
+        currentStreak={streakStats.currentStreak}
+        onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
       />
 
       {!isEditorView ? (
@@ -534,6 +776,10 @@ export const App: React.FC = () => {
           isSyncingDrive={isSyncingDrive}
           onSyncFromDrive={() => void handleSyncFromDrive(true)}
           onQuickCreate={(type, name) => void createAndOpenProject(type, name)}
+          onCreateFromInstitutional={(slug, name) =>
+            void createAndOpenInstitutionalProject(slug, name)
+          }
+          onOpenModelsCatalog={() => navigateToModels()}
           customTemplates={customTemplates.templates}
           onAddCustomTemplate={customTemplates.add}
           onRemoveCustomTemplate={(template) => {
@@ -557,7 +803,10 @@ export const App: React.FC = () => {
           onConnectGoogle={handleLoginClick}
         />
       ) : !isEditorReady ? (
-        <main className="flex-1 flex items-center justify-center gap-2 text-sm text-fg-muted" aria-busy="true">
+        <main
+          className="flex-1 flex items-center justify-center gap-2 text-sm text-fg-muted"
+          aria-busy="true"
+        >
           <Loader2 className="w-4 h-4 animate-spin" />
           Abrindo trabalho…
         </main>
@@ -585,14 +834,23 @@ export const App: React.FC = () => {
                 onChangeMetadata={handleMetadataChange}
                 onChangeSidebarConfig={handleChangeSidebarConfig}
                 references={project.references}
+                activeOwner={activeOwner}
                 onOpenReferenceModal={() => {
                   setEditingReference(null);
+                  setReferenceModalTab('form');
+                  setIsModalOpen(true);
+                }}
+                onOpenLibraryModal={() => {
+                  setEditingReference(null);
+                  setReferenceModalTab('library');
                   setIsModalOpen(true);
                 }}
                 onEditReference={(ref) => {
                   setEditingReference(ref);
+                  setReferenceModalTab('form');
                   setIsModalOpen(true);
                 }}
+                onUpdateReference={handleUpdateReference}
                 onRemoveReference={handleRemoveReference}
                 onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
                 onGenerateDefenseSlides={
@@ -601,6 +859,9 @@ export const App: React.FC = () => {
                 onGeneratePosterFromWork={
                   canGenerateDefense ? () => void handleGeneratePosterAndOpen(project) : undefined
                 }
+                onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
+                onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+                readinessReport={readinessReport}
                 onOpenAbntGuide={() => {
                   setWelcomeInitialTab('abnt');
                   setIsWelcomeModalOpen(true);
@@ -615,6 +876,11 @@ export const App: React.FC = () => {
                 isMaximized={!isCompact && !showEditor && !showPreview}
                 isCompact={isCompact}
                 widthPx={isCompact || (!showEditor && !showPreview) ? undefined : sidebarWidth}
+                gamificationEnabled={gamificationEnabled}
+                streakStats={streakStats}
+                unlockedAchievementsCount={achievements.filter((a) => a.unlocked).length}
+                totalAchievementsCount={achievements.length}
+                onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
               />
             </ErrorBoundary>
           )}
@@ -669,7 +935,9 @@ export const App: React.FC = () => {
                 presentationAspectRatio={project.templateConfig?.presentationAspectRatio}
                 sourceProject={sourceProject}
                 sourceProjectName={sourceProjectName}
-                citationStyle={project.templateConfig?.citationStyle ?? DEFAULT_TEMPLATE_CONFIG.citationStyle}
+                citationStyle={
+                  project.templateConfig?.citationStyle ?? DEFAULT_TEMPLATE_CONFIG.citationStyle
+                }
                 citationFormat={project.templateConfig?.citationFormat}
                 referenceOrdering={project.templateConfig?.referenceOrdering}
                 isFullWidth={isCompact || (!showSidebar && !showPreview)}
@@ -677,6 +945,7 @@ export const App: React.FC = () => {
                 activeCollaborators={activeCollaborators}
                 onOpenReferenceModal={() => {
                   setEditingReference(null);
+                  setReferenceModalTab('form');
                   setIsModalOpen(true);
                 }}
                 onChangeBlocks={handleBlocksChange}
@@ -734,6 +1003,7 @@ export const App: React.FC = () => {
                 onExportProjectZip={handleExportProjectZip}
                 onExportTypst={handleExportTypst}
                 isExportingProject={isExportingProject}
+                onCompiledPagesChange={handleCompiledPagesChange}
                 widthPx={previewWidth}
                 isFullWidth={isCompact || !showEditor}
                 isCompact={isCompact}
@@ -762,7 +1032,11 @@ export const App: React.FC = () => {
           setIsModalOpen(false);
           setEditingReference(null);
         }}
+        initialTab={referenceModalTab}
         editingReference={editingReference}
+        projectReferences={project.references}
+        activeOwner={activeOwner}
+        isAuthenticated={isAuthenticated}
         onAddReference={handleAddReference}
         onUpdateReference={handleUpdateReference}
         onAddMultipleReferences={handleAddMultipleReferences}
@@ -802,14 +1076,23 @@ export const App: React.FC = () => {
         onExportBackup={handleExportBackup}
       />
 
+      <TrashWithActiveLinkDialog
+        project={trashActiveLinkTarget}
+        onClose={() => setTrashActiveLinkTarget(null)}
+        onConfirm={(target, options) => {
+          setTrashActiveLinkTarget(null);
+          void executeMoveToTrashWithToast(target, options.revokePublicLink);
+        }}
+      />
+
       <DeleteForeverDialog
         project={deleteTarget}
         removesFromDrive={Boolean(
           isAuthenticated && deleteTarget?.driveFileId && !deleteTarget?.isSharedWithMe,
         )}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={(target) => {
-          void handlePermanentDelete(target.id);
+        onConfirm={(target, options) => {
+          void handlePermanentDelete(target.id, options);
           setDeleteTarget(null);
           toast.info(`"${target.name}" foi excluído permanentemente.`);
         }}
@@ -818,11 +1101,19 @@ export const App: React.FC = () => {
       <ShareModal
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
-        projectName={project.name}
-        driveFileId={project.driveFileId}
+        project={project}
         getAccessToken={getValidAccessToken}
         currentUserEmail={user?.email}
         onEnsureProjectSavedToDrive={handleEnsureProjectSavedToDrive}
+        onPublicLinkChanged={(nextLink) => handleUpdatePublicLink(project.id, nextLink)}
+      />
+
+      <WritingGoalsModal
+        isOpen={isGoalsModalOpen}
+        onClose={() => setIsGoalsModalOpen(false)}
+        project={project}
+        goalStatus={goalStatus}
+        onSaveGoals={handleUpdateWritingGoals}
       />
 
       <AccountSettingsModal
@@ -835,7 +1126,28 @@ export const App: React.FC = () => {
         getAccessToken={getValidAccessToken}
         projectsCount={projects.length}
         syncedProjectsCount={projects.filter((p) => Boolean(p.driveFileId)).length}
+        gamificationEnabled={gamificationEnabled}
+        onToggleGamification={handleToggleGamification}
       />
+
+      {gamificationEnabled && (
+        <>
+          <JourneyModal
+            isOpen={isJourneyModalOpen}
+            onClose={() => setIsJourneyModalOpen(false)}
+            projectName={project.name}
+            streakStats={streakStats}
+            achievements={achievements}
+            timeline={timeline}
+            onShareAchievement={openShareCardForAchievement}
+            onShareTimelineEvent={openShareCardForTimelineEvent}
+          />
+          <ShareAchievementCardModal
+            card={shareCardTarget}
+            onClose={() => setShareCardTarget(null)}
+          />
+        </>
+      )}
 
       <WelcomeModal
         isOpen={isWelcomeModalOpen}
@@ -854,10 +1166,36 @@ export const App: React.FC = () => {
         onApply={handleApplyTemplateCustomizer}
       />
 
+      <ReadinessCheckModal
+        isOpen={isReadinessCheckOpen}
+        projectName={project.name}
+        report={readinessReport}
+        isExportingPdf={isExportingPdf}
+        onClose={() => setIsReadinessCheckOpen(false)}
+        onDownloadPdf={() => void handleDownloadPdf()}
+        onNavigateToTarget={handleNavigateToChecklistTarget}
+      />
+
       <BugReportModal
         isOpen={isBugReportOpen}
         onClose={() => setIsBugReportOpen(false)}
         projectName={project.name}
+      />
+
+      <HelpAssistantModal
+        isOpen={isHelpAssistantOpen}
+        onClose={() => setIsHelpAssistantOpen(false)}
+        view={isEditorView ? 'editor' : 'home'}
+        isOnline={isOnline}
+        onOpenDocsSection={(targetSectionId) => handleOpenFullDocs(targetSectionId)}
+        onOpenAiSettings={() => {
+          setIsHelpAssistantOpen(false);
+          setIsAccountSettingsOpen(true);
+        }}
+        onOpenBugReport={() => {
+          setIsHelpAssistantOpen(false);
+          setIsBugReportOpen(true);
+        }}
       />
 
       <BetaNoticeModal

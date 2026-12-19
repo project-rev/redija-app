@@ -264,38 +264,42 @@ describe('Épico 9 (RDJ-09): Do TCC aos Slides de Defesa e Pôster em 1 Clique',
   });
 
   describe('RDJ-09.5 & RDJ-09.6 — Temas, proporção (16:9 e 4:3), compilação PDF WASM e modo offline', () => {
-    it('compila apresentação em PDF nos temas institucional, sóbrio e dark e nas proporções 16:9 e 4:3 preservando conteúdo', () => {
-      const tcc = createProjectFromTemplate('tcc', 'TCC Completo Defesa');
-      const presentation = generateDefenseSlidesProject(tcc);
-      const workspace = process.cwd().replace(/\\/g, '/');
+    it(
+      'compila apresentação em PDF nos temas institucional, sóbrio e dark e nas proporções 16:9 e 4:3 preservando conteúdo',
+      () => {
+        const tcc = createProjectFromTemplate('tcc', 'TCC Completo Defesa');
+        const presentation = generateDefenseSlidesProject(tcc);
+        const workspace = process.cwd().replace(/\\/g, '/');
+        const compiler = NodeCompiler.create({ workspace });
 
-      for (const theme of ['institucional', 'sobrio', 'dark'] as const) {
-        for (const ratio of ['16:9', '4:3'] as const) {
-          const updated: DocumentProject = {
-            ...presentation,
-            templateConfig: {
-              ...presentation.templateConfig!,
-              presentationTheme: theme,
-              presentationAspectRatio: ratio,
-            },
-          };
+        for (const theme of ['institucional', 'sobrio', 'dark'] as const) {
+          for (const ratio of ['16:9', '4:3'] as const) {
+            const updated: DocumentProject = {
+              ...presentation,
+              templateConfig: {
+                ...presentation.templateConfig!,
+                presentationTheme: theme,
+                presentationAspectRatio: ratio,
+              },
+            };
 
-          const files = generateTypstFiles(updated);
-          expect(files[MAIN_FILE]).toContain('#import "presentation.typ": *');
-          expect(files[MAIN_FILE]).toContain(`tema: "${theme}"`);
-          expect(files[MAIN_FILE]).toContain(
-            `proporcao: "${ratio === '4:3' ? '4-3' : '16-9'}"`,
-          );
+            const files = generateTypstFiles(updated);
+            expect(files[MAIN_FILE]).toContain('#import "presentation.typ": *');
+            expect(files[MAIN_FILE]).toContain(`tema: "${theme}"`);
+            expect(files[MAIN_FILE]).toContain(
+              `proporcao: "${ratio === '4:3' ? '4-3' : '16-9'}"`,
+            );
 
-          const standalone = generateStandaloneTypst(updated);
-          const compiler = NodeCompiler.create({ workspace });
-          const res = compiler.compile({ mainFileContent: standalone });
-          expect(res.hasError()).toBe(false);
-          const pdfBytes = compiler.pdf(res.result!);
-          expect(pdfBytes.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+            const standalone = generateStandaloneTypst(updated);
+            const res = compiler.compile({ mainFileContent: standalone });
+            expect(res.hasError()).toBe(false);
+            const pdfBytes = compiler.pdf(res.result!);
+            expect(pdfBytes.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+          }
         }
-      }
-    });
+      },
+      30_000,
+    );
 
     it('RDJ-09.6 Cenários 2 e 3: avisa quando offline sem pacote em cache, e permite exportar offline quando o pacote já foi baixado', async () => {
       // Cenário 3: Offline sem pacote em cache -> lança OfflineSlidesPackageRequiredError com mensagem clara

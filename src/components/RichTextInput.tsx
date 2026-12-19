@@ -18,13 +18,11 @@ import {
   Bookmark,
   Plus,
   Search,
+  Sparkles,
+  Loader2,
   X,
 } from 'lucide-react';
-import {
-  hasRichHtmlMarkup,
-  sanitizeLinkUrl,
-  stripHtmlTags,
-} from '@/core/transpiler/escape';
+import { hasRichHtmlMarkup, sanitizeLinkUrl, stripHtmlTags } from '@/core/transpiler/escape';
 import { AcademicReference, CitationFormat } from '@/types/document';
 import {
   getReferenceIndexMap,
@@ -32,10 +30,43 @@ import {
   resolveCitationFormat,
   type CitationCallMode,
 } from '@/core/transpiler/abntLinter';
+import {
+  isAiReadyToUse,
+  loadAiSettings,
+  saveAiSettings,
+} from '@/core/ai/aiSettingsStore';
+import {
+  MAX_AI_SELECTION_CHARS,
+  rewriteSelectedText,
+  type AiRewriteAction,
+  type AiRewriteResult,
+} from '@/core/ai/aiClient';
+import { AiOnboardingModal } from './ai/AiOnboardingModal';
+import { AiRewriteModal } from './ai/AiRewriteModal';
+import { toast } from './ui/toastStore';
 import { CitationRenderContext } from './editor/citationRenderContext';
 import { CitationNode, InlineMathNode } from './editor/tiptapNodes';
+import {
+  registerBlockDictationTarget,
+  setActiveDictationBlockId,
+} from '@/core/dictation/activeBlockEditorRegistry';
+
+function buildTiptapNodesFromText(text: string): Array<Record<string, unknown>> {
+  const parts = text.split('\n');
+  const nodes: Array<Record<string, unknown>> = [];
+  parts.forEach((part, idx) => {
+    if (part.length > 0) {
+      nodes.push({ type: 'text', text: part });
+    }
+    if (idx < parts.length - 1) {
+      nodes.push({ type: 'hardBreak' });
+    }
+  });
+  return nodes;
+}
 
 interface RichTextInputProps {
+  blockId?: string;
   value: string;
   onChange: (html: string) => void;
   references?: AcademicReference[];
@@ -46,6 +77,8 @@ interface RichTextInputProps {
   className?: string;
   autoFocus?: boolean;
   openCitationTrigger?: number;
+  interimDictationText?: string;
+  onTriggerDictation?: () => void;
   onOpenNewReferenceModal?: () => void;
   onEnter?: () => void;
   onBackspaceEmpty?: () => void;
@@ -53,6 +86,7 @@ interface RichTextInputProps {
 }
 
 export const RichTextInput: React.FC<RichTextInputProps> = ({
+  blockId,
   value,
   onChange,
   references = [],
@@ -63,6 +97,8 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   className = '',
   autoFocus = false,
   openCitationTrigger = 0,
+  interimDictationText = '',
+  onTriggerDictation,
   onOpenNewReferenceModal,
   onEnter,
   onBackspaceEmpty,
@@ -82,6 +118,16 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   const [linkError, setLinkError] = useState<string | null>(null);
   const [showMathInput, setShowMathInput] = useState(false);
   const [mathDraft, setMathDraft] = useState('');
+  const [showAiMenu, setShowAiMenu] = useState(false);
+  const [isAiRunning, setIsAiRunning] = useState(false);
+  const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
+  const [aiResult, setAiResult] = useState<{
+    from: number;
+    to: number;
+    title: string;
+    result: AiRewriteResult;
+    showIntegrityNotice: boolean;
+  } | null>(null);
   const [lastSeenTrigger, setLastSeenTrigger] = useState(openCitationTrigger);
   const popoverOpenRef = useRef(false);
 
@@ -94,16 +140,26 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   }
 
   useEffect(() => {
-    popoverOpenRef.current = showCitationPicker || showLinkInput || showMathInput;
-  }, [showCitationPicker, showLinkInput, showMathInput]);
+    popoverOpenRef.current = showCitationPicker || showLinkInput || showMathInput || showAiMenu;
+  }, [showCitationPicker, showLinkInput, showMathInput, showAiMenu]);
 
   // Extensão para interceptar Enter, Backspace em vazio e '/' no início
   const KeyboardShortcuts = Extension.create({
     name: 'redijaShortcuts',
     addKeyboardShortcuts() {
       return {
-        Enter: () => {
+        Enter: ({ editor: ed }) => {
           if (popoverOpenRef.current) return false;
+          const { from } = ed.state.selection;
+          const lookbehind = ed.state.doc.textBetween(Math.max(0, from - 10), from, '\n');
+          if (/\/ditar$/i.test(lookbehind) && onTriggerDictation) {
+            ed.chain()
+              .focus()
+              .deleteRange({ from: from - 6, to: from })
+              .run();
+            onTriggerDictation();
+            return true;
+          }
           if (onEnter) {
             onEnter();
             return true;
@@ -116,7 +172,12 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
             return true;
           }
           const plain = stripHtmlTags(ed.getHTML());
-          if (!plain && ed.state.doc.childCount <= 1 && ed.state.doc.firstChild?.childCount === 0 && onBackspaceEmpty) {
+          if (
+            !plain &&
+            ed.state.doc.childCount <= 1 &&
+            ed.state.doc.firstChild?.childCount === 0 &&
+            onBackspaceEmpty
+          ) {
             onBackspaceEmpty();
             return true;
           }
@@ -202,10 +263,51 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
       const { from, to } = ed.state.selection;
       setHasSelection(to > from);
     },
+    onFocus: () => {
+      if (blockId) {
+        setActiveDictationBlockId(blockId);
+      }
+    },
     onBlur: () => {
       setTimeout(() => setHasSelection(false), 180);
     },
   });
+
+  // Registra o editor atual como alvo de ditado na posição exata do cursor
+  useEffect(() => {
+    if (!editor || !blockId) return;
+    return registerBlockDictationTarget({
+      blockId,
+      focus: () => {
+        editor.commands.focus();
+      },
+      getCharBeforeCursor: () => {
+        const { from } = editor.state.selection;
+        return editor.state.doc.textBetween(Math.max(0, from - 2), from, '\n');
+      },
+      insertDictatedText: (formattedText: string) => {
+        const nodes = buildTiptapNodesFromText(formattedText);
+        if (nodes.length === 0) return null;
+        const fromPos = editor.state.selection.from;
+        editor.chain().focus().insertContent(nodes).run();
+        const toPos = editor.state.selection.to;
+        return {
+          blockId,
+          insertedPlainText: formattedText,
+          fromPos,
+          toPos,
+        };
+      },
+      replaceTextRange: (fromPos: number, toPos: number, replacementText: string) => {
+        const docSize = editor.state.doc.content.size;
+        const safeFrom = Math.max(1, Math.min(fromPos, docSize));
+        const safeTo = Math.max(safeFrom, Math.min(toPos, docSize));
+        const nodes = buildTiptapNodesFromText(replacementText);
+        editor.chain().focus().insertContentAt({ from: safeFrom, to: safeTo }, nodes).run();
+        return true;
+      },
+    });
+  }, [editor, blockId]);
 
   // Sincroniza quando o projeto é trocado externamente
   useEffect(() => {
@@ -295,7 +397,10 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   };
 
   const applyMathNode = () => {
-    const cleaned = mathDraft.trim().replace(/^\$+|\$+$/g, '').trim();
+    const cleaned = mathDraft
+      .trim()
+      .replace(/^\$+|\$+$/g, '')
+      .trim();
     if (!cleaned) {
       setShowMathInput(false);
       return;
@@ -312,6 +417,55 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     setMathDraft('');
   };
 
+  const runAiRewrite = async (action: AiRewriteAction, label: string) => {
+    const { from, to } = editor.state.selection;
+    if (to <= from) {
+      toast.info('Selecione um trecho de texto para revisar com IA.');
+      setShowAiMenu(false);
+      return;
+    }
+    const selectedPlain = editor.state.doc.textBetween(from, to, ' ').trim();
+    if (selectedPlain.length > MAX_AI_SELECTION_CHARS) {
+      toast.error(
+        `O trecho selecionado ultrapassa ${MAX_AI_SELECTION_CHARS} caracteres. Selecione um trecho menor.`,
+      );
+      setShowAiMenu(false);
+      return;
+    }
+
+    const settings = await loadAiSettings();
+    if (!isAiReadyToUse(settings)) {
+      setShowAiMenu(false);
+      setIsAiOnboardingOpen(true);
+      return;
+    }
+
+    setShowAiMenu(false);
+    setIsAiRunning(true);
+    try {
+      const result = await rewriteSelectedText({
+        selectedHtml: editor.getHTML(),
+        selectedPlain,
+        action,
+        settings,
+      });
+      setAiResult({
+        from,
+        to,
+        title: `Assistente de IA — ${label}`,
+        result,
+        showIntegrityNotice: !settings.academicIntegrityAcknowledged,
+      });
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível obter a sugestão de IA. Seu texto original foi mantido.',
+      );
+    } finally {
+      setIsAiRunning(false);
+    }
+  };
   const filteredReferences = references.filter((ref) => {
     if (!citationSearch.trim()) return true;
     const q = citationSearch.toLowerCase();
@@ -441,6 +595,56 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
               <Bookmark className="w-3 h-3" />
               <span>Citar (@)</span>
             </button>
+            <div className="w-px h-3.5 bg-slate-700 mx-0.5" />
+            <div className="relative">
+              <button
+                type="button"
+                disabled={isAiRunning}
+                onClick={() => setShowAiMenu((v) => !v)}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-700 text-emerald-300 font-medium disabled:opacity-60"
+                title="Reescrever trecho selecionado com Assistente de IA"
+                aria-label="Assistente de IA"
+              >
+                {isAiRunning ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3 h-3" />
+                )}
+                <span>IA</span>
+              </button>
+              {showAiMenu && (
+                <div
+                  role="menu"
+                  aria-label="Ações do Assistente de IA"
+                  className="absolute right-0 top-7 z-50 w-48 rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl py-1 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void runAiRewrite('academic', 'Deixar mais acadêmico')}
+                    className="w-full px-3 py-1.5 text-left hover:bg-brand-50 hover:text-brand-800 font-medium"
+                  >
+                    Deixar mais acadêmico
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void runAiRewrite('cohesion', 'Melhorar coesão')}
+                    className="w-full px-3 py-1.5 text-left hover:bg-brand-50 hover:text-brand-800 font-medium"
+                  >
+                    Melhorar coesão
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void runAiRewrite('summarize', 'Resumir')}
+                    className="w-full px-3 py-1.5 text-left hover:bg-brand-50 hover:text-brand-800 font-medium"
+                  >
+                    Resumir
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -551,6 +755,15 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
 
         <div className="relative w-full group/cite">
           <EditorContent editor={editor} />
+          {interimDictationText && (
+            <p
+              data-testid="dictation-interim-text"
+              aria-live="polite"
+              className="mt-1 text-sm text-slate-400 dark:text-slate-500 italic select-none"
+            >
+              {interimDictationText}
+            </p>
+          )}
 
           {/* Botões flutuantes: position absolute para não roubar largura do texto no mobile */}
           <div className="absolute right-0 -top-7 lg:top-0 opacity-0 group-hover/cite:opacity-100 focus-within:opacity-100 flex items-center gap-1 transition-opacity select-none z-20">
@@ -702,16 +915,12 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
                             <span className="font-bold text-brand-700 group-hover:text-brand-800 text-xs">
                               {formattedCall}
                             </span>
-                            <span className="text-xs text-slate-500 shrink-0">
-                              {ref.year}
-                            </span>
+                            <span className="text-xs text-slate-500 shrink-0">{ref.year}</span>
                           </div>
                           <div className="text-xs font-medium text-slate-800 truncate">
                             {ref.title}
                           </div>
-                          <div className="text-xs text-slate-500 truncate">
-                            {ref.authors}
-                          </div>
+                          <div className="text-xs text-slate-500 truncate">{ref.authors}</div>
                         </button>
                       );
                     })
@@ -734,6 +943,34 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
               </>
             )}
           </div>
+        )}
+
+        <AiOnboardingModal
+          isOpen={isAiOnboardingOpen}
+          onClose={() => setIsAiOnboardingOpen(false)}
+        />
+
+        {aiResult && (
+          <AiRewriteModal
+            isOpen
+            title={aiResult.title}
+            originalText={aiResult.result.originalPlain}
+            suggestedText={aiResult.result.suggestedText}
+            removedAcademicElements={aiResult.result.removedAcademicElements}
+            showIntegrityNotice={aiResult.showIntegrityNotice}
+            onAcknowledgeIntegrity={() => {
+              void saveAiSettings({ academicIntegrityAcknowledged: true });
+            }}
+            onAccept={(accepted) => {
+              editor
+                .chain()
+                .focus()
+                .insertContentAt({ from: aiResult.from, to: aiResult.to }, accepted)
+                .run();
+              setAiResult(null);
+            }}
+            onReject={() => setAiResult(null)}
+          />
         )}
       </div>
     </CitationRenderContext.Provider>

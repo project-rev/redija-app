@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   Check,
   Cloud,
   Download,
   ExternalLink,
   Globe,
   HardDrive,
+  Link2,
   Loader2,
   Plus,
   Users,
@@ -23,18 +25,19 @@ import {
 } from '@/core/universe/universeInput';
 import { toast } from '@/components/ui/toastStore';
 
-const PANEL = 'w-full rounded-2xl border border-line bg-surface shadow-2xl overflow-hidden flex flex-col max-h-[90vh]';
+const PANEL =
+  'w-full rounded-2xl border border-line bg-surface shadow-2xl overflow-hidden flex flex-col max-h-[90vh]';
 const PRIMARY =
   'touch-target inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors';
 const SECONDARY =
   'touch-target inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-line text-slate-700 dark:text-slate-200 hover:bg-surface-sunken text-sm font-medium transition-colors';
 
-const DialogHeader: React.FC<{ id: string; title: string; subtitle?: string; onClose: () => void }> = ({
-  id,
-  title,
-  subtitle,
-  onClose,
-}) => (
+const DialogHeader: React.FC<{
+  id: string;
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+}> = ({ id, title, subtitle, onClose }) => (
   <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-line">
     <div className="min-w-0">
       <h2 id={id} className="text-base font-semibold text-fg">
@@ -101,7 +104,10 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
       text: 'Esse link não informa a versão. Copie a linha #import da página do modelo.',
     };
   } else if (parsed.reason === 'invalid') {
-    status = { tone: 'error', text: 'Não encontramos um pacote nesse texto. Cole a linha #import do modelo.' };
+    status = {
+      tone: 'error',
+      text: 'Não encontramos um pacote nesse texto. Cole a linha #import do modelo.',
+    };
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -128,7 +134,9 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
       return;
     }
     if (check === 'unknown') {
-      toast.info('Não deu para confirmar o pacote agora (sem conexão?). O modelo foi salvo mesmo assim.');
+      toast.info(
+        'Não deu para confirmar o pacote agora (sem conexão?). O modelo foi salvo mesmo assim.',
+      );
     }
     onAdd({ name: finalName, packageId: parsed.packageId });
   };
@@ -166,8 +174,8 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
               <div className="min-w-0 space-y-1">
                 <p className="font-medium text-fg">Copie a linha de importação</p>
                 <p className="text-fg-muted">
-                  Na página do modelo, copie a linha que começa com <code className="font-mono">#import</code>, por
-                  exemplo:
+                  Na página do modelo, copie a linha que começa com{' '}
+                  <code className="font-mono">#import</code>, por exemplo:
                 </p>
                 <code className="block truncate rounded-md bg-surface-sunken px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-200">
                   #import "@preview/charged-ieee:0.1.4": ieee
@@ -179,7 +187,10 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
               <div className="min-w-0 flex-1 space-y-3">
                 <p className="font-medium text-fg">Cole aqui e dê um nome</p>
                 <div>
-                  <label htmlFor="universe-input" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
+                  <label
+                    htmlFor="universe-input"
+                    className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1"
+                  >
                     Linha de importação
                   </label>
                   <input
@@ -208,11 +219,17 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
                             : 'text-red-700 dark:text-red-400'
                       }`}
                     >
-                      {status.tone === 'ok' && <Check className="mt-px w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      {status.tone === 'ok' && (
+                        <Check className="mt-px w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      )}
                       {status.text}
                     </p>
                   )}
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Modelos populares">
+                  <div
+                    className="mt-2 flex flex-wrap items-center gap-1.5"
+                    role="group"
+                    aria-label="Modelos populares"
+                  >
                     <span className="text-xs text-fg-muted">Populares:</span>
                     {POPULAR_UNIVERSE_TEMPLATES.map((t) => (
                       <button
@@ -231,7 +248,10 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="universe-name" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
+                  <label
+                    htmlFor="universe-name"
+                    className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1"
+                  >
                     Nome do modelo
                   </label>
                   <input
@@ -246,14 +266,19 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
                     placeholder="Ex: Artigo da Revista de Educação"
                     className="w-full rounded-lg border border-slate-300 bg-surface px-3 py-2 text-sm focus:outline-none"
                   />
-                  <p className="mt-1 text-xs text-fg-muted">É assim que ele vai aparecer em "Mais modelos".</p>
+                  <p className="mt-1 text-xs text-fg-muted">
+                    É assim que ele vai aparecer em "Mais modelos".
+                  </p>
                 </div>
               </div>
             </li>
           </ol>
 
           {submitError && (
-            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            <p
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            >
               {submitError}
             </p>
           )}
@@ -264,7 +289,11 @@ const UniverseModelDialogContent: React.FC<Omit<UniverseModelDialogProps, 'isOpe
             Cancelar
           </button>
           <button type="submit" disabled={isChecking} className={PRIMARY}>
-            {isChecking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            {isChecking ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}
             {isChecking ? 'Verificando…' : 'Adicionar modelo'}
           </button>
         </div>
@@ -319,7 +348,10 @@ const RenameProjectDialogContent: React.FC<
       >
         <DialogHeader id="rename-project-title" title="Renomear trabalho" onClose={onClose} />
         <div className="px-5 py-4">
-          <label htmlFor="rename-project-input" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
+          <label
+            htmlFor="rename-project-input"
+            className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1"
+          >
             Nome do trabalho
           </label>
           <input
@@ -393,31 +425,48 @@ export const StorageInfoDialog: React.FC<StorageInfoDialogProps> = ({
   return (
     <Modal onClose={onClose} labelledBy="storage-info-title">
       <div className={`${PANEL} max-w-lg`}>
-        <DialogHeader id="storage-info-title" title="Onde está guardado" subtitle={project.name} onClose={onClose} />
+        <DialogHeader
+          id="storage-info-title"
+          title="Onde está guardado"
+          subtitle={project.name}
+          onClose={onClose}
+        />
         <div className="px-5 py-4 space-y-3 text-sm">
           <section className="flex gap-3 rounded-xl border border-line p-3">
-            <HardDrive className="w-5 h-5 shrink-0 text-brand-700 dark:text-brand-400" aria-hidden="true" />
+            <HardDrive
+              className="w-5 h-5 shrink-0 text-brand-700 dark:text-brand-400"
+              aria-hidden="true"
+            />
             <div className="min-w-0">
               <h3 className="font-semibold text-fg">Neste navegador</h3>
               <p className="mt-0.5 text-fg-muted leading-relaxed">
                 Salvo automaticamente no armazenamento local deste navegador ({ownerLabel}).
-                {formatDateTime(project.updatedAt) && <> Última alteração em {formatDateTime(project.updatedAt)}.</>}
+                {formatDateTime(project.updatedAt) && (
+                  <> Última alteração em {formatDateTime(project.updatedAt)}.</>
+                )}
               </p>
             </div>
           </section>
 
           <section className="flex gap-3 rounded-xl border border-line p-3">
             {project.isSharedWithMe ? (
-              <Users className="w-5 h-5 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
+              <Users
+                className="w-5 h-5 shrink-0 text-blue-700 dark:text-blue-300"
+                aria-hidden="true"
+              />
             ) : (
-              <Cloud className="w-5 h-5 shrink-0 text-brand-700 dark:text-brand-400" aria-hidden="true" />
+              <Cloud
+                className="w-5 h-5 shrink-0 text-brand-700 dark:text-brand-400"
+                aria-hidden="true"
+              />
             )}
             <div className="min-w-0">
               <h3 className="font-semibold text-fg">Google Drive</h3>
               {project.isSharedWithMe ? (
                 <p className="mt-0.5 text-fg-muted leading-relaxed">
                   Arquivo no Drive de {project.sharedBy?.name || 'quem compartilhou'}
-                  {project.sharedBy?.email ? ` (${project.sharedBy.email})` : ''}, compartilhado com você.
+                  {project.sharedBy?.email ? ` (${project.sharedBy.email})` : ''}, compartilhado com
+                  você.
                 </p>
               ) : project.driveFileId ? (
                 <p className="mt-0.5 text-fg-muted leading-relaxed">
@@ -462,6 +511,66 @@ export const StorageInfoDialog: React.FC<StorageInfoDialogProps> = ({
 };
 
 /* ------------------------------------------------------------------ */
+/* Mover para a Lixeira quando há link público ativo (RDJ-08.4)        */
+/* ------------------------------------------------------------------ */
+
+interface TrashWithActiveLinkDialogProps {
+  project: DocumentProject | null;
+  onClose: () => void;
+  onConfirm: (project: DocumentProject, options: { revokePublicLink: boolean }) => void;
+}
+
+export const TrashWithActiveLinkDialog: React.FC<TrashWithActiveLinkDialogProps> = ({
+  project,
+  onClose,
+  onConfirm,
+}) => {
+  if (!project) return null;
+
+  return (
+    <Modal onClose={onClose} labelledBy="trash-active-link-title">
+      <div className={`${PANEL} max-w-md`}>
+        <div className="flex items-start gap-3 px-5 py-4 border-b border-line">
+          <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 shrink-0">
+            <Link2 className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 id="trash-active-link-title" className="text-base font-semibold text-fg">
+              Revogar o link de leitura também?
+            </h2>
+            <p className="mt-1 text-sm text-fg-muted leading-relaxed">
+              O trabalho <strong>{project.name}</strong> tem um link público de leitura ativo. Você
+              quer revogar o link também ao movê-lo para a Lixeira?
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:justify-end gap-2 px-5 py-3.5 border-t border-line bg-surface-muted">
+          <button type="button" onClick={onClose} className={SECONDARY}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={() => onConfirm(project, { revokePublicLink: false })}
+            className={SECONDARY}
+          >
+            Manter link ativo
+          </button>
+          <button
+            type="button"
+            onClick={() => onConfirm(project, { revokePublicLink: true })}
+            className="touch-target inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors"
+          >
+            <Ban className="w-4 h-4" />
+            Revogar link e excluir
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
+/* ------------------------------------------------------------------ */
 /* Excluir de vez (digitando o nome)                                   */
 /* ------------------------------------------------------------------ */
 
@@ -469,7 +578,7 @@ interface DeleteForeverDialogProps {
   project: DocumentProject | null;
   removesFromDrive: boolean;
   onClose: () => void;
-  onConfirm: (project: DocumentProject) => void;
+  onConfirm: (project: DocumentProject, options?: { revokePublicLink?: boolean }) => void;
 }
 
 export const DeleteForeverDialog: React.FC<DeleteForeverDialogProps> = ({ project, ...props }) => {
@@ -481,6 +590,8 @@ const DeleteForeverDialogContent: React.FC<
   Omit<DeleteForeverDialogProps, 'project'> & { project: DocumentProject }
 > = ({ project, removesFromDrive, onClose, onConfirm }) => {
   const [typed, setTyped] = useState('');
+  const hasActiveLink = Boolean(project.publicLink?.pdfFileId);
+  const [revokePublicLink, setRevokePublicLink] = useState(true);
   const matches = typed.trim().toLowerCase() === project.name.trim().toLowerCase();
 
   return (
@@ -488,7 +599,9 @@ const DeleteForeverDialogContent: React.FC<
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (matches) onConfirm(project);
+          if (matches) {
+            onConfirm(project, hasActiveLink ? { revokePublicLink } : undefined);
+          }
         }}
         className={`${PANEL} max-w-md`}
       >
@@ -501,24 +614,47 @@ const DeleteForeverDialogContent: React.FC<
               Excluir trabalho permanentemente?
             </h2>
             <p className="mt-1 text-sm text-fg-muted leading-relaxed">
-              Esta ação <strong>não pode ser desfeita</strong>. Todos os blocos, figuras e referências serão
-              apagados definitivamente{removesFromDrive ? ', inclusive do seu Google Drive.' : '.'}
+              Esta ação <strong>não pode ser desfeita</strong>. Todos os blocos, figuras e
+              referências serão apagados definitivamente
+              {removesFromDrive ? ', inclusive do seu Google Drive.' : '.'}
             </p>
           </div>
         </div>
-        <div className="px-5 py-4">
-          <label htmlFor="delete-forever-input" className="block text-sm text-slate-700 dark:text-slate-200 mb-1">
-            Para confirmar, digite o nome do trabalho:{' '}
-            <strong className="font-mono text-red-700 dark:text-red-400 select-all">{project.name}</strong>
-          </label>
-          <input
-            id="delete-forever-input"
-            type="text"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder={project.name}
-            className="w-full text-sm px-3 py-2 rounded-lg border border-slate-300 bg-surface focus:outline-none"
-          />
+        <div className="px-5 py-4 space-y-3">
+          {hasActiveLink && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 p-3 text-xs text-amber-950 dark:text-amber-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={revokePublicLink}
+                onChange={(e) => setRevokePublicLink(e.target.checked)}
+                className="mt-0.5 rounded border-amber-400 text-brand-700 focus:ring-brand-500"
+              />
+              <span>
+                <strong>Revogar o link público de leitura também</strong> — desativa o endereço{' '}
+                <code className="font-mono">/ler/{project.publicLink?.pdfFileId}</code> no Google
+                Drive.
+              </span>
+            </label>
+          )}
+          <div>
+            <label
+              htmlFor="delete-forever-input"
+              className="block text-sm text-slate-700 dark:text-slate-200 mb-1"
+            >
+              Para confirmar, digite o nome do trabalho:{' '}
+              <strong className="font-mono text-red-700 dark:text-red-400 select-all">
+                {project.name}
+              </strong>
+            </label>
+            <input
+              id="delete-forever-input"
+              type="text"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder={project.name}
+              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-300 bg-surface focus:outline-none"
+            />
+          </div>
         </div>
         <div className="flex justify-end gap-2 px-5 py-3 border-t border-line bg-surface-muted">
           <button type="button" onClick={onClose} className={SECONDARY}>

@@ -118,11 +118,7 @@ export type FontFamilyId =
   | 'custom';
 
 export type CitationFormat =
-  | 'abnt_upper'
-  | 'abnt_titlecase'
-  | 'ieee_numeric'
-  | 'superscript'
-  | 'author_date';
+  'abnt_upper' | 'abnt_titlecase' | 'ieee_numeric' | 'superscript' | 'author_date';
 
 export type ReferenceHighlight = 'bold' | 'italic' | 'underline' | 'none';
 export type ReferenceAlignment = 'left' | 'justify';
@@ -243,6 +239,11 @@ export interface AcademicReference {
   url?: string;
   accessDate?: string;
   doi?: string;
+  isbn?: string;
+  /** Identificador da referência de origem na biblioteca pessoal (RDJ-07.6). */
+  libraryRefId?: string;
+  /** Timestamp ISO da última versão da biblioteca sincronizada ou reconhecida no projeto (RDJ-07.6). */
+  librarySyncedAt?: string;
 }
 
 export type ProjectTemplateType =
@@ -270,6 +271,93 @@ export interface SidebarConfig {
   hiddenFieldIds?: string[];
 }
 
+export interface UnlockedAchievementRecord {
+  id: string;
+  unlockedAt: string;
+}
+
+export interface ProjectPdfExportEvent {
+  id: string;
+  exportedAt: string;
+  wordCount: number;
+}
+
+export interface ProjectMilestoneEvent {
+  id: string;
+  title: string;
+  dueDate?: string;
+  completedAt?: string;
+}
+
+export interface ProjectJourneyData {
+  createdAt: string;
+  /** IDs das referências iniciais do template para distinguir referências adicionadas pelo autor. */
+  baselineReferenceIds?: string[];
+  /** Contagem inicial de palavras na criação/importação do projeto. */
+  baselineWordsCount?: number;
+  unlockedAchievements: Record<string, UnlockedAchievementRecord>;
+  pdfExports: ProjectPdfExportEvent[];
+  milestones?: ProjectMilestoneEvent[];
+}
+
+export type WritingGoalUnit = 'words' | 'pages';
+
+export interface WritingMilestone {
+  id: string;
+  chapterBlockId?: string;
+  title: string;
+  dueDate: string;
+  completed?: boolean;
+  updatedAt?: string;
+}
+
+export interface DailyWritingLogEntry {
+  /** Data local no formato YYYY-MM-DD */
+  date: string;
+  /** Total de palavras do projeto no último salvamento deste dia */
+  totalWords: number;
+  /** Palavras líquidas escritas neste dia */
+  netWords: number;
+  /** Timestamp ISO da última atualização deste registro */
+  updatedAt: string;
+}
+
+export interface DailyTargetLock {
+  /** Data local YYYY-MM-DD em que a meta diária foi fixada */
+  date: string;
+  /** Meta diária fixada na primeira abertura do dia */
+  target: number;
+  unit: WritingGoalUnit;
+  deadlineDate?: string;
+  totalTarget?: number;
+}
+
+export interface WritingReminderConfig {
+  enabled: boolean;
+  /** Horário local HH:mm (padrão "20:00") */
+  time: string;
+  /** Última data local YYYY-MM-DD em que o lembrete foi enviado */
+  lastNotifiedDate?: string;
+}
+
+export interface WritingGoals {
+  /** Data de entrega ou defesa no formato YYYY-MM-DD */
+  deadlineDate?: string;
+  deadlineLabel?: 'entrega' | 'defesa';
+  targetUnit: WritingGoalUnit;
+  targetValue?: number;
+  milestones: WritingMilestone[];
+  dailyHistory: DailyWritingLogEntry[];
+  /** Ponto de partida em palavras (ex.: importação) para não inflar o primeiro dia */
+  baselineWords?: number;
+  baselineDate?: string;
+  dailyTargetLock?: DailyTargetLock;
+  reminder?: WritingReminderConfig;
+  /** Última contagem conhecida de páginas textuais do PDF compilado */
+  lastCompiledTextualPages?: number;
+  updatedAt?: string;
+}
+
 /**
  * Estado da lixeira de um projeto em relação ao Google Drive:
  * - `pending-trash`: está na lixeira local, mas o Drive ainda não confirmou o envio à lixeira.
@@ -280,12 +368,39 @@ export interface SidebarConfig {
  */
 export type DriveTrashSyncState = 'pending-trash' | 'pending-restore' | 'local-only' | 'synced';
 
+/**
+ * Metadados da versão pública de leitura do trabalho (`/ler/<pdfFileId>`),
+ * armazenada no próprio Google Drive do autor (modelo BYOS).
+ */
+export interface PublicReadingLink {
+  /** ID do arquivo PDF público no Google Drive (compõe o endereço `/ler/<pdfFileId>`). */
+  pdfFileId: string;
+  /** ID da permissão pública (`anyoneWithLink`) do PDF no Google Drive. */
+  permissionId?: string;
+  /** Indica se o leitor também pode baixar o arquivo `.redija` da versão publicada. */
+  allowRedijaDownload: boolean;
+  /** ID do snapshot `.redija` público no Google Drive (quando `allowRedijaDownload` é `true`). */
+  redijaFileId?: string;
+  /** ID da permissão pública do snapshot `.redija`. */
+  redijaPermissionId?: string;
+  /** Data/hora ISO da última versão publicada. */
+  publishedAt: string;
+  /** Assinatura determinística do conteúdo no instante da publicação (detecta edições posteriores). */
+  publishedContentSignature?: string;
+}
+
 export interface DocumentProject {
   id: string;
   name: string;
   templateType?: ProjectTemplateType;
+  /** Slug do modelo institucional (ex.: 'ifsp-tcc'), quando criado a partir de um modelo de instituição. */
+  institutionalTemplateSlug?: string;
+  /** Sigla ou nome da instituição vinculada ao trabalho. */
+  institutionAcronym?: string;
   templateConfig?: TemplateConfig;
   sidebarConfig?: SidebarConfig;
+  journey?: ProjectJourneyData;
+  writingGoals?: WritingGoals;
   metadata: DocumentMetadata;
   blocks: Block[];
   references: AcademicReference[];
@@ -309,6 +424,9 @@ export interface DocumentProject {
     email?: string;
     photoLink?: string;
   };
+
+  /** Link público de leitura ativo (`/ler/<pdfFileId>`), ou `null`/ausente quando não publicado. */
+  publicLink?: PublicReadingLink | null;
 }
 
 export interface RedijaBackupFile {

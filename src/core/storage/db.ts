@@ -3,7 +3,7 @@
 // =====================================================================
 
 import Dexie, { type Table } from 'dexie';
-import { DocumentProject, RedijaBackupFile } from '@/types/document';
+import { DocumentProject, RedijaBackupFile, ReferenceType } from '@/types/document';
 import { validateProjectQuota } from './imageQuota';
 import { normalizeProject } from './schemaNormalizer';
 import { saveEmergencySnapshot } from './emergencyBackup';
@@ -43,10 +43,64 @@ export interface StoredCustomTemplate {
   deletedAt: string | null;
 }
 
+/**
+ * Referência bibliográfica do acervo pessoal do usuário ("Minha Biblioteca", RDJ-07), por perfil.
+ * `ownerEmail` é o e-mail da conta Google ou `'local'` no perfil local.
+ */
+export interface StoredLibraryReference {
+  id: string;
+  ownerEmail: string;
+  type?: ReferenceType;
+  authors: string;
+  title: string;
+  subtitle?: string;
+  edition?: string;
+  city: string;
+  publisher: string;
+  year: string;
+  journal?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  institution?: string;
+  degree?: string;
+  url?: string;
+  accessDate?: string;
+  doi?: string;
+  isbn?: string;
+  folderId: string | null;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+  /** Tombstone para sincronização não destrutiva entre dispositivos (RDJ-07.4). */
+  deletedAt: string | null;
+}
+
+/**
+ * Pasta de organização da biblioteca de referências (RDJ-07.5), por perfil.
+ */
+export interface StoredLibraryFolder {
+  id: string;
+  ownerEmail: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface CachedInstitutionLogo {
+  institutionKey: string;
+  dataUrl: string;
+  updatedAt: string;
+}
+
 export class RedijaDatabase extends Dexie {
   projects!: Table<DocumentProject, string>;
   universePackages!: Table<CachedUniversePackage, string>;
   customTemplates!: Table<StoredCustomTemplate, string>;
+  institutionLogos!: Table<CachedInstitutionLogo, string>;
+  library!: Table<StoredLibraryReference, string>;
+  libraryFolders!: Table<StoredLibraryFolder, string>;
 
   constructor() {
     super('RedijaAppDB');
@@ -67,6 +121,20 @@ export class RedijaDatabase extends Dexie {
       projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
       universePackages: 'id, name, version, downloadedAt',
       customTemplates: 'id, ownerEmail, packageId',
+    });
+    this.version(6).stores({
+      projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
+      universePackages: 'id, name, version, downloadedAt',
+      customTemplates: 'id, ownerEmail, packageId',
+      institutionLogos: 'institutionKey, updatedAt',
+    });
+    this.version(7).stores({
+      projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
+      universePackages: 'id, name, version, downloadedAt',
+      customTemplates: 'id, ownerEmail, packageId',
+      institutionLogos: 'institutionKey, updatedAt',
+      library: 'id, ownerEmail, folderId, updatedAt',
+      libraryFolders: 'id, ownerEmail, updatedAt',
     });
   }
 }
@@ -209,12 +277,20 @@ export async function duplicateProject(id: string): Promise<DocumentProject | un
   const original = await db.projects.get(id);
   if (!original) return undefined;
 
+  const nowIso = new Date().toISOString();
   const clone: DocumentProject = {
     ...structuredClone(original),
     id: crypto.randomUUID(),
     name: `${original.name} (Cópia)`,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
+    journey: {
+      createdAt: nowIso,
+      baselineReferenceIds: original.references.map((r) => r.id),
+      unlockedAchievements: {},
+      pdfExports: [],
+    },
   };
+  delete clone.publicLink;
 
   await db.projects.put(clone);
   return clone;
@@ -419,6 +495,7 @@ export function parseBackup(jsonString: string): DocumentProject {
       (candidate.sourceProjectId && candidate.sourceProjectName
         ? { id: candidate.sourceProjectId, name: candidate.sourceProjectName }
         : undefined),
+    ...(candidate.journey ? { journey: candidate.journey } : {}),
     blocks: candidate.blocks,
     references: candidate.references,
     updatedAt: new Date().toISOString(),

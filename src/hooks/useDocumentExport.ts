@@ -22,11 +22,13 @@ interface UseDocumentExportOptions {
   project: DocumentProject;
   isAuthenticated: boolean;
   getValidAccessToken: (interactive?: boolean) => Promise<string | null>;
+  onPdfExported?: (exportedProject: DocumentProject) => void;
 }
 
 interface DownloadPdfOptions {
   isAuthenticated: boolean;
   getValidAccessToken: (interactive?: boolean) => Promise<string | null>;
+  onPdfExported?: (exportedProject: DocumentProject) => void;
 }
 
 /**
@@ -35,7 +37,7 @@ interface DownloadPdfOptions {
  */
 export async function downloadProjectPdf(
   project: DocumentProject,
-  { isAuthenticated, getValidAccessToken }: DownloadPdfOptions,
+  { isAuthenticated, getValidAccessToken, onPdfExported }: DownloadPdfOptions,
 ): Promise<boolean> {
   try {
     const caps = getTemplateCapabilities(project);
@@ -58,6 +60,7 @@ export async function downloadProjectPdf(
     const pdfBytes = new Uint8Array(result.pdf);
     const blob = new Blob([pdfBytes], { type: 'application/pdf' });
     triggerBlobDownload(blob, `${project.name.toLowerCase().replace(/\s+/g, '_')}.pdf`);
+    onPdfExported?.(project);
 
     // Sincroniza em segundo plano uma cópia do PDF compilado no Google Drive se autenticado
     if (isAuthenticated) {
@@ -143,6 +146,7 @@ export function useDocumentExport({
   project,
   isAuthenticated,
   getValidAccessToken,
+  onPdfExported,
 }: UseDocumentExportOptions) {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
@@ -153,11 +157,11 @@ export function useDocumentExport({
   const handleDownloadPdf = useCallback(async () => {
     setIsExportingPdf(true);
     try {
-      await downloadProjectPdf(project, { isAuthenticated, getValidAccessToken });
+      await downloadProjectPdf(project, { isAuthenticated, getValidAccessToken, onPdfExported });
     } finally {
       setIsExportingPdf(false);
     }
-  }, [project, isAuthenticated, getValidAccessToken]);
+  }, [project, isAuthenticated, getValidAccessToken, onPdfExported]);
 
   const handleDownloadDocx = useCallback(async () => {
     setIsExportingDocx(true);

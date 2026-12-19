@@ -24,6 +24,16 @@ import {
   CUSTOM_TEMPLATES_SYNC_DEBOUNCE_MS,
   syncCustomTemplatesWithDrive,
 } from '@/core/storage/customTemplatesSync';
+import { subscribeReferenceLibraryMutations } from '@/core/storage/referenceLibrary';
+import {
+  REFERENCE_LIBRARY_SYNC_DEBOUNCE_MS,
+  syncReferenceLibraryWithDrive,
+} from '@/core/storage/referenceLibrarySync';
+import {
+  normalizeJourneyOwner,
+  subscribeAccountJourneyMutations,
+} from '@/core/journey/journeyStorage';
+import { JOURNEY_SYNC_DEBOUNCE_MS, syncJourneyWithDrive } from '@/core/journey/journeySync';
 import {
   deleteDriveProject,
   listDriveProjects,
@@ -42,6 +52,8 @@ export function getProjectContentSignature(p: DocumentProject): string {
     references: p.references,
     templateConfig: p.templateConfig,
     sidebarConfig: p.sidebarConfig,
+    publicLink: p.publicLink ?? null,
+    journey: p.journey,
   });
 }
 
@@ -49,6 +61,20 @@ export function getProjectContentSignature(p: DocumentProject): string {
 function syncCustomTemplatesInBackground(ownerEmail: string, token: string): void {
   syncCustomTemplatesWithDrive(ownerEmail, token).catch((err) => {
     console.warn('Não foi possível sincronizar os modelos personalizados com o Drive:', err);
+  });
+}
+
+/** Jornada e sequência de dias da conta ↔ `redija-jornada.json` no Drive (nunca o perfil local). */
+function syncJourneyInBackground(ownerEmail: string, token: string): void {
+  syncJourneyWithDrive(ownerEmail, token).catch((err) => {
+    console.warn('Não foi possível sincronizar a jornada com o Drive:', err);
+  });
+}
+
+/** Biblioteca de referências da conta ↔ `redija-biblioteca.json` no Drive (RDJ-07.4). */
+function syncReferenceLibraryInBackground(ownerEmail: string, token: string): void {
+  syncReferenceLibraryWithDrive(ownerEmail, token).catch((err) => {
+    console.warn('Não foi possível sincronizar a biblioteca de referências com o Drive:', err);
   });
 }
 
@@ -265,8 +291,10 @@ export function useDriveSyncOrchestrator({
         const token = await getValidAccessToken(interactive);
         if (!token) return;
 
-        // Modelos personalizados seguem em paralelo: uma falha neles não atrapalha os projetos.
+        // Modelos personalizados, biblioteca de referências e dados da jornada seguem em paralelo.
         syncCustomTemplatesInBackground(user.email, token);
+        syncReferenceLibraryInBackground(user.email, token);
+        syncJourneyInBackground(user.email, token);
 
         const [driveSummaries, trashedDriveIds] = await Promise.all([
           listDriveProjects(token),
@@ -282,7 +310,8 @@ export function useDriveSyncOrchestrator({
         // 1. Exclusões definitivas pendentes / arquivos compartilhados escondidos pelo usuário
         const tombstones = readDriveTombstones(user.email);
         for (const [fileId, tomb] of Object.entries(tombstones)) {
-          const isStillOnDrive = activeDriveIds.has(fileId) || Boolean(trashedDriveIds?.has(fileId));
+          const isStillOnDrive =
+            activeDriveIds.has(fileId) || Boolean(trashedDriveIds?.has(fileId));
           if (!isStillOnDrive) {
             if (trashedDriveIds) removeDriveTombstone(user.email, fileId);
             continue;
@@ -487,6 +516,61 @@ export function useDriveSyncOrchestrator({
     };
   }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
 
+  // Envia ao Drive a sequência diária, conquistas da conta e preferência de gamificação (com debounce).
+  useEffect(() => {
+    if (!isAuthenticated || !user || !isStorageReady) return;
+    const ownerEmail = user.email;
+    const normOwner = normalizeJourneyOwner(ownerEmail);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const unsubscribe = subscribeAccountJourneyMutations((changedOwner) => {
+      if (changedOwner !== normOwner) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        timer = null;
+        const token = await getValidAccessToken();
+        if (token) syncJourneyInBackground(ownerEmail, token);
+      }, JOURNEY_SYNC_DEBOUNCE_MS);
+    });
+
+    return () => {
+      unsubscribe();
+      if (timer) {
+        clearTimeout(timer);
+        void getValidAccessToken().then((token) => {
+          if (token) syncJourneyInBackground(ownerEmail, token);
+        });
+      }
+    };
+  }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
+
+  // Envia ao Drive as alterações na biblioteca de referências (RDJ-07.4).
+  useEffect(() => {
+    if (!isAuthenticated || !user || !isStorageReady) return;
+    const ownerEmail = user.email;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const unsubscribe = subscribeReferenceLibraryMutations((changedOwner) => {
+      if (changedOwner !== ownerEmail) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        timer = null;
+        const token = await getValidAccessToken();
+        if (token) syncReferenceLibraryInBackground(ownerEmail, token);
+      }, REFERENCE_LIBRARY_SYNC_DEBOUNCE_MS);
+    });
+
+    return () => {
+      unsubscribe();
+      if (timer) {
+        clearTimeout(timer);
+        void getValidAccessToken().then((token) => {
+          if (token) syncReferenceLibraryInBackground(ownerEmail, token);
+        });
+      }
+    };
+  }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
+
   // Sincroniza projetos do Google Drive automaticamente em segundo plano ao logar
   useEffect(() => {
     if (!isAuthenticated || !isStorageReady) return;
@@ -509,11 +593,18 @@ export function useDriveSyncOrchestrator({
     if (!isAuthenticated) return;
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        handleSyncFromDrive();
+        void handleSyncFromDrive();
       }
     };
+    const handleOnline = () => {
+      void handleSyncFromDrive();
+    };
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
   }, [isAuthenticated, handleSyncFromDrive]);
 
   return {

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useId } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  ClipboardCheck,
   FolderOpen,
   ChevronDown,
   Moon,
@@ -23,11 +24,17 @@ import {
   PanelLeft,
   Presentation,
   LayoutTemplate,
+  Compass,
+  Flame,
+  Target,
+  HelpCircle,
 } from 'lucide-react';
+import { type WritingGoalStatus } from '@/core/goals/writingGoals';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
 import { GITHUB_REPO_URL } from '@/core/links';
 import type { PaneId } from '@/hooks/usePaneLayout';
+import type { ComplianceScoreResult } from '@/core/transpiler/readiness';
 import { Logo } from './Logo';
 import { GitHubIcon } from './GitHubIcon';
 import { GoogleLogo } from './GoogleLogo';
@@ -63,8 +70,12 @@ interface HeaderProps {
   canGenerateDefense?: boolean;
   onGenerateDefenseSlides?: () => void;
   onGeneratePosterFromWork?: () => void;
+  onOpenReadinessCheck?: () => void;
+  readinessScore?: ComplianceScoreResult;
   onOpenWelcomeModal?: () => void;
   onOpenFullDocs?: () => void;
+  /** Abre o Assistente de Ajuda RAG 100% client-side (RDJ-14). */
+  onOpenHelpAssistant?: () => void;
   onDownloadPdf?: () => void;
   isExportingPdf?: boolean;
   onDownloadDocx?: () => void;
@@ -82,11 +93,17 @@ interface HeaderProps {
   onLogin: () => void;
   onLogout: () => void;
   onOpenShareModal: () => void;
+  onOpenGoalsModal?: () => void;
+  goalStatus?: WritingGoalStatus;
   onOpenAccountSettings: () => void;
   isGuestMode?: boolean;
   onExitGuestMode?: () => void;
   /** Exibe o botão "Entrar" (oculto enquanto o aviso de backup já oferece o login). */
   showLoginButton?: boolean;
+  // Jornada & Sequência (RDJ-11)
+  gamificationEnabled?: boolean;
+  currentStreak?: number;
+  onOpenJourneyModal?: () => void;
 }
 
 type PaneTab = { id: PaneId; label: string; icon: React.ReactNode; active: boolean };
@@ -122,7 +139,10 @@ export const Header: React.FC<HeaderProps> = ({
   canGenerateDefense = false,
   onGenerateDefenseSlides,
   onGeneratePosterFromWork,
+  onOpenReadinessCheck,
+  readinessScore,
   onOpenFullDocs,
+  onOpenHelpAssistant,
   user,
   isAuthenticated,
   isAuthLoading,
@@ -130,10 +150,15 @@ export const Header: React.FC<HeaderProps> = ({
   onLogin,
   onLogout,
   onOpenShareModal,
+  onOpenGoalsModal,
+  goalStatus,
   onOpenAccountSettings,
   isGuestMode = false,
   onExitGuestMode,
   showLoginButton = true,
+  gamificationEnabled = true,
+  currentStreak = 0,
+  onOpenJourneyModal,
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isDefenseMenuOpen, setIsDefenseMenuOpen] = useState(false);
@@ -336,6 +361,19 @@ export const Header: React.FC<HeaderProps> = ({
 
   const docsItems = (
     <>
+      {onOpenHelpAssistant && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsUserMenuOpen(false);
+            onOpenHelpAssistant();
+          }}
+          className={MENU_ITEM}
+        >
+          <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+          <span>Assistente de Ajuda (Tirar dúvida)</span>
+        </button>
+      )}
       <a
         href="/docs"
         onClick={(e) => {
@@ -405,14 +443,20 @@ export const Header: React.FC<HeaderProps> = ({
                 <ArrowLeft className="w-4 h-4 shrink-0" />
                 <span className="hidden lg:inline">Meus trabalhos</span>
               </button>
-              <span className="text-slate-300 dark:text-slate-600 hidden lg:inline" aria-hidden="true">
+              <span
+                className="text-slate-300 dark:text-slate-600 hidden lg:inline"
+                aria-hidden="true"
+              >
                 /
               </span>
               <p
                 className="min-w-0 flex items-center gap-1.5 text-sm font-medium text-fg"
                 title={projectName}
               >
-                <FolderOpen className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0 hidden sm:block" aria-hidden="true" />
+                <FolderOpen
+                  className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0 hidden sm:block"
+                  aria-hidden="true"
+                />
                 <span className="truncate">{projectName}</span>
               </p>
             </>
@@ -445,7 +489,11 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-5 h-5 rounded-full ring-1 ring-white dark:ring-slate-900 overflow-hidden bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0"
                   >
                     {c.user.picture ? (
-                      <img src={c.user.picture} alt={c.user.name} className="w-full h-full object-cover" />
+                      <img
+                        src={c.user.picture}
+                        alt={c.user.name}
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
                       c.user.name.charAt(0).toUpperCase()
                     )}
@@ -531,18 +579,121 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             )}
 
+          {/* Minha Jornada e Sequência de Dias (RDJ-11) */}
+          {gamificationEnabled &&
+            onOpenJourneyModal &&
+            (view === 'editor' || hasProject || currentStreak > 0) && (
+              <button
+                type="button"
+                onClick={onOpenJourneyModal}
+                data-testid="header-journey-button"
+                className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+                title={
+                  currentStreak > 0
+                    ? `Minha Jornada · Sequência ativa de ${currentStreak} dia(s)`
+                    : 'Abrir Minha Jornada e conquistas'
+                }
+                aria-label="Minha Jornada"
+              >
+                {currentStreak > 0 ? (
+                  <span
+                    data-testid="header-streak-counter"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-400"
+                  >
+                    <Flame className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span>{currentStreak}d</span>
+                  </span>
+                ) : (
+                  <Compass className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                )}
+                <span className="hidden xl:inline text-xs font-semibold">Minha Jornada</span>
+              </button>
+            )}
+
+          {/* Prazos e Metas (RDJ-06: só no editor) */}
+          {view === 'editor' && onOpenGoalsModal && (
+            <button
+              type="button"
+              onClick={onOpenGoalsModal}
+              className={`touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border transition-colors ${
+                goalStatus?.state === 'today_reached' || goalStatus?.state === 'total_reached'
+                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60'
+                  : goalStatus?.state === 'deadline_passed'
+                    ? 'border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300 hover:bg-amber-100/80'
+                    : 'border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken'
+              }`}
+              title={goalStatus?.statusMessage ?? 'Abrir painel de prazos e metas de escrita'}
+              aria-label="Abrir painel de prazos e metas"
+            >
+              <Target className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+              <span className="hidden md:inline whitespace-nowrap">
+                {goalStatus?.state === 'today_reached'
+                  ? 'Meta concluída'
+                  : goalStatus?.state === 'total_reached'
+                    ? 'Meta total atingida'
+                    : goalStatus?.state === 'deadline_passed'
+                      ? 'Prazo encerrado'
+                      : goalStatus?.state === 'in_progress' && goalStatus.dailyTarget
+                        ? `${Math.max(0, goalStatus.todayNetWords).toLocaleString('pt-BR')}/${goalStatus.dailyTarget.toLocaleString('pt-BR')}`
+                        : 'Metas'}
+              </span>
+            </button>
+          )}
+
+          {/* Verificar antes de entregar (RDJ-05.4) */}
+          {view === 'editor' && onOpenReadinessCheck && (
+            <button
+              type="button"
+              onClick={onOpenReadinessCheck}
+              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+              title="Verificar conformidade antes de entregar"
+              aria-label="Verificar antes de entregar"
+            >
+              <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+              <span className="hidden lg:inline">Verificar antes de entregar</span>
+              {readinessScore && !readinessScore.isPaused && readinessScore.score !== null && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                    readinessScore.band === 'ready'
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : readinessScore.band === 'attention'
+                        ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                  }`}
+                >
+                  {readinessScore.score}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Assistente de Ajuda RAG (RDJ-14) */}
+          {onOpenHelpAssistant && (
+            <button
+              type="button"
+              onClick={onOpenHelpAssistant}
+              data-testid="header-help-assistant-button"
+              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+              title="Tirar dúvidas sobre como usar o Redija (funciona offline)"
+              aria-label="Abrir Assistente de Ajuda"
+            >
+              <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+              <span className="hidden xl:inline text-xs font-semibold">Ajuda</span>
+            </button>
+          )}
+
           {/* Compartilhar (ação do trabalho aberto: só no editor) */}
           {view === 'editor' && (
-          <button
-            type="button"
-            onClick={onOpenShareModal}
-            className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
-            title="Compartilhar projeto via e-mail do Google"
-            aria-label="Compartilhar trabalho"
-          >
-            <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-            <span className="hidden md:inline">Compartilhar</span>
-          </button>
+            <button
+              type="button"
+              onClick={onOpenShareModal}
+              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+              title="Compartilhar projeto via e-mail do Google"
+              aria-label="Compartilhar trabalho"
+            >
+              <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+              <span className="hidden md:inline">Compartilhar</span>
+            </button>
           )}
 
           {/* Perfil do Usuário / Login (o menu também traz Ajuda: documentação e relatar problema) */}
@@ -640,7 +791,9 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
                   className="touch-target flex items-center justify-center gap-1.5 px-2 py-1 rounded-full border border-line bg-surface-sunken hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors text-fg"
-                  title={isGuestMode ? 'Sessão Local Ativa (Navegador)' : 'Sessão Local (Navegador)'}
+                  title={
+                    isGuestMode ? 'Sessão Local Ativa (Navegador)' : 'Sessão Local (Navegador)'
+                  }
                   aria-label="Menu do perfil local"
                   aria-expanded={isUserMenuOpen}
                   aria-controls={userMenuId}
@@ -687,6 +840,17 @@ export const Header: React.FC<HeaderProps> = ({
                         </button>
                       )}
                       {appearanceItem}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          onOpenAccountSettings();
+                        }}
+                        className={MENU_ITEM}
+                      >
+                        <Settings className="w-4 h-4 text-slate-500" />
+                        <span>Configurações da Conta</span>
+                      </button>
                       {docsItems}
                     </div>
 
