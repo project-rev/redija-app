@@ -521,7 +521,7 @@ export const Header: React.FC<HeaderProps> = ({
                   aria-controls={defenseMenuId}
                 >
                   <Presentation className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-                  <span className="hidden md:inline">Defesa &amp; Pôster</span>
+                  <span className="hidden 2xl:inline">Defesa &amp; Pôster</span>
                   <ChevronDown className="w-3.5 h-3.5 text-brand-700 dark:text-brand-400" />
                 </button>
 
