@@ -262,12 +262,14 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
       },
       {
         id: 'referencias-doi',
-        badge: 'Referências',
-        title: 'Cadastro Automático por DOI, ISBN e BibTeX (.bib)',
-        summary: 'Central universal de referências integrada ao editor e às chamadas normativas.',
+        badge: 'Referências & Biblioteca',
+        title: 'Minha Biblioteca, Busca por Título e Importação (.bib, .ris, CSL-JSON)',
+        summary:
+          'Acervo pessoal de referências sincronizado pelo Google Drive, com busca online por título ou autor e importação do Zotero e Mendeley.',
         bullets: [
-          'Informe um DOI para preencher título, autores, periódico e ano automaticamente via CrossRef.',
-          'Importe lotes completos de arquivos .bib ou escolha entre 5 estilos de chamada: (SILVA, 2023), (Silva, 2023), numérico [1], sobrescrito ¹ e APA.',
+          'Busque obras pelo título ou autor (OpenAlex e Crossref, com deduplicação automática) ou pelo código DOI/ISBN para preencher os campos instantaneamente.',
+          'Guarde referências em "Minha Biblioteca" (organizadas em pastas e tags) e insira cópias independentes em qualquer trabalho; quando editar uma obra na biblioteca, escolha se deseja atualizar cada projeto vendo as diferenças campo a campo.',
+          'Importe arquivos .ris, CSL-JSON (.json) e BibTeX (.bib) do Zotero ou Mendeley escolhendo o destino (projeto atual, biblioteca ou ambos). Mapeamento de tipos: JOUR/CONF/article-journal/paper-conference → Artigo (article); THES/thesis → Tese/Dissertação/TCC (thesis); ELEC/WEB/webpage/post-weblog → Site (website); STAT/BILL/STAND/legislation/standard → Legislação/Norma (legislation); BOOK/CHAP/RPRT/book/chapter/report → Livro (book).',
         ],
       },
       {

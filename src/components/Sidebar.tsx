@@ -6,6 +6,7 @@ import {
   SidebarConfig,
 } from '@/types/document';
 import { runDocumentLinter } from '@/core/transpiler/linters';
+import { buildReadinessReport, ReadinessReport } from '@/core/transpiler/readiness';
 import {
   ContextualGuideMode,
   getPreservedHiddenFields,
@@ -19,7 +20,7 @@ import { SidebarPreTextualsSection } from './sidebar/SidebarPreTextualsSection';
 import { SidebarAbstractSection } from './sidebar/SidebarAbstractSection';
 import { SidebarReferencesSection } from './sidebar/SidebarReferencesSection';
 import { SidebarPostTextualsSection } from './sidebar/SidebarPostTextualsSection';
-import { Compass, Flame, PanelLeftClose, Sliders, SlidersHorizontal, Trophy } from 'lucide-react';
+import { Compass, Flame, PanelLeftClose, Sliders, SlidersHorizontal, Target, Trophy } from 'lucide-react';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
 import type { StreakStats } from '@/core/journey/streakTracker';
 
@@ -31,11 +32,17 @@ interface SidebarProps {
   onChangeMetadata: (meta: DocumentMetadata) => void;
   onChangeSidebarConfig?: (sidebarConfig?: SidebarConfig) => void;
   references: AcademicReference[];
+  activeOwner?: string;
   onOpenReferenceModal: () => void;
+  onOpenLibraryModal?: () => void;
   onEditReference?: (ref: AcademicReference) => void;
+  onUpdateReference?: (ref: AcademicReference) => void;
   onOpenTemplateCustomizer?: () => void;
+  onOpenGoalsModal?: () => void;
   onOpenAbntGuide?: () => void;
   onOpenGuide?: (mode: ContextualGuideMode) => void;
+  onOpenReadinessCheck?: () => void;
+  readinessReport?: ReadinessReport;
   onRemoveReference: (id: string) => void;
   onMinimize?: () => void;
   /** Deixa só este painel visível (desktop). */
@@ -60,11 +67,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onChangeMetadata,
   onChangeSidebarConfig,
   references,
+  activeOwner,
   onOpenReferenceModal,
+  onOpenLibraryModal,
   onEditReference,
+  onUpdateReference,
   onOpenTemplateCustomizer,
+  onOpenGoalsModal,
   onOpenAbntGuide,
   onOpenGuide,
+  onOpenReadinessCheck,
+  readinessReport: externalReadinessReport,
   onRemoveReference,
   onMinimize,
   onMaximize,
@@ -91,6 +104,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const lintReport = useMemo(
     () => runDocumentLinter(project, capabilities),
     [project, capabilities],
+  );
+  const readinessReport = useMemo(
+    () =>
+      externalReadinessReport ?? buildReadinessReport(project, capabilities, lintReport),
+    [externalReadinessReport, project, capabilities, lintReport],
   );
 
   return (
@@ -121,7 +139,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">{capabilities.headerSubtitle}</p>
-            {(onOpenTemplateCustomizer || onChangeSidebarConfig) && (
+            {(onOpenTemplateCustomizer || onChangeSidebarConfig || onOpenGoalsModal) && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {onOpenTemplateCustomizer && (
                   <button
@@ -143,6 +161,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     <SlidersHorizontal className="w-3 h-3 text-brand-700" />
                     <span>Personalizar Campos</span>
+                  </button>
+                )}
+                {onOpenGoalsModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenGoalsModal}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-300 text-xs font-medium text-slate-600 hover:text-brand-800 transition-colors"
+                    title="Definir prazo de entrega, meta de palavras ou páginas e marcos por capítulo"
+                  >
+                    <Target className="w-3 h-3 text-brand-700" />
+                    <span>Prazos &amp; Metas</span>
                   </button>
                 )}
               </div>
@@ -210,6 +239,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           <SidebarIdentificationSection
+            project={project}
             metadata={metadata}
             templateConfig={project.templateConfig}
             capabilities={capabilities}
@@ -232,8 +262,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <SidebarReferencesSection
             project={project}
             references={references}
+            activeOwner={activeOwner}
             onOpenReferenceModal={onOpenReferenceModal}
+            onOpenLibraryModal={onOpenLibraryModal}
             onEditReference={onEditReference}
+            onUpdateReference={onUpdateReference}
             onOpenTemplateCustomizer={onOpenTemplateCustomizer}
             onRemoveReference={onRemoveReference}
           />
@@ -252,7 +285,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <SidebarLinterSection
             capabilities={capabilities}
             lintReport={lintReport}
-            onOpenGuide={onOpenGuide ?? (onOpenAbntGuide ? () => onOpenAbntGuide() : undefined)}
+            readinessReport={readinessReport}
+            onOpenReadinessCheck={onOpenReadinessCheck}
+            onOpenGuide={
+              onOpenGuide ?? (onOpenAbntGuide ? () => onOpenAbntGuide() : undefined)
+            }
           />
         </div>
       </aside>

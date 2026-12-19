@@ -621,11 +621,12 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 
   const data = await response.json();
 
-  // `name contains '.redija'` também pode casar com `redija-modelos.json` (modelos personalizados)
+  // `name contains '.redija'` também pode casar com `redija-modelos.json`, `redija-biblioteca.json`
   // ou com snapshots públicos (`- Publicado.redija`).
   const projectFiles = ((data.files || []) as GoogleDriveApiFile[]).filter(
     (f) =>
       f.appProperties?.isRedijaCustomTemplates !== 'true' &&
+      f.appProperties?.isRedijaReferenceLibrary !== 'true' &&
       f.appProperties?.isRedijaPublicSnapshot !== 'true',
   );
 
@@ -684,6 +685,7 @@ export async function listTrashedDriveProjectIds(accessToken: string): Promise<S
       .filter(
         (f) =>
           f.appProperties?.isRedijaCustomTemplates !== 'true' &&
+          f.appProperties?.isRedijaReferenceLibrary !== 'true' &&
           f.appProperties?.isRedijaPublicSnapshot !== 'true',
       )
       .map((f) => f.id),

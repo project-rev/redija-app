@@ -24,6 +24,11 @@ import {
   CUSTOM_TEMPLATES_SYNC_DEBOUNCE_MS,
   syncCustomTemplatesWithDrive,
 } from '@/core/storage/customTemplatesSync';
+import { subscribeReferenceLibraryMutations } from '@/core/storage/referenceLibrary';
+import {
+  REFERENCE_LIBRARY_SYNC_DEBOUNCE_MS,
+  syncReferenceLibraryWithDrive,
+} from '@/core/storage/referenceLibrarySync';
 import {
   normalizeJourneyOwner,
   subscribeAccountJourneyMutations,
@@ -63,6 +68,13 @@ function syncCustomTemplatesInBackground(ownerEmail: string, token: string): voi
 function syncJourneyInBackground(ownerEmail: string, token: string): void {
   syncJourneyWithDrive(ownerEmail, token).catch((err) => {
     console.warn('Não foi possível sincronizar a jornada com o Drive:', err);
+  });
+}
+
+/** Biblioteca de referências da conta ↔ `redija-biblioteca.json` no Drive (RDJ-07.4). */
+function syncReferenceLibraryInBackground(ownerEmail: string, token: string): void {
+  syncReferenceLibraryWithDrive(ownerEmail, token).catch((err) => {
+    console.warn('Não foi possível sincronizar a biblioteca de referências com o Drive:', err);
   });
 }
 
@@ -279,8 +291,9 @@ export function useDriveSyncOrchestrator({
         const token = await getValidAccessToken(interactive);
         if (!token) return;
 
-        // Modelos personalizados e dados da jornada seguem em paralelo: uma falha neles não atrapalha os projetos.
+        // Modelos personalizados, biblioteca de referências e dados da jornada seguem em paralelo.
         syncCustomTemplatesInBackground(user.email, token);
+        syncReferenceLibraryInBackground(user.email, token);
         syncJourneyInBackground(user.email, token);
 
         const [driveSummaries, trashedDriveIds] = await Promise.all([
@@ -531,6 +544,33 @@ export function useDriveSyncOrchestrator({
     };
   }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
 
+  // Envia ao Drive as alterações na biblioteca de referências (RDJ-07.4).
+  useEffect(() => {
+    if (!isAuthenticated || !user || !isStorageReady) return;
+    const ownerEmail = user.email;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const unsubscribe = subscribeReferenceLibraryMutations((changedOwner) => {
+      if (changedOwner !== ownerEmail) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        timer = null;
+        const token = await getValidAccessToken();
+        if (token) syncReferenceLibraryInBackground(ownerEmail, token);
+      }, REFERENCE_LIBRARY_SYNC_DEBOUNCE_MS);
+    });
+
+    return () => {
+      unsubscribe();
+      if (timer) {
+        clearTimeout(timer);
+        void getValidAccessToken().then((token) => {
+          if (token) syncReferenceLibraryInBackground(ownerEmail, token);
+        });
+      }
+    };
+  }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
+
   // Sincroniza projetos do Google Drive automaticamente em segundo plano ao logar
   useEffect(() => {
     if (!isAuthenticated || !isStorageReady) return;
@@ -553,11 +593,18 @@ export function useDriveSyncOrchestrator({
     if (!isAuthenticated) return;
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        handleSyncFromDrive();
+        void handleSyncFromDrive();
       }
     };
+    const handleOnline = () => {
+      void handleSyncFromDrive();
+    };
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
   }, [isAuthenticated, handleSyncFromDrive]);
 
   return {
