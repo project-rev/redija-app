@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#007a55" />
+    <title>Redija — Sem conexão com a internet</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+        padding: 1.5rem;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #0f172a;
+          color: #f1f5f9;
+        }
+        .card {
+          background: #1e293b;
+          border-color: #334155;
+        }
+        .muted {
+          color: #94a3b8;
+        }
+      }
+      .card {
+        max-width: 28rem;
+        width: 100%;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 1rem;
+        padding: 2rem;
+        text-align: center;
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      }
+      .badge {
+        display: inline-block;
+        padding: 0.25rem 0.75rem;
+        border-radius: 9999px;
+        background: #ecfdf5;
+        color: #007a55;
+        font-size: 0.75rem;
+        font-weight: 700;
+        margin-bottom: 1rem;
+      }
+      h1 {
+        font-size: 1.25rem;
+        margin: 0 0 0.75rem;
+      }
+      p {
+        font-size: 0.9rem;
+        line-height: 1.5;
+        margin: 0 0 1.25rem;
+      }
+      .muted {
+        color: #475569;
+      }
+      button {
+        background: #007a55;
+        color: #ffffff;
+        border: 0;
+        border-radius: 0.5rem;
+        padding: 0.65rem 1.25rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #005f42;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <span class="badge">Redija · Offline</span>
+      <h1>Conecte-se à internet para o primeiro acesso</h1>
+      <p class="muted">
+        O navegador ainda não salvou os arquivos do Redija neste dispositivo. Conecte-se à internet
+        uma vez para carregar o editor e o compilador de PDF — depois disso, você poderá escrever e
+        compilar PDFs normalmente mesmo sem conexão.
+      </p>
+      <button type="button" onclick="window.location.reload()">Tentar novamente</button>
+    </main>
+  </body>
+</html>

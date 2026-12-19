@@ -408,6 +408,31 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Opcionalmente, marque "Permitir baixar o projeto (.redija)" para liberar também o arquivo editável, e revogue o link com 1 clique quando desejar.',
         ],
       },
+      {
+        id: 'assistente-ia-byok',
+        badge: 'IA Opcional',
+        title: 'Assistente de Escrita Acadêmica (BYOK & Modo Local WebGPU)',
+        summary:
+          'Reescreva trechos selecionados (até 3.000 caracteres), sugira resumos/palavras-chave e traduza o abstract para inglês usando sua própria chave ou modelo local offline.',
+        bullets: [
+          'Chaves do Google Gemini ou OpenAI ficam salvas apenas no IndexedDB local do navegador — nunca são incluídas em arquivos .redija nem enviadas ao Google Drive ou a servidores do RedijaApp.',
+          'Comparação lado a lado obrigatória com destaque de diferenças, suporte a Ctrl+Z e alerta automático se alguma citação ou equação for removida.',
+          'Modo local (experimental) via WebGPU baixa o modelo quantizado com confirmação explícita e funciona 100% offline, podendo ser removido do Cache Storage a qualquer momento.',
+        ],
+      },
+      {
+        id: 'pwa-offline',
+        badge: 'PWA & Offline',
+        title: 'App Instalável (PWA), Compilação Offline & Atualizações Seguras',
+        summary:
+          'Instale o Redija no computador ou celular e continue escrevendo e compilando PDFs mesmo sem conexão.',
+        bullets: [
+          'Manifesto PWA completo (display standalone, ícones 192px/512px e maskable) com banner discreto "Instalar o Redija" e dica para Safari no iOS.',
+          'Service Worker faz precache do shell do app e usa Cache-First para o compilador Typst (.wasm) e fontes locais, permitindo compilar PDFs offline.',
+          'Atualizações controladas: o app avisa "Nova versão disponível" e salva o trabalho no IndexedDB antes de recarregar, nunca interrompendo uma edição.',
+          'Indicador "Offline" no cabeçalho desabilita ações que dependem de rede (Drive, DOI/ISBN, Compartilhar e Importar) e sincroniza automaticamente ao reconectar.',
+        ],
+      },
     ],
   },
   {

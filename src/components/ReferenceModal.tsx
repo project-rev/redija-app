@@ -11,6 +11,7 @@ interface ReferenceModalProps {
   onAddReference: (ref: AcademicReference) => void;
   onUpdateReference?: (ref: AcademicReference) => void;
   onAddMultipleReferences?: (refs: AcademicReference[]) => void;
+  isOnline?: boolean;
 }
 
 const REFERENCE_TYPES: Array<{ value: ReferenceType; label: string }> = [
@@ -28,6 +29,7 @@ export const ReferenceModal: React.FC<ReferenceModalProps> = ({
   onAddReference,
   onUpdateReference,
   onAddMultipleReferences,
+  isOnline = true,
 }) => {
   const [activeTab, setActiveTab] = useState<'form' | 'bibtex'>('form');
   const [bibText, setBibText] = useState('');
@@ -102,6 +104,12 @@ export const ReferenceModal: React.FC<ReferenceModalProps> = ({
 
   const handleLookup = async () => {
     if (!doiQuery.trim()) return;
+    if (!isOnline) {
+      setLookupError(
+        'Sem conexão com a internet. A busca por DOI/ISBN precisa de internet — você pode preencher os campos manualmente abaixo.',
+      );
+      return;
+    }
     setIsLookingUp(true);
     setLookupError(null);
     try {
@@ -120,7 +128,16 @@ export const ReferenceModal: React.FC<ReferenceModalProps> = ({
       if (data.doi) setDoi(data.doi);
       if (data.url) setUrl(data.url);
     } catch (err) {
-      setLookupError(err instanceof Error ? err.message : 'Erro ao buscar DOI/ISBN.');
+      const isNetworkFail =
+        err instanceof TypeError ||
+        (err instanceof Error && /network|failed to fetch|offline/i.test(err.message));
+      setLookupError(
+        isNetworkFail
+          ? 'Falha de rede ao consultar DOI/ISBN. Verifique sua conexão e tente novamente ou preencha manualmente.'
+          : err instanceof Error
+            ? err.message
+            : 'Erro ao buscar DOI/ISBN.',
+      );
     } finally {
       setIsLookingUp(false);
     }
@@ -326,8 +343,13 @@ export const ReferenceModal: React.FC<ReferenceModalProps> = ({
             <button
               type="button"
               onClick={handleLookup}
-              disabled={isLookingUp}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-white text-xs font-medium rounded-md transition-colors"
+              disabled={isLookingUp || !isOnline}
+              title={
+                isOnline
+                  ? 'Buscar metadados automaticamente pelo DOI ou ISBN'
+                  : 'Buscar por DOI/ISBN precisa de internet.'
+              }
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-medium rounded-md transition-colors"
             >
               {isLookingUp ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -337,6 +359,11 @@ export const ReferenceModal: React.FC<ReferenceModalProps> = ({
               <span>Buscar</span>
             </button>
           </div>
+          {!isOnline && (
+            <p className="text-xs text-amber-800">
+              Você está offline — a busca por DOI/ISBN precisa de internet. Preencha os campos manualmente ou importe um arquivo .bib.
+            </p>
+          )}
           {lookupError && <p className="text-xs text-red-600">{lookupError}</p>}
         </div>
 

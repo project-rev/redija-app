@@ -30,6 +30,7 @@ import { ImportProgressModal } from '@/components/import/ImportProgressModal';
 import { OpenSharedProjectScreen } from '@/components/collaboration/OpenSharedProjectScreen';
 import { CommentsDrawer } from '@/components/collaboration/CommentsDrawer';
 import { VersionHistoryModal } from '@/components/collaboration/VersionHistoryModal';
+import { PwaBanners } from '@/components/pwa/PwaBanners';
 import { IMPORT_ACCEPT } from '@/core/storage/documentImporter';
 import { saveProject } from '@/core/storage/db';
 import { PaneRestoreRail } from '@/components/ui/PaneRestoreRail';
@@ -72,6 +73,8 @@ import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
 import { useCustomTemplates } from '@/hooks/useCustomTemplates';
 import { useJourney } from '@/hooks/useJourney';
+import { usePwaLifecycle } from '@/hooks/usePwaLifecycle';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { uniqueProjectName } from '@/components/home/homeUtils';
 import { readInitialGuestMode, useAuthSession } from '@/hooks/useAuthSession';
 
@@ -291,6 +294,26 @@ export const App: React.FC = () => {
     isStorageReady,
     isSessionActive,
   });
+
+  const handleOnlineReconnect = useCallback(() => {
+    if (isAuthenticated) {
+      toast.info('Conexão restabelecida — sincronizando alterações com o Google Drive.');
+      void handleSyncFromDrive(false);
+    } else {
+      toast.info('Conexão com a internet restabelecida.');
+    }
+  }, [isAuthenticated, handleSyncFromDrive]);
+
+  const { isOnline } = useOnlineStatus(handleOnlineReconnect);
+  const pwa = usePwaLifecycle();
+
+  const handlePwaReloadToUpdate = useCallback(() => {
+    void pwa.handleReloadToUpdate(async () => {
+      if (project.id) {
+        await saveProject({ ...project, updatedAt: new Date().toISOString() });
+      }
+    });
+  }, [pwa, project]);
 
   const {
     isExportingPdf,
@@ -853,6 +876,7 @@ export const App: React.FC = () => {
         gamificationEnabled={gamificationEnabled}
         currentStreak={streakStats.currentStreak}
         onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
+        isOnline={isOnline}
       />
 
       {!isEditorView ? (
@@ -864,6 +888,7 @@ export const App: React.FC = () => {
           isAuthenticated={isAuthenticated}
           downloadingId={downloadingId}
           isSyncingDrive={isSyncingDrive}
+          isOnline={isOnline}
           onSyncFromDrive={() => void handleSyncFromDrive(true)}
           onQuickCreate={(type, name) => void createAndOpenProject(type, name)}
           customTemplates={customTemplates.templates}
@@ -1107,6 +1132,7 @@ export const App: React.FC = () => {
         onAddReference={handleAddReference}
         onUpdateReference={handleUpdateReference}
         onAddMultipleReferences={handleAddMultipleReferences}
+        isOnline={isOnline}
       />
 
       {/* Importação (Home e diálogo de novo trabalho) */}
@@ -1272,6 +1298,17 @@ export const App: React.FC = () => {
           onDismiss={() => setIsBetaToastVisible(false)}
         />
       )}
+
+      <PwaBanners
+        showInstallBanner={pwa.showInstallBanner}
+        showIosInstallTip={pwa.showIosInstallTip}
+        updateAvailable={pwa.updateAvailable}
+        isApplyingUpdate={pwa.isApplyingUpdate}
+        onInstall={() => void pwa.handleInstall()}
+        onDismissInstall={pwa.handleDismissInstall}
+        onReloadToUpdate={handlePwaReloadToUpdate}
+        onDismissUpdate={pwa.handleDismissUpdate}
+      />
     </div>
   );
 };
