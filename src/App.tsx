@@ -21,6 +21,8 @@ import { BugReportModal } from '@/components/BugReportModal';
 import { BetaNoticeModal, BetaNoticeToast } from '@/components/BetaNoticeModal';
 import { ShareModal } from '@/components/ShareModal';
 import { AccountSettingsModal } from '@/components/AccountSettingsModal';
+import { JourneyModal } from '@/components/journey/JourneyModal';
+import { ShareAchievementCardModal } from '@/components/journey/ShareAchievementCardModal';
 import { BackupNoticeBanner } from '@/components/BackupNoticeBanner';
 import { LoginScreen } from '@/components/LoginScreen';
 import { DocsPage } from '@/components/docs/DocsPage';
@@ -57,6 +59,7 @@ import { FALLBACK_INITIAL_PROJECT, useProjectWorkspace } from '@/hooks/useProjec
 import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
 import { useCustomTemplates } from '@/hooks/useCustomTemplates';
+import { useJourney } from '@/hooks/useJourney';
 import { useWritingGoalReminder } from '@/hooks/useWritingGoalReminder';
 import {
   countProjectWords,
@@ -239,6 +242,28 @@ export const App: React.FC = () => {
     });
 
   const {
+    gamificationEnabled,
+    streakStats,
+    achievements,
+    timeline,
+    isJourneyModalOpen,
+    setIsJourneyModalOpen,
+    shareCardTarget,
+    setShareCardTarget,
+    handleToggleGamification,
+    handleRecordPdfExport,
+    openShareCardForAchievement,
+    openShareCardForTimelineEvent,
+  } = useJourney({
+    project,
+    setProject,
+    setProjects,
+    activeOwner,
+    isStorageReady,
+    isSessionActive,
+  });
+
+  const {
     isExportingPdf,
     isExportingDocx,
     isExportingProject,
@@ -250,6 +275,7 @@ export const App: React.FC = () => {
     project,
     isAuthenticated,
     getValidAccessToken,
+    onPdfExported: (exportedProj) => void handleRecordPdfExport(exportedProj),
   });
 
   // Prazos e metas de escrita (RDJ-06)
@@ -413,12 +439,16 @@ export const App: React.FC = () => {
       if (downloadingId) return;
       setDownloadingId(target.id);
       try {
-        await downloadProjectPdf(target, { isAuthenticated, getValidAccessToken });
+        await downloadProjectPdf(target, {
+          isAuthenticated,
+          getValidAccessToken,
+          onPdfExported: (exportedProj) => void handleRecordPdfExport(exportedProj),
+        });
       } finally {
         setDownloadingId(null);
       }
     },
-    [downloadingId, isAuthenticated, getValidAccessToken],
+    [downloadingId, isAuthenticated, getValidAccessToken, handleRecordPdfExport],
   );
 
   const handleDuplicateFromHome = useCallback(
@@ -657,6 +687,9 @@ export const App: React.FC = () => {
         goalStatus={goalStatus}
         onOpenAccountSettings={() => setIsAccountSettingsOpen(true)}
         showLoginButton={!showBackupNotice}
+        gamificationEnabled={gamificationEnabled}
+        currentStreak={streakStats.currentStreak}
+        onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
       />
 
       {!isEditorView ? (
@@ -762,6 +795,11 @@ export const App: React.FC = () => {
                 isMaximized={!isCompact && !showEditor && !showPreview}
                 isCompact={isCompact}
                 widthPx={isCompact || (!showEditor && !showPreview) ? undefined : sidebarWidth}
+                gamificationEnabled={gamificationEnabled}
+                streakStats={streakStats}
+                unlockedAchievementsCount={achievements.filter((a) => a.unlocked).length}
+                totalAchievementsCount={achievements.length}
+                onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
               />
             </ErrorBoundary>
           )}
@@ -1002,7 +1040,28 @@ export const App: React.FC = () => {
         getAccessToken={getValidAccessToken}
         projectsCount={projects.length}
         syncedProjectsCount={projects.filter((p) => Boolean(p.driveFileId)).length}
+        gamificationEnabled={gamificationEnabled}
+        onToggleGamification={handleToggleGamification}
       />
+
+      {gamificationEnabled && (
+        <>
+          <JourneyModal
+            isOpen={isJourneyModalOpen}
+            onClose={() => setIsJourneyModalOpen(false)}
+            projectName={project.name}
+            streakStats={streakStats}
+            achievements={achievements}
+            timeline={timeline}
+            onShareAchievement={openShareCardForAchievement}
+            onShareTimelineEvent={openShareCardForTimelineEvent}
+          />
+          <ShareAchievementCardModal
+            card={shareCardTarget}
+            onClose={() => setShareCardTarget(null)}
+          />
+        </>
+      )}
 
       <WelcomeModal
         isOpen={isWelcomeModalOpen}

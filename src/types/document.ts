@@ -255,6 +255,35 @@ export interface SidebarConfig {
   hiddenFieldIds?: string[];
 }
 
+export interface UnlockedAchievementRecord {
+  id: string;
+  unlockedAt: string;
+}
+
+export interface ProjectPdfExportEvent {
+  id: string;
+  exportedAt: string;
+  wordCount: number;
+}
+
+export interface ProjectMilestoneEvent {
+  id: string;
+  title: string;
+  dueDate?: string;
+  completedAt?: string;
+}
+
+export interface ProjectJourneyData {
+  createdAt: string;
+  /** IDs das referências iniciais do template para distinguir referências adicionadas pelo autor. */
+  baselineReferenceIds?: string[];
+  /** Contagem inicial de palavras na criação/importação do projeto. */
+  baselineWordsCount?: number;
+  unlockedAchievements: Record<string, UnlockedAchievementRecord>;
+  pdfExports: ProjectPdfExportEvent[];
+  milestones?: ProjectMilestoneEvent[];
+}
+
 export type WritingGoalUnit = 'words' | 'pages';
 
 export interface WritingMilestone {
@@ -354,6 +383,7 @@ export interface DocumentProject {
   institutionAcronym?: string;
   templateConfig?: TemplateConfig;
   sidebarConfig?: SidebarConfig;
+  journey?: ProjectJourneyData;
   writingGoals?: WritingGoals;
   metadata: DocumentMetadata;
   blocks: Block[];

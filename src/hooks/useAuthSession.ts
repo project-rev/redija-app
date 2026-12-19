@@ -4,6 +4,8 @@ import { deleteProject, listProjects } from '@/core/storage/db';
 import { deleteAllUserDriveProjects } from '@/core/storage/googleDriveService';
 import { deleteAllCustomTemplatesDriveFiles } from '@/core/storage/customTemplatesDrive';
 import { purgeCustomTemplatesForOwner } from '@/core/storage/customTemplates';
+import { deleteAllJourneyDriveFiles } from '@/core/journey/journeyDrive';
+import { purgeAccountJourneyForOwner } from '@/core/journey/journeyStorage';
 import { deleteAllReferenceLibraryDriveFiles } from '@/core/storage/referenceLibraryDrive';
 import { purgeReferenceLibraryForOwner } from '@/core/storage/referenceLibrary';
 
@@ -104,6 +106,7 @@ export function useAuthSession({
       if (token) {
         await deleteAllUserDriveProjects(token);
         await deleteAllCustomTemplatesDriveFiles(token);
+        await deleteAllJourneyDriveFiles(token);
         await deleteAllReferenceLibraryDriveFiles(token);
       }
     } catch (err) {
@@ -117,6 +120,7 @@ export function useAuthSession({
           await deleteProject(p.id);
         }
         await purgeCustomTemplatesForOwner(user.email);
+        purgeAccountJourneyForOwner(user.email);
         await purgeReferenceLibraryForOwner(user.email);
       }
       onResetWorkspace();

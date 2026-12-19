@@ -260,6 +260,19 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Importe arquivos .ris, CSL-JSON (.json) e BibTeX (.bib) do Zotero ou Mendeley escolhendo o destino (projeto atual, biblioteca ou ambos). Mapeamento de tipos: JOUR/CONF/article-journal/paper-conference → Artigo (article); THES/thesis → Tese/Dissertação/TCC (thesis); ELEC/WEB/webpage/post-weblog → Site (website); STAT/BILL/STAND/legislation/standard → Legislação/Norma (legislation); BOOK/CHAP/RPRT/book/chapter/report → Livro (book).',
         ],
       },
+      {
+        id: 'minha-jornada-conquistas',
+        badge: 'Motivação',
+        title: 'Minha Jornada, Sequência de Dias e Cartões de Conquista',
+        summary:
+          'Acompanhe a evolução do trabalho com conquistas automáticas, sequência diária de escrita e linha do tempo privada.',
+        bullets: [
+          'Dia ativo: escrever ao menos 50 palavras líquidas no dia local (somando todos os seus projetos) mantém e amplia sua sequência diária, sincronizada entre aparelhos via Google Drive.',
+          'Minha Jornada reúne em ordem cronológica a criação do projeto, conquistas desbloqueadas, marcos e exportações de PDF — 100% privado, sem ranking nem perfil público.',
+          'Gere cartões comemorativos em PNG (1:1 para Feed/LinkedIn e 9:16 para Stories) direto no navegador; o título do trabalho só entra se você marcar a opção explícita.',
+          'Prefere foco absoluto? Desligue ou religue "Mostrar conquistas e sequência" a qualquer momento nas Configurações da Conta sem perder seu histórico.',
+        ],
+      },
     ],
   },
   {

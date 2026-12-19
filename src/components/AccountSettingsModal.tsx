@@ -13,6 +13,7 @@ import {
   Trash2,
   KeyRound,
   Loader2,
+  Trophy,
 } from 'lucide-react';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { checkStoragePersistence } from '@/core/storage/db';
@@ -29,6 +30,8 @@ interface AccountSettingsModalProps {
   getAccessToken: () => Promise<string | null>;
   projectsCount: number;
   syncedProjectsCount: number;
+  gamificationEnabled?: boolean;
+  onToggleGamification?: (enabled: boolean) => void;
 }
 
 export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
@@ -41,6 +44,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   getAccessToken,
   projectsCount,
   syncedProjectsCount,
+  gamificationEnabled = true,
+  onToggleGamification,
 }) => {
   const [isPersisted, setIsPersisted] = useState<boolean | null>(null);
   const [liveDriveCount, setLiveDriveCount] = useState<number | null>(null);
@@ -112,8 +117,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     }
   };
 
-  const effectiveDriveCount =
-    liveDriveCount !== null ? liveDriveCount : syncedProjectsCount;
+  const effectiveDriveCount = liveDriveCount !== null ? liveDriveCount : syncedProjectsCount;
 
   return (
     <Modal onClose={onClose} labelledBy="account-settings-title">
@@ -125,7 +129,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50 shrink-0">
           <div className="flex items-center gap-2">
             <User className="w-5 h-5 text-brand-700" />
-            <h2 id="account-settings-title" className="text-base font-semibold text-slate-900">Configurações da Conta</h2>
+            <h2 id="account-settings-title" className="text-base font-semibold text-slate-900">
+              Configurações da Conta
+            </h2>
           </div>
           <button
             aria-label="Fechar"
@@ -223,9 +229,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               </span>
               <span
                 className={`text-xs font-semibold px-2 py-0.5 rounded ${
-                  isPersisted
-                    ? 'bg-brand-100 text-brand-800'
-                    : 'bg-slate-200 text-slate-700'
+                  isPersisted ? 'bg-brand-100 text-brand-800' : 'bg-slate-200 text-slate-700'
                 }`}
               >
                 {isPersisted ? 'Ativa' : 'Padrão'}
@@ -236,6 +240,33 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               disco do computador estiver cheio.
             </p>
           </div>
+
+          {/* Preferências de Escrita e Gamificação (RDJ-11.5) */}
+          {onToggleGamification && (
+            <div className="space-y-2 pt-1 text-xs">
+              <h3 className="font-semibold text-slate-700">Preferências de Escrita</h3>
+              <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-slate-200 bg-white cursor-pointer select-none">
+                <div className="min-w-0">
+                  <span className="font-medium text-slate-900 flex items-center gap-1.5">
+                    <Trophy className="w-3.5 h-3.5 text-brand-700 shrink-0" />
+                    <span>Mostrar conquistas e sequência</span>
+                  </span>
+                  <span className="text-xs text-slate-500 mt-0.5 block leading-relaxed">
+                    Exibe notificações discretas de conquistas, contador de dias seguidos e o painel
+                    Minha Jornada.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Mostrar conquistas e sequência"
+                  checked={gamificationEnabled}
+                  onChange={(e) => onToggleGamification(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-brand-700 focus:ring-brand-500"
+                />
+              </label>
+            </div>
+          )}
 
           {/* Seção de Permissões e Sessão */}
           {user && (
@@ -251,7 +282,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       <span>Revogar Permissões do Google</span>
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                      Desconecta o app e instrui o Google a esquecer as autorizações de acesso concedidas. No próximo acesso, a tela de permissões será exibida novamente.
+                      Desconecta o app e instrui o Google a esquecer as autorizações de acesso
+                      concedidas. No próximo acesso, a tela de permissões será exibida novamente.
                     </p>
                   </div>
                   <button
@@ -292,7 +324,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   <div>
                     <p className="font-semibold text-red-900">Excluir Conta e Dados</p>
                     <p className="text-xs text-red-700 mt-0.5 leading-relaxed">
-                      Exclui permanentemente todos os projetos (<code className="font-mono">.redija</code>) salvos no seu Google Drive, limpa o cache local e revoga as permissões.
+                      Exclui permanentemente todos os projetos (
+                      <code className="font-mono">.redija</code>) salvos no seu Google Drive, limpa
+                      o cache local e revoga as permissões.
                     </p>
                   </div>
                 </div>
@@ -307,7 +341,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 ) : (
                   <div className="space-y-2.5 pt-2 border-t border-red-200 animate-in fade-in duration-100">
                     <p className="text-xs font-medium text-red-900">
-                      Para confirmar a exclusão definitiva, digite <strong className="font-bold underline">deletar conta</strong> abaixo:
+                      Para confirmar a exclusão definitiva, digite{' '}
+                      <strong className="font-bold underline">deletar conta</strong> abaixo:
                     </p>
                     <input
                       type="text"
@@ -329,7 +364,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       </button>
                       <button
                         onClick={handleDeleteAccount}
-                        disabled={deleteConfirmText.trim().toLowerCase() !== 'deletar conta' || isDeleting}
+                        disabled={
+                          deleteConfirmText.trim().toLowerCase() !== 'deletar conta' || isDeleting
+                        }
                         className="flex-1 py-1.5 text-xs font-semibold rounded-lg text-white bg-red-600 hover:bg-red-700 transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         {isDeleting && <Loader2 className="w-3 h-3 animate-spin" />}

@@ -95,6 +95,13 @@ export class FakeDrive {
     return Boolean(file && !file.trashed && file.permissions.some((p) => p.type === 'anyone'));
   }
 
+  /** Dados de jornada gravados em `redija-jornada.json`. */
+  journeyState(): Record<string, unknown> | null {
+    const file = [...this.files.values()].find((f) => f.appProperties.isRedijaJourney === 'true');
+    if (!file?.content) return null;
+    return JSON.parse(file.content) as Record<string, unknown>;
+  }
+
   private matches(file: DriveFile, q: string): boolean {
     if (/trashed = true/.test(q) && !file.trashed) return false;
     if (/trashed = false/.test(q) && file.trashed) return false;
