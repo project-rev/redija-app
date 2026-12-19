@@ -20,21 +20,28 @@ test.describe('RedijaApp — Épico 9 (RDJ-09): Do TCC aos Slides de Defesa e P�
   }) => {
     // 1. Cria um projeto TCC inicial na HomePage
     await createProject(page, 'TCC Defesa E2E');
-    await expect(page.getByText('TCC Defesa E2E')).toBeVisible();
+    await expect(page.getByText('TCC Defesa E2E', { exact: true })).toBeVisible();
 
     // 2. Clica em "Gerar slides de defesa" na barra lateral
-    const generateSlidesBtn = page.getByRole('button', { name: /Gerar slides de defesa/i }).first();
+    const generateSlidesBtn = page.getByRole('button', {
+      name: 'Gerar slides de defesa',
+      exact: true,
+    });
     await expect(generateSlidesBtn).toBeVisible();
     await generateSlidesBtn.click();
 
     // 3. Verifica que um novo projeto do tipo Apresentação foi criado e mostra o vínculo com a origem
-    await expect(page.getByText('Slides de Defesa — TCC Defesa E2E')).toBeVisible();
+    await expect(
+      page.getByText('Slides de Defesa — TCC Defesa E2E', { exact: true }),
+    ).toBeVisible();
     await expect(page.getByTestId('generated-from-banner')).toContainText(
       'Gerado a partir de TCC Defesa E2E',
     );
 
     // 4. Quando o projeto é uma apresentação, o botão "Gerar slides de defesa" não aparece
-    await expect(page.getByRole('button', { name: /Gerar slides de defesa/i })).not.toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Gerar slides de defesa', exact: true }),
+    ).not.toBeVisible();
 
     // 5. Muda tema para Sóbrio e proporção para 4:3 (RDJ-09.5)
     await page.getByLabel('Tema dos slides').selectOption('sobrio');
@@ -62,17 +69,19 @@ test.describe('RedijaApp — Épico 9 (RDJ-09): Do TCC aos Slides de Defesa e P�
   }) => {
     await createProject(page, 'TCC Poster E2E');
 
-    const generatePosterBtn = page.getByRole('button', { name: /Gerar pôster/i }).first();
+    const generatePosterBtn = page.getByRole('button', { name: 'Gerar pôster', exact: true });
     await expect(generatePosterBtn).toBeVisible();
     await generatePosterBtn.click();
 
-    await expect(page.getByText('Pôster A0 — TCC Poster E2E')).toBeVisible();
+    await expect(page.getByText('Pôster A0 — TCC Poster E2E', { exact: true })).toBeVisible();
     await expect(page.getByTestId('generated-from-banner')).toContainText(
       'Gerado a partir de TCC Poster E2E',
     );
 
     // No pôster, a opção "Gerar slides de defesa" não aparece (Cenário 6)
-    await expect(page.getByRole('button', { name: /Gerar slides de defesa/i })).not.toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Gerar slides de defesa', exact: true }),
+    ).not.toBeVisible();
 
     await page.getByRole('button', { name: /Ver Typst/i }).click();
     const codeViewer = page.locator('pre');
