@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { scrollBehavior } from '@/core/motion';
 
-export type AppRoute = 'app' | 'docs' | 'read';
+export type AppRoute = 'app' | 'docs' | 'modelos' | 'read';
 
 export interface ResolvedAppRoute {
   route: AppRoute;
@@ -10,11 +10,17 @@ export interface ResolvedAppRoute {
   projectId?: string;
   /** ID do arquivo público na rota `/ler/:fileId`. */
   readFileId?: string;
+  /** Slug da página pública de modelo (`/modelos/<slug>`). */
+  modelSlug?: string;
+  /** Slug de modelo institucional pendente para criação automática (`/?modelo=<slug>`). */
+  pendingModelSlug?: string;
 }
 
 const VALID_DOCS_PATH_PREFIX = /^\/docs(?:\/([^/]+))?\/?$/i;
 const VALID_READ_PATH_PREFIX = /^\/ler(?:\/([^/]+))?\/?$/i;
+const VALID_MODELS_PATH_PREFIX = /^\/modelos(?:\/([^/]+))?\/?$/i;
 const PROJECT_PARAM = 'p';
+const MODEL_PARAM = 'modelo';
 
 export function resolveRouteFromLocation(
   pathname: string,
@@ -22,7 +28,6 @@ export function resolveRouteFromLocation(
   hash: string,
 ): ResolvedAppRoute {
   const cleanHash = hash.replace(/^#/, '').trim();
-
   const readMatch = pathname.match(VALID_READ_PATH_PREFIX);
   if (readMatch) {
     let readFileId: string | undefined;
@@ -37,6 +42,12 @@ export function resolveRouteFromLocation(
       route: 'read',
       readFileId,
     };
+  }
+
+  const modelsMatch = pathname.match(VALID_MODELS_PATH_PREFIX);
+  if (modelsMatch) {
+    const modelSlug = modelsMatch[1] ? decodeURIComponent(modelsMatch[1]).trim() : undefined;
+    return modelSlug ? { route: 'modelos', modelSlug } : { route: 'modelos' };
   }
 
   const pathMatch = pathname.match(VALID_DOCS_PATH_PREFIX);
@@ -69,7 +80,12 @@ export function resolveRouteFromLocation(
   }
 
   const projectId = params.get(PROJECT_PARAM)?.trim() || undefined;
-  return projectId ? { route: 'app', projectId } : { route: 'app' };
+  const pendingModelSlug = params.get(MODEL_PARAM)?.trim().toLowerCase() || undefined;
+  return {
+    route: 'app',
+    ...(projectId ? { projectId } : {}),
+    ...(pendingModelSlug ? { pendingModelSlug } : {}),
+  };
 }
 
 function readCurrentLocation(): ResolvedAppRoute {
@@ -137,13 +153,37 @@ export function useAppRoute() {
     setLocationState({ route: 'app' });
   }, []);
 
+  /** Navega para o catálogo público `/modelos` ou para um modelo específico `/modelos/<slug>`. */
+  const navigateToModels = useCallback((slug?: string) => {
+    if (typeof window === 'undefined') return;
+    const cleanSlug = slug?.trim();
+    const nextUrl = cleanSlug ? `/modelos/${encodeURIComponent(cleanSlug)}` : '/modelos';
+    window.history.pushState({}, '', nextUrl);
+    setLocationState(cleanSlug ? { route: 'modelos', modelSlug: cleanSlug } : { route: 'modelos' });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
+  }, []);
+
+  /** Abre o app com intenção de criar um projeto a partir de um modelo institucional (`/?modelo=<slug>`). */
+  const useModelRoute = useCallback((slug: string) => {
+    if (typeof window === 'undefined') return;
+    const cleanSlug = slug.trim().toLowerCase();
+    const nextUrl = `/?${MODEL_PARAM}=${encodeURIComponent(cleanSlug)}`;
+    window.history.pushState({}, '', nextUrl);
+    setLocationState({ route: 'app', pendingModelSlug: cleanSlug });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
+  }, []);
+
   return {
     route: locationState.route,
     sectionId: locationState.sectionId,
     projectId: locationState.projectId,
     readFileId: locationState.readFileId,
+    modelSlug: locationState.modelSlug,
+    pendingModelSlug: locationState.pendingModelSlug,
     navigateTo,
     openProjectRoute,
     goHomeRoute,
+    navigateToModels,
+    useModelRoute,
   };
 }

@@ -11,6 +11,7 @@ import {
   ProjectJourneyData,
 } from '@/types/document';
 import { stripHtmlTags } from '@/core/transpiler/escape';
+import { mergeWritingGoals } from '@/core/goals/mergeWritingGoals';
 
 export interface MergeResult {
   mergedProject: DocumentProject;
@@ -250,12 +251,14 @@ export function autoMergeProjects(local: DocumentProject, remote: DocumentProjec
   const mergedRefs = mergeReferences(local.references, remote.references);
   const mergedMeta = mergeMetadata(local.metadata, remote.metadata);
   const mergedJourney = mergeProjectJourney(local.journey, remote.journey);
+  const mergedGoals = mergeWritingGoals(local.writingGoals, remote.writingGoals);
 
   const hasMergedRemoteChanges =
     mergedBlocks.length !== local.blocks.length ||
     mergedRefs.length !== local.references.length ||
     JSON.stringify(mergedBlocks) !== JSON.stringify(local.blocks) ||
-    JSON.stringify(mergedJourney) !== JSON.stringify(local.journey);
+    JSON.stringify(mergedJourney) !== JSON.stringify(local.journey) ||
+    JSON.stringify(mergedGoals) !== JSON.stringify(local.writingGoals);
 
   const mergedPublicLink = (() => {
     if (local.publicLink === null) return null;
@@ -276,6 +279,7 @@ export function autoMergeProjects(local: DocumentProject, remote: DocumentProjec
     templateConfig: local.templateConfig || remote.templateConfig,
     sidebarConfig: local.sidebarConfig || remote.sidebarConfig,
     ...(mergedJourney ? { journey: mergedJourney } : {}),
+    ...(mergedGoals ? { writingGoals: mergedGoals } : {}),
     driveFileId: local.driveFileId || remote.driveFileId,
     driveSyncedAt: remote.driveSyncedAt || local.driveSyncedAt,
     ...(mergedPublicLink !== undefined ? { publicLink: mergedPublicLink } : {}),
