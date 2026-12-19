@@ -28,6 +28,7 @@ import { LoginScreen } from '@/components/LoginScreen';
 import { DocsPage } from '@/components/docs/DocsPage';
 import { PublicReadPage } from '@/components/public/PublicReadPage';
 import { ModelsPublicPages } from '@/components/modelos/ModelsPublicPages';
+import { OpenSharedProjectScreen } from '@/components/collaboration/OpenSharedProjectScreen';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ImportProgressModal } from '@/components/import/ImportProgressModal';
 import { HelpAssistantModal } from '@/components/help/HelpAssistantModal';
@@ -57,8 +58,9 @@ import {
 import { scrollBehavior } from '@/core/motion';
 import { useAppRoute } from '@/hooks/useAppRoute';
 import { MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH, usePaneLayout } from '@/hooks/usePaneLayout';
-import { useUndoRedoHistory } from '@/hooks/useUndoRedoHistory';
-import { useRealtimeCollab } from '@/hooks/useRealtimeCollab';
+import { useCollaborativeHistory } from '@/hooks/useCollaborativeHistory';
+import { useCollabSession } from '@/hooks/useCollabSession';
+import { listProjects, saveProject } from '@/core/storage/db';
 import { FALLBACK_INITIAL_PROJECT, useProjectWorkspace } from '@/hooks/useProjectWorkspace';
 import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
@@ -142,6 +144,7 @@ export const App: React.FC = () => {
     readFileId,
     modelSlug,
     pendingModelSlug,
+    sharedFileId,
     navigateTo,
     openProjectRoute,
     goHomeRoute,
@@ -177,16 +180,45 @@ export const App: React.FC = () => {
     toggleDarkMode,
   } = usePaneLayout();
 
-  const { canUndo, canRedo, recordHistorySnapshot, handleUndo, handleRedo, clearHistory } =
-    useUndoRedoHistory(setProject);
+  const isReadOnly = project.canEdit === false;
+  const broadcastYjsStateRef = useRef<
+    ((update: Uint8Array, assets?: Record<string, string>) => void) | null
+  >(null);
 
-  const { activeCollaborators, broadcastCursor, broadcastBlocksSync, broadcastBlockUpdate } =
-    useRealtimeCollab({
-      isAuthenticated,
-      user,
-      driveFileId: project.driveFileId,
-      setProject,
-    });
+  const {
+    activeYDoc,
+    canUndo,
+    canRedo,
+    recordHistorySnapshot,
+    handleUndo,
+    handleRedo,
+    clearHistory,
+    applyRemoteYjsUpdate,
+    getEncodedYjsState,
+  } = useCollaborativeHistory(project, setProject, (update, assets) => {
+    broadcastYjsStateRef.current?.(update, assets);
+  });
+
+  const { activeCollaborators, broadcastCursor, broadcastYjsState } = useCollabSession({
+    isAuthenticated,
+    user,
+    driveFileId: project.driveFileId,
+    canEdit: !isReadOnly,
+    getValidAccessToken,
+    getLocalState: getEncodedYjsState,
+    onRemoteUpdate: applyRemoteYjsUpdate,
+  });
+
+  useEffect(() => {
+    broadcastYjsStateRef.current = broadcastYjsState;
+  }, [broadcastYjsState]);
+
+  const broadcastCurrentYjsSnapshot = useCallback(() => {
+    const state = getEncodedYjsState();
+    if (state) {
+      broadcastYjsState(state.update, state.assets);
+    }
+  }, [getEncodedYjsState, broadcastYjsState]);
 
   // Sem trabalhos, a própria Home mostra o estado vazio (não há modal para abrir)
   const handleEmptyWorkspace = useCallback(() => { }, []);
@@ -239,8 +271,8 @@ export const App: React.FC = () => {
     isSessionActive,
     recordHistorySnapshot,
     clearHistory,
-    onBroadcastBlocksSync: broadcastBlocksSync,
-    onBroadcastBlockUpdate: broadcastBlockUpdate,
+    onBroadcastBlocksSync: broadcastCurrentYjsSnapshot,
+    onBroadcastBlockUpdate: broadcastCurrentYjsSnapshot,
     onEmptyWorkspace: handleEmptyWorkspace,
     onProjectImported: handleProjectImported,
     onReferenceUpdated: clearEditingReference,
@@ -632,6 +664,37 @@ export const App: React.FC = () => {
     e.preventDefault();
   };
 
+  if (route === 'open-shared') {
+    return (
+      <OpenSharedProjectScreen
+        fileId={sharedFileId}
+        isAuthenticated={isAuthenticated}
+        isAuthLoading={isAuthLoading}
+        userEmail={user?.email}
+        onLogin={() => login(false)}
+        getValidAccessToken={getValidAccessToken}
+        onProjectLoaded={async (loaded) => {
+          const ownerToSave = user?.email ?? activeOwner;
+          const projectToSave: DocumentProject = {
+            ...loaded,
+            ownerEmail: loaded.ownerEmail || ownerToSave,
+          };
+          await saveProject(projectToSave, false);
+          const refreshed = await listProjects(ownerToSave);
+          setProjects(refreshed);
+          setProject(projectToSave);
+          openProjectRoute(projectToSave.id, { replace: true });
+          toast.success(
+            projectToSave.canEdit === false
+              ? `"${projectToSave.name}" aberto em modo somente leitura.`
+              : `"${projectToSave.name}" aberto para colaboração.`,
+          );
+        }}
+        onGoHome={() => goHomeRoute()}
+      />
+    );
+  }
+
   if (route === 'read') {
     return (
       <PublicReadPage
@@ -881,6 +944,7 @@ export const App: React.FC = () => {
                 unlockedAchievementsCount={achievements.filter((a) => a.unlocked).length}
                 totalAchievementsCount={achievements.length}
                 onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
+                readOnly={isReadOnly}
               />
             </ErrorBoundary>
           )}
@@ -943,6 +1007,16 @@ export const App: React.FC = () => {
                 isFullWidth={isCompact || (!showSidebar && !showPreview)}
                 isCompact={isCompact}
                 activeCollaborators={activeCollaborators}
+                collabYDoc={activeYDoc}
+                readOnly={isReadOnly}
+                onMakeCopy={() => {
+                  void handleDuplicateProject(project.id).then((duplicated) => {
+                    if (duplicated) {
+                      openProjectRoute(duplicated.id);
+                      toast.success(`Cópia editável "${duplicated.name}" criada.`);
+                    }
+                  });
+                }}
                 onOpenReferenceModal={() => {
                   setEditingReference(null);
                   setReferenceModalTab('form');

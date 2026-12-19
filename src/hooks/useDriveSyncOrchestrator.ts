@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { DocumentProject } from '@/types/document';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { compileProjectToPdf } from '@/core/typst/projectCompiler';
-import { autoMergeProjects } from '@/core/storage/projectMerger';
+import { mergeCollaborativeProjects } from '@/core/collaboration/yjsDocument';
 import {
   getProject,
   listAllProjectsForOwner,
@@ -135,9 +135,12 @@ export function useDriveSyncOrchestrator({
       return;
     }
 
-    // Blindagem de segurança: nunca envia para o Google Drive arquivos do Perfil Local
-    // ou que pertençam a outro usuário
-    if (project.ownerEmail && project.ownerEmail !== user.email) {
+    // Blindagem de segurança: nunca envia para o Google Drive arquivos somente leitura (RDJ-03.11)
+    // ou que pertençam ao Perfil Local de outra conta
+    if (project.canEdit === false) {
+      return;
+    }
+    if (!project.isSharedWithMe && project.ownerEmail && project.ownerEmail !== user.email) {
       return;
     }
 
@@ -155,7 +158,7 @@ export function useDriveSyncOrchestrator({
 
       // Projeto que acabou de ir para a lixeira não deve ser reenviado (nem recriado) no Drive.
       const stored = await getProject(project.id);
-      if (stored?.deletedAt) {
+      if (stored?.deletedAt || stored?.canEdit === false) {
         return;
       }
 
@@ -172,21 +175,27 @@ export function useDriveSyncOrchestrator({
         const projectToSync: DocumentProject = {
           ...project,
           driveFileId: knownFileId,
-          ownerEmail: user.email,
+          // Preserva o dono real quando é compartilhado comigo (RDJ-03.9 / RDJ-03.10)
+          ownerEmail: project.isSharedWithMe ? project.ownerEmail || user.email : user.email,
         };
 
-        const { fileId, modifiedTime } = await saveProjectToDrive(projectToSync, token);
+        const { fileId, modifiedTime, headRevisionId, mergedProject } = await saveProjectToDrive(
+          projectToSync,
+          token,
+        );
+        const finalProject = mergedProject ?? projectToSync;
         driveFileIdByProjectIdRef.current[project.id] = fileId;
-        lastSyncedSignatureRef.current[project.id] = signature;
+        lastSyncedSignatureRef.current[project.id] = getProjectContentSignature(finalProject);
         setRawDriveSyncStatus('synced');
 
         setProject((prev) => {
           if (prev.id !== project.id) return prev;
           return {
-            ...prev,
+            ...(mergedProject ?? prev),
             driveFileId: fileId,
             driveSyncedAt: modifiedTime,
-            ownerEmail: user.email,
+            ...(headRevisionId ? { driveHeadRevisionId: headRevisionId } : {}),
+            ownerEmail: prev.isSharedWithMe ? prev.ownerEmail || user.email : user.email,
           };
         });
 
@@ -194,10 +203,13 @@ export function useDriveSyncOrchestrator({
         if (currentInDb) {
           await saveProject(
             {
-              ...currentInDb,
+              ...(mergedProject ?? currentInDb),
               driveFileId: fileId,
               driveSyncedAt: modifiedTime,
-              ownerEmail: user.email,
+              ...(headRevisionId ? { driveHeadRevisionId: headRevisionId } : {}),
+              ownerEmail: currentInDb.isSharedWithMe
+                ? currentInDb.ownerEmail || user.email
+                : user.email,
             },
             false,
           );
@@ -205,7 +217,9 @@ export function useDriveSyncOrchestrator({
           setProjects(all);
         }
 
-        syncPdfCopyToDriveInBackground(projectToSync, token);
+        if (!finalProject.isSharedWithMe) {
+          syncPdfCopyToDriveInBackground(finalProject, token);
+        }
       } catch (err) {
         console.warn('Erro ao sincronizar com Google Drive:', err);
         setRawDriveSyncStatus('error');
@@ -404,18 +418,25 @@ export function useDriveSyncOrchestrator({
             const localTime = new Date(
               existsLocally.driveSyncedAt || existsLocally.updatedAt,
             ).getTime();
-            if (remoteTime > localTime + 2000) {
+            const revisionChanged =
+              Boolean(summary.headRevisionId) &&
+              summary.headRevisionId !== existsLocally.driveHeadRevisionId;
+            const permChanged =
+              typeof summary.canEdit === 'boolean' && summary.canEdit !== existsLocally.canEdit;
+            if (remoteTime > localTime + 2000 || revisionChanged || permChanged) {
               try {
                 const remoteLoaded = await loadProjectFromDrive(summary.id, token);
                 remoteLoaded.ownerEmail = user.email;
-                const { mergedProject, hasMergedRemoteChanges } = autoMergeProjects(
-                  existsLocally,
-                  remoteLoaded,
-                );
-                if (hasMergedRemoteChanges) {
-                  await saveProject(mergedProject, false);
-                  hasNewOrUpdated = true;
+                remoteLoaded.isSharedWithMe = summary.isSharedWithMe;
+                if (summary.sharedBy) remoteLoaded.sharedBy = summary.sharedBy;
+                if (typeof summary.canEdit === 'boolean') remoteLoaded.canEdit = summary.canEdit;
+                if (summary.headRevisionId) {
+                  remoteLoaded.driveHeadRevisionId = summary.headRevisionId;
                 }
+                // RDJ-03.5: junção idempotente via Yjs CRDT (`Y.applyUpdate`)
+                const { mergedProject } = mergeCollaborativeProjects(existsLocally, remoteLoaded);
+                await saveProject(mergedProject, false);
+                hasNewOrUpdated = true;
               } catch (err) {
                 console.warn(`Erro ao mesclar alterações do Drive para ${summary.name}:`, err);
               }
@@ -447,6 +468,8 @@ export function useDriveSyncOrchestrator({
                 loaded.deletedAt = null;
                 loaded.driveTrashSync = null;
                 loaded.isSharedWithMe = summary.isSharedWithMe;
+                loaded.canEdit = summary.canEdit ?? true;
+                if (summary.headRevisionId) loaded.driveHeadRevisionId = summary.headRevisionId;
                 if (summary.sharedBy) loaded.sharedBy = summary.sharedBy;
                 await saveProject(loaded, false);
                 driveFileIdByProjectIdRef.current[loaded.id] = summary.id;

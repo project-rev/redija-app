@@ -921,11 +921,18 @@ export function normalizeProject(raw: unknown): DocumentProject {
           : undefined,
     driveFileId: typeof data.driveFileId === 'string' ? data.driveFileId : undefined,
     driveSyncedAt: typeof data.driveSyncedAt === 'string' ? data.driveSyncedAt : undefined,
+    driveHeadRevisionId:
+      typeof data.driveHeadRevisionId === 'string' ? data.driveHeadRevisionId : undefined,
+    canEdit: typeof data.canEdit === 'boolean' ? data.canEdit : undefined,
     isSharedWithMe: Boolean(data.isSharedWithMe),
     sharedBy:
       data.sharedBy && typeof data.sharedBy === 'object'
         ? (data.sharedBy as DocumentProject['sharedBy'])
         : undefined,
     ...(publicLink !== undefined ? { publicLink } : {}),
+    yjsStateBase64:
+      typeof data.yjsStateBase64 === 'string' && data.yjsStateBase64.length > 0
+        ? data.yjsStateBase64
+        : undefined,
   };
 }

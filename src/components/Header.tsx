@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { type WritingGoalStatus } from '@/core/goals/writingGoals';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
-import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
+import { CollaboratorPresence } from '@/core/collaboration/yjsCollabProvider';
 import { GITHUB_REPO_URL } from '@/core/links';
 import type { PaneId } from '@/hooks/usePaneLayout';
 import type { ComplianceScoreResult } from '@/core/transpiler/readiness';
@@ -485,17 +485,17 @@ export const Header: React.FC<HeaderProps> = ({
                 {activeCollaborators.slice(0, 3).map((c) => (
                   <div
                     key={c.peerId}
-                    title={`${c.user.name} (${c.user.email}): Online agora`}
+                    title={`${c.name} (${c.email}): Online agora`}
                     className="w-5 h-5 rounded-full ring-1 ring-white dark:ring-slate-900 overflow-hidden bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0"
                   >
-                    {c.user.picture ? (
+                    {c.picture ? (
                       <img
-                        src={c.user.picture}
-                        alt={c.user.name}
+                        src={c.picture}
+                        alt={c.name}
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      c.user.name.charAt(0).toUpperCase()
+                      c.name.charAt(0).toUpperCase()
                     )}
                   </div>
                 ))}

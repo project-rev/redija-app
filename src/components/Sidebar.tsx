@@ -70,6 +70,8 @@ interface SidebarProps {
   unlockedAchievementsCount?: number;
   totalAchievementsCount?: number;
   onOpenJourneyModal?: () => void;
+  /** Modo somente leitura para convidados com permissão de leitura (`canEdit === false`). */
+  readOnly?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -103,6 +105,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   unlockedAchievementsCount = 0,
   totalAchievementsCount = 0,
   onOpenJourneyModal,
+  readOnly = false,
 }) => {
   const isFullBleed = isCompact || widthPx == null;
   const [isFieldCustomizerOpen, setIsFieldCustomizerOpen] = useState(false);
@@ -230,6 +233,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="divide-y divide-slate-100 flex-1 pb-12">
+          {readOnly && (
+            <div className="px-3.5 py-2 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-xs font-medium">
+              Modo somente leitura — metadados e referências estão bloqueados para edição.
+            </div>
+          )}
+          <fieldset disabled={readOnly} className={readOnly ? 'contents opacity-80' : 'contents'}>
           {gamificationEnabled && streakStats && onOpenJourneyModal && (
             <section
               aria-label="Painel de metas e sequência"
@@ -335,6 +344,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onOpenGuide ?? (onOpenAbntGuide ? () => onOpenAbntGuide() : undefined)
             }
           />
+          </fieldset>
         </div>
       </aside>
 
