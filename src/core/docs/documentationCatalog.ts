@@ -371,6 +371,18 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
           'Mesclagem automática por timestamp de cada bloco (updatedAt) para evitar perda silenciosa de parágrafos.',
         ],
       },
+      {
+        id: 'link-publico-leitura',
+        badge: 'Compartilhamento',
+        title: 'Link Público de Leitura sem Login (/ler)',
+        summary:
+          'Gere um endereço público para banca, orientador ou família lerem o PDF direto no navegador sem criar conta.',
+        bullets: [
+          'O PDF compilado fica salvo exclusivamente na sua pasta do Google Drive com permissão somente leitura ("qualquer pessoa com o link"), sem passar por servidores do RedijaApp.',
+          'Edições posteriores não alteram o que está publicado até você clicar em "Atualizar versão publicada", mantendo exatamente o mesmo endereço /ler/<id>.',
+          'Opcionalmente, marque "Permitir baixar o projeto (.redija)" para liberar também o arquivo editável, e revogue o link com 1 clique quando desejar.',
+        ],
+      },
     ],
   },
   {

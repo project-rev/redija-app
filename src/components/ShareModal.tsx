@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import {
   X,
@@ -8,36 +8,72 @@ import {
   Trash2,
   Check,
   AlertCircle,
+  AlertTriangle,
   Loader2,
   ShieldCheck,
   Mail,
+  Link2,
+  Copy,
+  ExternalLink,
+  RefreshCw,
+  Cloud,
+  Ban,
+  Clock,
 } from 'lucide-react';
+import type { DocumentProject, PublicReadingLink } from '@/types/document';
 import {
   Collaborator,
   inviteCollaborator,
   listCollaborators,
   removeCollaborator,
 } from '@/core/storage/googleDriveService';
+import { compileProjectToPdf } from '@/core/typst/projectCompiler';
+import {
+  buildPublicReadingUrl,
+  isPublishedVersionOutdated,
+  publishProjectReadingLink,
+  revokeProjectReadingLink,
+} from '@/core/storage/publicReadingLink';
 
 interface ShareModalProps {
   isOpen: boolean;
   onClose: () => void;
-  projectName: string;
-  driveFileId?: string;
+  project: DocumentProject;
   getAccessToken: () => Promise<string | null>;
   currentUserEmail?: string;
   onEnsureProjectSavedToDrive: () => Promise<string | null>;
+  onPublicLinkChanged: (nextLink: PublicReadingLink | null) => Promise<void> | void;
 }
 
-export const ShareModal: React.FC<ShareModalProps> = ({
-  isOpen,
+function formatPublishedDateTime(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, ...props }) => {
+  if (!isOpen) return null;
+  return <ShareModalContent key={props.project.id} {...props} />;
+};
+
+const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
   onClose,
-  projectName,
-  driveFileId,
+  project,
   getAccessToken,
   currentUserEmail,
   onEnsureProjectSavedToDrive,
+  onPublicLinkChanged,
 }) => {
+  const driveFileId = project.driveFileId;
+  const activePublicLink = project.publicLink ?? null;
+
   const [emailInput, setEmailInput] = useState('');
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -47,9 +83,20 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   // Confirmação em dois passos na própria linha (substitui window.confirm)
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
 
+  // Estado da seção "Link público de leitura" (RDJ-08.2 e RDJ-08.4)
+  const [allowRedijaDownload, setAllowRedijaDownload] = useState<boolean>(
+    Boolean(activePublicLink?.allowRedijaDownload),
+  );
+  const [confirmingPublish, setConfirmingPublish] = useState(false);
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const [isPublishingLink, setIsPublishingLink] = useState(false);
+  const [isRevokingLink, setIsRevokingLink] = useState(false);
+  const [isSavingToDrive, setIsSavingToDrive] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
   // Carrega a lista de colaboradores ao abrir o modal
   useEffect(() => {
-    if (!isOpen || !driveFileId) return;
+    if (!driveFileId) return;
 
     let isMounted = true;
 
@@ -66,7 +113,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       })
       .catch((err: unknown) => {
         if (isMounted) {
-          const msg = err instanceof Error ? err.message : 'Não foi possível carregar os colaboradores.';
+          const msg =
+            err instanceof Error ? err.message : 'Não foi possível carregar os colaboradores.';
           setError(msg);
         }
       })
@@ -77,9 +125,139 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, driveFileId, getAccessToken]);
+  }, [driveFileId, getAccessToken]);
 
-  if (!isOpen) return null;
+  const isOutdated = useMemo(() => isPublishedVersionOutdated(project), [project]);
+  const hasOptionDiff =
+    Boolean(activePublicLink) &&
+    allowRedijaDownload !== Boolean(activePublicLink?.allowRedijaDownload);
+
+  const publicUrl = activePublicLink ? buildPublicReadingUrl(activePublicLink.pdfFileId) : '';
+
+  const copyToClipboard = async (text: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2500);
+        return true;
+      }
+    } catch {
+      // Ambientes restritos sem permissão de clipboard continuam exibindo o link selecionável
+    }
+    return false;
+  };
+
+  const handleSaveToDriveFirst = async () => {
+    setError(null);
+    setSuccessMessage(null);
+    setIsSavingToDrive(true);
+    try {
+      const savedId = await onEnsureProjectSavedToDrive();
+      if (!savedId) {
+        throw new Error(
+          'Conecte sua conta Google para salvar o trabalho no Google Drive antes de publicar.',
+        );
+      }
+      setSuccessMessage('Trabalho salvo no Google Drive! Agora você já pode gerar o link.');
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : 'Não foi possível salvar o trabalho no Google Drive.',
+      );
+    } finally {
+      setIsSavingToDrive(false);
+    }
+  };
+
+  const handlePublishOrUpdate = async () => {
+    setError(null);
+    setSuccessMessage(null);
+    setIsPublishingLink(true);
+
+    try {
+      if (!driveFileId) {
+        throw new Error(
+          'Salve este trabalho no Google Drive primeiro para gerar um link de leitura.',
+        );
+      }
+
+      const token = await getAccessToken();
+      if (!token) {
+        throw new Error('Sessão do Google expirada. Conecte sua conta Google novamente.');
+      }
+
+      const compileResult = await compileProjectToPdf(project);
+      if (compileResult.error || !compileResult.pdf) {
+        const diagMsg =
+          compileResult.error ||
+          compileResult.diagnostics.map((d) => `${d.location}: ${d.message}`).join('; ') ||
+          'Não foi possível compilar o PDF deste trabalho.';
+        throw new Error(`Falha ao compilar o PDF antes de publicar: ${diagMsg}`);
+      }
+
+      const wasUpdate = Boolean(activePublicLink?.pdfFileId);
+      const nextLink = await publishProjectReadingLink({
+        project,
+        pdfBytes: new Uint8Array(compileResult.pdf),
+        allowRedijaDownload,
+        accessToken: token,
+      });
+
+      await onPublicLinkChanged(nextLink);
+      setConfirmingPublish(false);
+
+      const url = buildPublicReadingUrl(nextLink.pdfFileId);
+      const copied = await copyToClipboard(url);
+
+      if (wasUpdate) {
+        setSuccessMessage(
+          copied
+            ? 'Versão publicada atualizada! O link continua o mesmo e foi copiado.'
+            : 'Versão publicada atualizada! O link continua o mesmo.',
+        );
+      } else {
+        setSuccessMessage(
+          copied
+            ? 'Link de leitura publicado e copiado para a área de transferência!'
+            : 'Link de leitura publicado com sucesso!',
+        );
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível publicar o link de leitura. Tente novamente.';
+      setError(msg);
+    } finally {
+      setIsPublishingLink(false);
+    }
+  };
+
+  const handleRevokeLink = async () => {
+    if (!activePublicLink) return;
+    setError(null);
+    setSuccessMessage(null);
+    setIsRevokingLink(true);
+
+    try {
+      const token = await getAccessToken();
+      if (!token) {
+        throw new Error('Sessão do Google expirada. Conecte sua conta Google para revogar o link.');
+      }
+
+      await revokeProjectReadingLink(activePublicLink, token);
+      await onPublicLinkChanged(null);
+      setConfirmingRevoke(false);
+      setAllowRedijaDownload(false);
+      setSuccessMessage('Link de leitura revogado. O acesso público foi removido do Google Drive.');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Não foi possível revogar o link de leitura.';
+      setError(msg);
+    } finally {
+      setIsRevokingLink(false);
+    }
+  };
 
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,7 +280,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
       if (!fileId || !token) {
         throw new Error(
-          'O projeto precisa estar salvo no seu Google Drive antes de convidar colegas.'
+          'O projeto precisa estar salvo no seu Google Drive antes de convidar colegas.',
         );
       }
 
@@ -114,7 +292,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       const updated = await listCollaborators(fileId, token);
       setCollaborators(updated);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Falha ao convidar este usuário. Verifique o e-mail digitado.';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Falha ao convidar este usuário. Verifique o e-mail digitado.';
       setError(msg);
     } finally {
       setIsInviting(false);
@@ -151,8 +332,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               <Share2 className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 id="share-modal-title" className="text-base font-semibold text-slate-900">Compartilhar Trabalho</h2>
-              <p className="text-xs text-slate-500 truncate max-w-[14rem] sm:max-w-xs">{projectName}</p>
+              <h2 id="share-modal-title" className="text-base font-semibold text-slate-900">
+                Compartilhar Trabalho
+              </h2>
+              <p className="text-xs text-slate-500 truncate max-w-[14rem] sm:max-w-xs">
+                {project.name}
+              </p>
             </div>
           </div>
           <button
@@ -168,23 +353,321 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1 min-h-0">
           {/* Mensagens de Sucesso / Erro */}
           {error && (
-            <div className="flex items-center gap-2 p-3 text-xs rounded-lg bg-red-50 text-red-700 border border-red-200">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <div
+              role="alert"
+              className="flex items-start gap-2 p-3 text-xs rounded-lg bg-red-50 text-red-700 border border-red-200"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {successMessage && (
-            <div className="flex items-center gap-2 p-3 text-xs rounded-lg bg-brand-50 text-brand-700 border border-brand-200">
-              <Check className="w-4 h-4 shrink-0" />
+            <div
+              role="status"
+              className="flex items-start gap-2 p-3 text-xs rounded-lg bg-brand-50 text-brand-700 border border-brand-200"
+            >
+              <Check className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{successMessage}</span>
             </div>
           )}
 
-          {/* Formulário de Convite */}
-          <form onSubmit={handleInvite} className="space-y-2">
+          {/* ================================================================= */}
+          {/* Seção 1: Link Público de Leitura sem Login (Épico RDJ-08)         */}
+          {/* ================================================================= */}
+          <section
+            aria-labelledby="public-reading-link-heading"
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <h3
+                  id="public-reading-link-heading"
+                  className="text-xs font-semibold text-slate-900 flex items-center gap-1.5"
+                >
+                  <Link2 className="w-4 h-4 text-brand-700 shrink-0" />
+                  <span>Link público de leitura</span>
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Envie para a banca, orientador ou família lerem o PDF direto no navegador, sem
+                  precisar de conta.
+                </p>
+              </div>
+              {activePublicLink && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-brand-100 text-brand-800 shrink-0">
+                  Ativo
+                </span>
+              )}
+            </div>
+
+            {!driveFileId ? (
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                  <Cloud className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    É preciso salvar no Google Drive primeiro para publicar um link de leitura.
+                  </span>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-400 cursor-not-allowed select-none">
+                  <input
+                    type="checkbox"
+                    checked={false}
+                    disabled
+                    className="rounded border-slate-300"
+                  />
+                  <span>Permitir baixar o projeto (.redija)</span>
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled
+                    className="touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-brand-700 text-white opacity-50 cursor-not-allowed"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Gerar link de leitura</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveToDriveFirst()}
+                    disabled={isSavingToDrive}
+                    className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
+                  >
+                    {isSavingToDrive ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-700" />
+                    ) : (
+                      <Cloud className="w-3.5 h-3.5 text-brand-700" />
+                    )}
+                    <span>Salvar no Drive agora</span>
+                  </button>
+                </div>
+              </div>
+            ) : !activePublicLink ? (
+              <div className="space-y-3 pt-0.5">
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowRedijaDownload}
+                    onChange={(e) => setAllowRedijaDownload(e.target.checked)}
+                    disabled={isPublishingLink}
+                    className="rounded border-slate-300 text-brand-700 focus:ring-brand-500"
+                  />
+                  <span>Permitir baixar o projeto (.redija)</span>
+                </label>
+
+                {confirmingPublish ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2.5 text-xs text-amber-950">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <p className="font-semibold text-amber-950">
+                          Qualquer pessoa com o link poderá ler este trabalho
+                        </p>
+                        <p className="text-amber-800 leading-relaxed">
+                          O PDF compilado será salvo no seu Google Drive com permissão pública de
+                          leitura
+                          {allowRedijaDownload ? ', junto com uma cópia do arquivo .redija' : ''}.
+                          Você poderá atualizar ou revogar o link quando quiser.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handlePublishOrUpdate()}
+                        disabled={isPublishingLink}
+                        className="touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-white transition-colors"
+                      >
+                        {isPublishingLink ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isPublishingLink ? 'Publicando…' : 'Confirmar e publicar'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingPublish(false)}
+                        disabled={isPublishingLink}
+                        className="touch-target px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setSuccessMessage(null);
+                      setConfirmingPublish(true);
+                    }}
+                    className="touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-brand-700 hover:bg-brand-800 text-white transition-colors"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Gerar link de leitura</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3 pt-0.5">
+                {/* Campo do link gerado + ações de copiar e abrir */}
+                <div className="flex flex-col sm:flex-row gap-1.5">
+                  <input
+                    type="text"
+                    readOnly
+                    aria-label="Endereço do link público de leitura"
+                    value={publicUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(publicUrl)}
+                      className="touch-target flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand-700 hover:bg-brand-800 text-white transition-colors"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copiar link</span>
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={publicUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Abrir link de leitura em nova aba"
+                      title="Abrir página pública de leitura"
+                      className="touch-target inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </div>
+
+                {/* Data e hora da versão publicada */}
+                <p className="flex items-center gap-1.5 text-xs text-slate-600">
+                  <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>
+                    Versão publicada em{' '}
+                    <strong className="font-medium text-slate-800">
+                      {formatPublishedDateTime(activePublicLink.publishedAt)}
+                    </strong>
+                  </span>
+                </p>
+
+                {/* Aviso de versão desatualizada (RDJ-08.4 Cenário 2) */}
+                {isOutdated && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold">A versão publicada está desatualizada</p>
+                      <p className="text-amber-800">
+                        O trabalho foi editado após a publicação. Atualize para enviar o novo PDF
+                        mantendo exatamente o mesmo link.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowRedijaDownload}
+                    onChange={(e) => setAllowRedijaDownload(e.target.checked)}
+                    disabled={isPublishingLink || isRevokingLink}
+                    className="rounded border-slate-300 text-brand-700 focus:ring-brand-500"
+                  />
+                  <span>Permitir baixar o projeto (.redija)</span>
+                </label>
+
+                {confirmingRevoke ? (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2 text-xs text-red-900">
+                    <p className="font-semibold">Revogar este link público de leitura?</p>
+                    <p className="text-red-800">
+                      A permissão pública será removida no seu Google Drive e quem abrir o link verá
+                      &ldquo;Este trabalho não está mais disponível&rdquo;.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeLink()}
+                        disabled={isRevokingLink}
+                        className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white transition-colors"
+                      >
+                        {isRevokingLink ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Ban className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isRevokingLink ? 'Revogando…' : 'Confirmar revogação'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingRevoke(false)}
+                        disabled={isRevokingLink}
+                        className="touch-target px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePublishOrUpdate()}
+                      disabled={isPublishingLink || isRevokingLink}
+                      className={`touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors disabled:opacity-60 ${
+                        isOutdated || hasOptionDiff
+                          ? 'bg-brand-700 hover:bg-brand-800 text-white'
+                          : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {isPublishingLink ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isPublishingLink ? 'Atualizando…' : 'Atualizar versão publicada'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingRevoke(true)}
+                      disabled={isPublishingLink || isRevokingLink}
+                      className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-red-700 hover:bg-red-50 border border-transparent hover:border-red-200 disabled:opacity-60 transition-colors"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>Revogar link</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* ================================================================= */}
+          {/* Seção 2: Convidar Colaboradores para Edição (E-mail Google)       */}
+          {/* ================================================================= */}
+          <form onSubmit={handleInvite} className="space-y-2 pt-2 border-t border-slate-100">
             <label className="block text-xs font-semibold text-slate-700">
-              Adicionar colega ou orientador (E-mail Google)
+              Adicionar colega ou orientador para editar (E-mail Google)
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1 min-w-0">
@@ -220,7 +703,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           <div className="space-y-2 pt-2 border-t border-slate-100">
             <h3 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5 text-slate-500" />
-              <span>Pessoas com acesso</span>
+              <span>Pessoas com acesso de edição</span>
             </h3>
 
             {isLoading ? (
@@ -317,8 +800,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           <div className="flex items-start gap-2 p-3 rounded-lg bg-brand-50/60 text-brand-800 text-xs border border-brand-100">
             <ShieldCheck className="w-4 h-4 shrink-0 text-brand-700 mt-0.5" />
             <span>
-              O arquivo é protegido pelo Google Drive. Apenas os e-mails autorizados acima têm
-              permissão para visualizar ou editar.
+              Seus arquivos ficam exclusivamente no seu Google Drive (BYOS). Nenhum dado passa por
+              servidores do RedijaApp.
             </span>
           </div>
         </div>

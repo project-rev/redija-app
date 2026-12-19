@@ -583,6 +583,39 @@ export function normalizeProject(raw: unknown): DocumentProject {
     };
   }
 
+  let publicLink: DocumentProject['publicLink'] = undefined;
+  if (data.publicLink === null) {
+    publicLink = null;
+  } else if (data.publicLink && typeof data.publicLink === 'object') {
+    const rawLink = data.publicLink as Record<string, unknown>;
+    const pdfFileId = typeof rawLink.pdfFileId === 'string' ? rawLink.pdfFileId.trim() : '';
+    const publishedAt =
+      typeof rawLink.publishedAt === 'string' &&
+      !Number.isNaN(new Date(rawLink.publishedAt).getTime())
+        ? rawLink.publishedAt
+        : '';
+    if (pdfFileId && publishedAt) {
+      publicLink = {
+        pdfFileId,
+        ...(typeof rawLink.permissionId === 'string' && rawLink.permissionId.trim()
+          ? { permissionId: rawLink.permissionId.trim() }
+          : {}),
+        allowRedijaDownload: Boolean(rawLink.allowRedijaDownload),
+        ...(typeof rawLink.redijaFileId === 'string' && rawLink.redijaFileId.trim()
+          ? { redijaFileId: rawLink.redijaFileId.trim() }
+          : {}),
+        ...(typeof rawLink.redijaPermissionId === 'string' && rawLink.redijaPermissionId.trim()
+          ? { redijaPermissionId: rawLink.redijaPermissionId.trim() }
+          : {}),
+        publishedAt,
+        ...(typeof rawLink.publishedContentSignature === 'string' &&
+        rawLink.publishedContentSignature
+          ? { publishedContentSignature: rawLink.publishedContentSignature }
+          : {}),
+      };
+    }
+  }
+
   const institutionalTemplateSlug =
     typeof data.institutionalTemplateSlug === 'string' && data.institutionalTemplateSlug.trim()
       ? data.institutionalTemplateSlug.trim()
@@ -765,5 +798,6 @@ export function normalizeProject(raw: unknown): DocumentProject {
       data.sharedBy && typeof data.sharedBy === 'object'
         ? (data.sharedBy as DocumentProject['sharedBy'])
         : undefined,
+    ...(publicLink !== undefined ? { publicLink } : {}),
   };
 }

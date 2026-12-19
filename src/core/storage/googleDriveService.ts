@@ -479,13 +479,16 @@ export async function saveProjectPdfToDrive(
         `name = '${safeName}' and mimeType = 'application/pdf' and trashed = false`,
       );
       const nameRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${nameQuery}&fields=files(id,modifiedTime)&orderBy=modifiedTime desc`,
+        `https://www.googleapis.com/drive/v3/files?q=${nameQuery}&fields=files(id,modifiedTime,appProperties)&orderBy=modifiedTime desc`,
         { headers: { Authorization: `Bearer ${accessToken}` } },
       );
       if (nameRes.ok) {
         const data = await nameRes.json();
-        if (data.files && data.files.length > 0) {
-          existingFileId = data.files[0].id;
+        const privateMatch = ((data.files || []) as GoogleDriveApiFile[]).find(
+          (f) => f.appProperties?.isRedijaPublicPdf !== 'true',
+        );
+        if (privateMatch) {
+          existingFileId = privateMatch.id;
         }
       }
     } catch (err) {
@@ -618,11 +621,13 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 
   const data = await response.json();
 
-  // `name contains '.redija'` também pode casar com `redija-modelos.json` ou `redija-biblioteca.json`.
+  // `name contains '.redija'` também pode casar com `redija-modelos.json`, `redija-biblioteca.json`
+  // ou com snapshots públicos (`- Publicado.redija`).
   const projectFiles = ((data.files || []) as GoogleDriveApiFile[]).filter(
     (f) =>
       f.appProperties?.isRedijaCustomTemplates !== 'true' &&
-      f.appProperties?.isRedijaReferenceLibrary !== 'true',
+      f.appProperties?.isRedijaReferenceLibrary !== 'true' &&
+      f.appProperties?.isRedijaPublicSnapshot !== 'true',
   );
 
   return projectFiles.map((f: GoogleDriveApiFile) => {
@@ -680,7 +685,8 @@ export async function listTrashedDriveProjectIds(accessToken: string): Promise<S
       .filter(
         (f) =>
           f.appProperties?.isRedijaCustomTemplates !== 'true' &&
-          f.appProperties?.isRedijaReferenceLibrary !== 'true',
+          f.appProperties?.isRedijaReferenceLibrary !== 'true' &&
+          f.appProperties?.isRedijaPublicSnapshot !== 'true',
       )
       .map((f) => f.id),
   );
@@ -800,9 +806,21 @@ export async function restoreDriveProject(fileId: string, accessToken: string): 
   await setDriveFileTrashed(fileId, false, accessToken);
 }
 
+async function listProjectAuxiliaryIds(projectId: string, accessToken: string): Promise<string[]> {
+  const q = encodeURIComponent(
+    `appProperties has { key='redijaProjectId' and value='${projectId}' } and (appProperties has { key='isRedijaPdf' and value='true' } or appProperties has { key='isRedijaPublicPdf' and value='true' } or appProperties has { key='isRedijaPublicSnapshot' and value='true' })`,
+  );
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return ((data.files || []) as { id: string }[]).map((f) => f.id);
+}
+
 /**
  * Exclui permanentemente um arquivo .redija do Google Drive.
- * Quando `projectId` é informado, também remove (melhor esforço) as cópias em PDF do projeto.
+ * Quando `projectId` é informado, também remove (melhor esforço) as cópias em PDF e publicações do projeto.
  */
 export async function deleteDriveProject(
   fileId: string,
@@ -824,12 +842,9 @@ export async function deleteDriveProject(
   }
 
   if (projectId) {
-    const pdfIds = [
-      ...(await listProjectPdfCopyIds(projectId, true, accessToken).catch(() => [])),
-      ...(await listProjectPdfCopyIds(projectId, false, accessToken).catch(() => [])),
-    ];
+    const auxIds = await listProjectAuxiliaryIds(projectId, accessToken).catch(() => []);
     await Promise.all(
-      pdfIds.map((id) =>
+      auxIds.map((id) =>
         fetch(`https://www.googleapis.com/drive/v3/files/${id}`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${accessToken}` },

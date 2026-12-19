@@ -47,6 +47,7 @@ export function getProjectContentSignature(p: DocumentProject): string {
     references: p.references,
     templateConfig: p.templateConfig,
     sidebarConfig: p.sidebarConfig,
+    publicLink: p.publicLink ?? null,
   });
 }
 
