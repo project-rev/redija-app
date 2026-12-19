@@ -88,10 +88,17 @@ export interface StoredLibraryFolder {
   deletedAt: string | null;
 }
 
+export interface CachedInstitutionLogo {
+  institutionKey: string;
+  dataUrl: string;
+  updatedAt: string;
+}
+
 export class RedijaDatabase extends Dexie {
   projects!: Table<DocumentProject, string>;
   universePackages!: Table<CachedUniversePackage, string>;
   customTemplates!: Table<StoredCustomTemplate, string>;
+  institutionLogos!: Table<CachedInstitutionLogo, string>;
   library!: Table<StoredLibraryReference, string>;
   libraryFolders!: Table<StoredLibraryFolder, string>;
 
@@ -119,6 +126,13 @@ export class RedijaDatabase extends Dexie {
       projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
       universePackages: 'id, name, version, downloadedAt',
       customTemplates: 'id, ownerEmail, packageId',
+      institutionLogos: 'institutionKey, updatedAt',
+    });
+    this.version(7).stores({
+      projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
+      universePackages: 'id, name, version, downloadedAt',
+      customTemplates: 'id, ownerEmail, packageId',
+      institutionLogos: 'institutionKey, updatedAt',
       library: 'id, ownerEmail, folderId, updatedAt',
       libraryFolders: 'id, ownerEmail, updatedAt',
     });

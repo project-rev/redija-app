@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useId } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  ClipboardCheck,
   FolderOpen,
   ChevronDown,
   Moon,
@@ -21,11 +22,14 @@ import {
   Loader2,
   BookOpen,
   PanelLeft,
+  Target,
 } from 'lucide-react';
+import { type WritingGoalStatus } from '@/core/goals/writingGoals';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
 import { GITHUB_REPO_URL } from '@/core/links';
 import type { PaneId } from '@/hooks/usePaneLayout';
+import type { ComplianceScoreResult } from '@/core/transpiler/readiness';
 import { Logo } from './Logo';
 import { GitHubIcon } from './GitHubIcon';
 import { GoogleLogo } from './GoogleLogo';
@@ -58,6 +62,8 @@ interface HeaderProps {
   onOpenBugReportModal: () => void;
   onOpenBetaNoticeModal?: () => void;
   onOpenTemplateCustomizer?: () => void;
+  onOpenReadinessCheck?: () => void;
+  readinessScore?: ComplianceScoreResult;
   onOpenWelcomeModal?: () => void;
   onOpenFullDocs?: () => void;
   onDownloadPdf?: () => void;
@@ -77,6 +83,8 @@ interface HeaderProps {
   onLogin: () => void;
   onLogout: () => void;
   onOpenShareModal: () => void;
+  onOpenGoalsModal?: () => void;
+  goalStatus?: WritingGoalStatus;
   onOpenAccountSettings: () => void;
   isGuestMode?: boolean;
   onExitGuestMode?: () => void;
@@ -114,6 +122,8 @@ export const Header: React.FC<HeaderProps> = ({
   homeSearch,
   onOpenBugReportModal,
   onOpenBetaNoticeModal,
+  onOpenReadinessCheck,
+  readinessScore,
   onOpenFullDocs,
   user,
   isAuthenticated,
@@ -122,6 +132,8 @@ export const Header: React.FC<HeaderProps> = ({
   onLogin,
   onLogout,
   onOpenShareModal,
+  onOpenGoalsModal,
+  goalStatus,
   onOpenAccountSettings,
   isGuestMode = false,
   onExitGuestMode,
@@ -441,6 +453,63 @@ export const Header: React.FC<HeaderProps> = ({
                 {activeCollaborators.length} online
               </span>
             </div>
+          )}
+
+          {/* Prazos e Metas (RDJ-06: só no editor) */}
+          {view === 'editor' && onOpenGoalsModal && (
+            <button
+              type="button"
+              onClick={onOpenGoalsModal}
+              className={`touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border transition-colors ${
+                goalStatus?.state === 'today_reached' || goalStatus?.state === 'total_reached'
+                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60'
+                  : goalStatus?.state === 'deadline_passed'
+                    ? 'border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300 hover:bg-amber-100/80'
+                    : 'border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken'
+              }`}
+              title={goalStatus?.statusMessage ?? 'Abrir painel de prazos e metas de escrita'}
+              aria-label="Abrir painel de prazos e metas"
+            >
+              <Target className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+              <span className="hidden md:inline whitespace-nowrap">
+                {goalStatus?.state === 'today_reached'
+                  ? 'Meta concluída'
+                  : goalStatus?.state === 'total_reached'
+                    ? 'Meta total atingida'
+                    : goalStatus?.state === 'deadline_passed'
+                      ? 'Prazo encerrado'
+                      : goalStatus?.state === 'in_progress' && goalStatus.dailyTarget
+                        ? `${Math.max(0, goalStatus.todayNetWords).toLocaleString('pt-BR')}/${goalStatus.dailyTarget.toLocaleString('pt-BR')}`
+                        : 'Metas'}
+              </span>
+            </button>
+          )}
+
+          {/* Verificar antes de entregar (RDJ-05.4) */}
+          {view === 'editor' && onOpenReadinessCheck && (
+            <button
+              type="button"
+              onClick={onOpenReadinessCheck}
+              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+              title="Verificar conformidade antes de entregar"
+              aria-label="Verificar antes de entregar"
+            >
+              <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+              <span className="hidden lg:inline">Verificar antes de entregar</span>
+              {readinessScore && !readinessScore.isPaused && readinessScore.score !== null && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                    readinessScore.band === 'ready'
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : readinessScore.band === 'attention'
+                        ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                  }`}
+                >
+                  {readinessScore.score}
+                </span>
+              )}
+            </button>
           )}
 
           {/* Compartilhar (ação do trabalho aberto: só no editor) */}

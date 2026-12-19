@@ -2,7 +2,17 @@
 // RedijaApp — Busca Automática de Referências por DOI / ISBN e Linter ABNT
 // =====================================================================
 
-import { AcademicReference, Block, DocumentProject, ReferenceOrdering } from '@/types/document';
+import {
+  AcademicReference,
+  Block,
+  DocumentProject,
+  ReferenceOrdering,
+} from '@/types/document';
+import type { InstitutionalTemplateDefinition } from '@/core/templates/institutions';
+import {
+  resolveProjectInstitutionalModel,
+  runInstitutionalLinterRules,
+} from './linters/institutionalRules';
 import { stripHtmlTags } from './escape';
 import {
   getPrimarySurname,
@@ -37,6 +47,10 @@ export interface AbntWarning {
   severity: 'warning' | 'info';
   title: string;
   description: string;
+  /** ID do bloco relacionado no editor (para navegação direta). */
+  blockId?: string;
+  /** ID da referência relacionada (para navegação direta). */
+  referenceId?: string;
 }
 
 const SUPERSCRIPT_REVERSE: Record<string, string> = {
@@ -552,9 +566,10 @@ export function auditCitationsAndReferences(
         warnings.push({
           id: `missing-ref-token-${citeId}`,
           severity: 'warning',
-          title: `Citação vinculada a referência removida: ${label}`,
+          title: `Citação sem referência: ${label}`,
           description:
             'Esta citação aponta para uma referência que foi excluída. Remova a chamada ou vincule-a novamente.',
+          blockId: b.id,
         });
       }
     }
@@ -602,11 +617,13 @@ export function auditCitationsAndReferences(
       const isCitedByAuthor = Boolean(surname && fullBodyText.includes(surname));
       const isCitedByNumber = citedNumbers.has(refNum);
       if (!isCitedByToken && !isCitedByAuthor && !isCitedByNumber) {
+        const refLabel = ref.title?.trim() || `${surname || `[${refNum}]`} (${ref.year})`;
         warnings.push({
           id: `uncited-ref-${ref.id}`,
           severity: 'info',
-          title: `Referência não citada no texto: ${surname || `[${refNum}]`} (${ref.year})`,
+          title: `Referência não citada: ${refLabel}`,
           description: uncitedDescription,
+          referenceId: ref.id,
         });
       }
     });
@@ -637,9 +654,10 @@ export function auditCitationsAndReferences(
         warnings.push({
           id: `missing-ref-${b.id}`,
           severity: 'warning',
-          title: `Citação sem referência cadastrada: (${cited}, ${b.meta.year || 's.d.'})`,
+          title: `Citação sem referência: (${cited}, ${b.meta.year || 's.d.'})`,
           description:
             'Este autor foi citado em uma citação direta longa, mas não está cadastrado na seção de Referências.',
+          blockId: b.id,
         });
       }
     }
@@ -676,9 +694,10 @@ export function auditCitationsAndReferences(
           warnings.push({
             id: `missing-ref-intext-${s.toLowerCase()}`,
             severity: 'warning',
-            title: `Citação sem referência cadastrada: (${s}, ${yearPart})`,
+            title: `Citação sem referência: (${s}, ${yearPart})`,
             description:
               'Este autor foi citado no corpo do texto, mas não está cadastrado na seção de Referências.',
+            blockId: b.id,
           });
         }
       }
@@ -695,9 +714,10 @@ export function auditCitationsAndReferences(
           warnings.push({
             id: `missing-ref-intext-${s.toLowerCase()}`,
             severity: 'warning',
-            title: `Citação sem referência cadastrada: (${s} ${yearPart})`,
+            title: `Citação sem referência: (${s} ${yearPart})`,
             description:
               'Este autor foi citado no corpo do texto, mas não está cadastrado na seção de Referências.',
+            blockId: b.id,
           });
         }
       }
@@ -712,11 +732,12 @@ export function auditCitationsAndReferences(
           warnings.push({
             id: `missing-ref-numeric-${n}`,
             severity: 'warning',
-            title: `Citação numérica [${n}] sem referência correspondente`,
+            title: `Citação sem referência: [${n}]`,
             description:
               refCount === 0
                 ? 'O texto utiliza citação numérica, mas ainda não há referências cadastradas.'
                 : `O índice [${n}] ultrapassa o total de ${refCount} referência(s) cadastrada(s).`,
+            blockId: b.id,
           });
         }
       }
@@ -765,8 +786,12 @@ export function auditCitationsAndReferences(
  * - Citações no texto sem referência correspondente na lista final (NBR 10520 / NBR 6023)
  * - Referências cadastradas mas nunca citadas no corpo do texto
  */
-export function runAbntLinter(project: DocumentProject): AbntWarning[] {
+export function runAbntLinter(
+  project: DocumentProject,
+  institutionalModelOverride?: InstitutionalTemplateDefinition | null,
+): AbntWarning[] {
   const warnings: AbntWarning[] = [];
+  const institutionalModel = resolveProjectInstitutionalModel(project, institutionalModelOverride);
 
   // 1. Contagem de palavras do resumo (NBR 6028: 150 a 500 palavras para TCC/monografias, 100 a 250 para artigos)
   const effectiveTemplate =
@@ -777,9 +802,11 @@ export function runAbntLinter(project: DocumentProject): AbntWarning[] {
       ? project.templateConfig.preset
       : project.templateType;
   const isArticle =
-    effectiveTemplate === 'artigo' || effectiveTemplate === 'sbc' || effectiveTemplate === 'ieee';
-  const minWords = isArticle ? 100 : 150;
-  const maxWords = isArticle ? 250 : 500;
+    effectiveTemplate === 'artigo' ||
+    effectiveTemplate === 'sbc' ||
+    effectiveTemplate === 'ieee';
+  const minWords = institutionalModel?.linterOverrides?.abstractMinWords ?? (isArticle ? 100 : 150);
+  const maxWords = institutionalModel?.linterOverrides?.abstractMaxWords ?? (isArticle ? 250 : 500);
 
   const abstractWords = countWords(project.metadata.abstract);
   if (abstractWords === 0) {
@@ -790,14 +817,20 @@ export function runAbntLinter(project: DocumentProject): AbntWarning[] {
       description: 'O trabalho não possui texto de resumo preenchido.',
     });
   } else if (abstractWords < minWords || abstractWords > maxWords) {
-    const rangeText = isArticle
-      ? 'entre 100 e 250 palavras para artigos de periódicos'
-      : 'entre 150 e 500 palavras para trabalhos acadêmicos (e 100 a 250 para artigos)';
+    const rangeText = institutionalModel?.linterOverrides?.abstractMinWords !== undefined ||
+      institutionalModel?.linterOverrides?.abstractMaxWords !== undefined
+      ? `entre ${minWords} e ${maxWords} palavras conforme o manual da ${institutionalModel.institutionAcronym} (${institutionalModel.manualVersion})`
+      : isArticle
+        ? 'entre 100 e 250 palavras para artigos de periódicos'
+        : 'entre 150 e 500 palavras para trabalhos acadêmicos (e 100 a 250 para artigos)';
     warnings.push({
       id: 'abstract-length',
       severity: 'info',
-      title: `Resumo com ${abstractWords} palavras (NBR 6028)`,
-      description: `A ABNT NBR 6028 recomenda ${rangeText}.`,
+      title: `Resumo com ${abstractWords} palavras (${institutionalModel ? institutionalModel.institutionAcronym : 'NBR 6028'})`,
+      description: institutionalModel?.linterOverrides?.abstractMinWords !== undefined ||
+        institutionalModel?.linterOverrides?.abstractMaxWords !== undefined
+        ? `O manual da ${institutionalModel.institutionName} recomenda ${rangeText}.`
+        : `A ABNT NBR 6028 recomenda ${rangeText}.`,
     });
   }
 
@@ -823,6 +856,7 @@ export function runAbntLinter(project: DocumentProject): AbntWarning[] {
           title: `Figura no bloco #${idx + 1} incompleta (NBR 14724)`,
           description:
             'Toda ilustração deve possuir título/legenda na parte superior e fonte na parte inferior.',
+          blockId: b.id,
         });
       }
     }
@@ -834,6 +868,7 @@ export function runAbntLinter(project: DocumentProject): AbntWarning[] {
           severity: 'warning',
           title: `${label} no bloco #${idx + 1} incompleto (NBR 14724)`,
           description: `Todo ${label.toLowerCase()} deve possuir título na parte superior e fonte na parte inferior.`,
+          blockId: b.id,
         });
       }
     }
@@ -864,6 +899,11 @@ export function runAbntLinter(project: DocumentProject): AbntWarning[] {
       description:
         'A ABNT cancelou a NBR 10520:2002 e a substituiu pela NBR 10520:2023. No padrão vigente, as chamadas entre parênteses devem ser em caixa mista: (Silva, 2023). Altere para NBR 10520:2023 no Customizador.',
     });
+  }
+
+  // 7. Regras específicas do manual institucional (quando o projeto usa modelo institucional)
+  if (institutionalModel) {
+    warnings.push(...runInstitutionalLinterRules(project, institutionalModel));
   }
 
   return warnings;
