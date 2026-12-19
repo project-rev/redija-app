@@ -1,16 +1,102 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* =====================================================================
+   Design tokens
+   - brand-*: cor da marca (única fonte; antes "emerald" espalhado pelo código)
+   - surface/fg/line: tokens semânticos, redefinidos no tema escuro (.dark)
+   - Raios: 3 níveis — controles (sm/md), cartões (lg/xl), modais (2xl/3xl)
+   ===================================================================== */
 @theme {
-  --color-brand-50: #f0fdf4;
-  --color-brand-100: #dcfce7;
-  --color-brand-500: #22c55e;
-  --color-brand-600: #16a34a;
-  --color-brand-700: #15803d;
+  --color-brand-50: oklch(97.9% 0.021 166.113);
+  --color-brand-100: oklch(95% 0.052 163.051);
+  --color-brand-200: oklch(90.5% 0.093 164.15);
+  --color-brand-300: oklch(84.5% 0.143 164.978);
+  --color-brand-400: oklch(76.5% 0.177 163.223);
+  --color-brand-500: oklch(69.6% 0.17 162.48);
+  --color-brand-600: oklch(59.6% 0.145 163.225);
+  --color-brand-700: oklch(50.8% 0.118 165.612);
+  --color-brand-800: oklch(43.2% 0.095 166.913);
+  --color-brand-900: oklch(37.8% 0.077 168.94);
+  --color-brand-950: oklch(26.2% 0.051 172.552);
+
+  /* Tema claro em "andares", espelhando o escuro: caixas brancas sobre a página
+     (surface-muted), e áreas rebaixadas (surface-sunken) para capas, prévia do PDF
+     e fundo do app. fg-muted mantém >= 5:1 em todos esses fundos. */
+  --color-surface: #ffffff;
+  --color-surface-muted: #eef2f6;
+  --color-surface-sunken: #e3e8ef;
+  --color-fg: #1e293b;
+  --color-fg-muted: #526074;
+  --color-line: #d5dde7;
+  /* Borda de campos de formulário: >= 3:1 contra o fundo (WCAG 1.4.11) */
+  --color-line-strong: #7f8ca3;
+
+  --radius: 0.375rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1rem;
 
   --font-sans: 'Inter', sans-serif;
   --font-serif: 'Lora', 'Merriweather', serif;
   --font-mono: 'JetBrains Mono', monospace;
+}
+
+/* Modo Escuro Ergonômico (Slate Profundo + Marfim): evita o preto puro (#000)
+   para reduzir o efeito de halation em sessões longas de escrita noturna. */
+.dark {
+  --color-surface: #1e293b;
+  --color-surface-muted: #0f172a;
+  --color-surface-sunken: #0b1120;
+  --color-fg: #f1f5f9;
+  --color-fg-muted: #94a3b8;
+  --color-line: #334155;
+  --color-line-strong: #71819a;
+  color-scheme: dark;
+}
+
+/* Alvo de toque mínimo de 44x44px em telas de toque */
+@utility touch-target {
+  @media (pointer: coarse) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Animações de entrada (substitui o plugin tw-animate-css, que não estava instalado) */
+@keyframes rdj-enter {
+  from {
+    opacity: var(--rdj-enter-opacity, 1);
+    transform: translate3d(0, var(--rdj-enter-y, 0), 0) scale(var(--rdj-enter-scale, 1));
+  }
+}
+@utility animate-in {
+  animation: rdj-enter var(--tw-duration, 150ms) ease-out both;
+}
+@utility fade-in {
+  --rdj-enter-opacity: 0;
+}
+@utility zoom-in-95 {
+  --rdj-enter-scale: 0.95;
+}
+@utility slide-in-from-top-2 {
+  --rdj-enter-y: -0.5rem;
+}
+
+/* Barra de progresso indeterminada (etapas sem porcentagem, ex.: conversão no servidor) */
+@keyframes rdj-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+@utility animate-indeterminate {
+  animation: rdj-indeterminate 1.4s ease-in-out infinite;
 }
 
 @layer base {
@@ -19,7 +105,7 @@
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentColor);
+    border-color: var(--color-line, currentColor);
   }
 
   button:not(:disabled),
@@ -28,166 +114,229 @@
   }
 
   body {
-    @apply font-sans antialiased text-neutral-800 bg-neutral-100 transition-colors duration-200;
+    @apply font-sans antialiased text-fg bg-surface-sunken transition-colors duration-200;
   }
 
-  html.dark body {
-    background-color: #0f172a;
-    color: #e2e8f0;
+  /* Indicador de foco consistente para navegação por teclado */
+  :where(button, a[href], [role="button"], [role="tab"], [role="separator"], summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-brand-600);
+    outline-offset: 2px;
+  }
+
+  /* Alvo de toque mínimo (WCAG 2.5.8) para controles em telas de toque */
+  @media (pointer: coarse) {
+    :where(button, [role="button"], select, summary):not([role="switch"]) {
+      min-height: 24px;
+      min-width: 24px;
+    }
+
+    :where(a[href].block, a[href].flex, a[href].inline-flex) {
+      min-height: 24px;
+    }
+
+    /* Links em listas (rodapé, índices): alvo de toque mínimo sem alterar o texto corrido */
+    :where(li) > a[href]:where(:not(.block, .flex, .inline-flex)) {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+    }
+  }
+
+  /* Modais nativos (<dialog>): sem rolagem da página por trás */
+  html:has(dialog[open]) {
+    overflow: hidden;
   }
 }
 
 /* =====================================================================
-   Modo Escuro Ergonômico (Psicologia das Cores — Slate Profundo + Marfim)
-   Evita o preto puro (#000) para eliminar o efeito de astigmatismo/halation
-   em sessões prolongadas de escrita acadêmica noturna.
+   Campos de formulário
+   Borda com contraste >= 3:1 e anel de foco visível. Ficam fora de camada
+   para valer sobre utilitários como "border-slate-200" e "focus:outline-none".
    ===================================================================== */
-html.dark .bg-white {
-  background-color: #1e293b !important;
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']), textarea, select).border:not(.border-transparent, [class*='border-red-'], [class*='border-amber-']) {
+  border-color: var(--color-line-strong);
 }
 
-html.dark .bg-neutral-50,
-html.dark .bg-neutral-50\/60,
-html.dark .bg-neutral-50\/70,
-html.dark .bg-neutral-50\/80,
-html.dark .bg-neutral-50\/90 {
-  background-color: #0f172a !important;
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']), textarea, select).border:not(.border-transparent, [class*='border-red-'], [class*='border-amber-']):focus-visible {
+  border-color: var(--color-brand-600);
+  outline: 2px solid color-mix(in oklab, var(--color-brand-600) 45%, transparent);
+  outline-offset: 0;
 }
 
-html.dark .bg-neutral-100 {
-  background-color: #0b1120 !important;
+/* Safari iOS aplica zoom ao focar campos com fonte < 16px */
+@media (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
 }
 
-html.dark .bg-neutral-200,
-html.dark .bg-neutral-200\/80 {
-  background-color: #334155 !important;
+/* =====================================================================
+   Hierarquia do tema claro no app
+   Os componentes antigos usam slate-50/100/200 (quase brancos), o que deixava
+   tudo no mesmo tom. Dentro do app ([data-theme-compat]) essas classes passam
+   a seguir os tokens em "andares", como no tema escuro.
+   ===================================================================== */
+html:not(.dark) [data-theme-compat]
+  :is(.bg-slate-50, .bg-slate-50\/60, .bg-slate-50\/70, .bg-slate-50\/80, .bg-slate-50\/90) {
+  background-color: var(--color-surface-muted);
 }
 
-html.dark .border-neutral-100,
-html.dark .border-neutral-200,
-html.dark .border-neutral-200\/70,
-html.dark .border-neutral-300 {
-  border-color: #334155 !important;
+html:not(.dark) [data-theme-compat] :is(.bg-slate-100, .bg-slate-100\/70, .bg-slate-100\/80) {
+  background-color: var(--color-surface-sunken);
 }
 
-html.dark .divide-neutral-50 > :not(:last-child),
-html.dark .divide-neutral-100 > :not(:last-child),
-html.dark .divide-neutral-200 > :not(:last-child) {
-  border-color: #334155 !important;
+html:not(.dark) [data-theme-compat]
+  :is(.border-slate-100, .border-slate-200, .border-slate-200\/70, .border-slate-200\/80) {
+  border-color: var(--color-line);
 }
 
-html.dark .text-neutral-900,
-html.dark .text-neutral-800 {
-  color: #f1f5f9 !important;
+html:not(.dark) [data-theme-compat] :is(.divide-slate-50, .divide-slate-100, .divide-slate-200) > :not(:last-child) {
+  border-color: var(--color-line);
 }
 
-html.dark .text-neutral-700,
-html.dark .text-neutral-600 {
-  color: #cbd5e1 !important;
+html:not(.dark) [data-theme-compat] :is(.text-slate-500, .text-slate-400) {
+  color: var(--color-fg-muted);
 }
 
-html.dark .text-neutral-500,
-html.dark .text-neutral-400 {
-  color: #94a3b8 !important;
+html:not(.dark) [data-theme-compat] :is(.hover\:bg-slate-50, .hover\:bg-slate-50\/80):hover {
+  background-color: var(--color-surface-muted);
 }
 
-html.dark .bg-emerald-50,
-html.dark .bg-emerald-50\/30,
-html.dark .bg-emerald-50\/40,
-html.dark .bg-emerald-50\/60,
-html.dark .bg-emerald-50\/70,
-html.dark .bg-emerald-100,
-html.dark .bg-emerald-100\/70,
-html.dark .bg-emerald-100\/80 {
-  background-color: rgba(16, 185, 129, 0.16) !important;
+html:not(.dark) [data-theme-compat] :is(.hover\:bg-slate-100, .hover\:bg-slate-200\/60):hover {
+  background-color: var(--color-surface-sunken);
 }
 
-html.dark .bg-neutral-200\/70 {
-  background-color: #334155 !important;
+/* =====================================================================
+   Camada de compatibilidade do tema escuro
+   Componentes antigos do workspace usam classes claras (bg-white, text-slate-800...).
+   Vale só dentro de [data-theme-compat] (o app): a landing e a documentação têm
+   tema explícito (isDark) e não podem ser afetadas.
+   Estas regras os adaptam ao tema escuro via tokens, mas NUNCA sobrescrevem
+   um elemento que declara a própria variante dark: (antes o !important
+   anulava as variantes dark: e o resultado era imprevisível).
+   ===================================================================== */
+html.dark [data-theme-compat] .bg-white:not([class*='dark:bg-']) {
+  background-color: var(--color-surface);
 }
 
-html.dark .bg-amber-50,
-html.dark .bg-amber-50\/70,
-html.dark .bg-amber-50\/80 {
-  background-color: rgba(245, 158, 11, 0.14) !important;
+html.dark [data-theme-compat]
+  :is(.bg-slate-50, .bg-slate-50\/60, .bg-slate-50\/70, .bg-slate-50\/80, .bg-slate-50\/90):not(
+    [class*='dark:bg-']
+  ) {
+  background-color: var(--color-surface-muted);
 }
 
-html.dark .text-amber-800,
-html.dark .text-amber-900,
-html.dark .text-amber-700 {
-  color: #fcd34d !important;
+html.dark [data-theme-compat] .bg-slate-100:not([class*='dark:bg-']) {
+  background-color: var(--color-surface-sunken);
 }
 
-html.dark .border-amber-200,
-html.dark .border-amber-200\/80 {
-  border-color: rgba(245, 158, 11, 0.35) !important;
+html.dark [data-theme-compat] :is(.bg-slate-200, .bg-slate-200\/70, .bg-slate-200\/80):not([class*='dark:bg-']) {
+  background-color: var(--color-line);
 }
 
-html.dark .bg-blue-50\/60,
-html.dark .bg-indigo-50\/30 {
-  background-color: rgba(99, 102, 241, 0.14) !important;
+html.dark [data-theme-compat]
+  :is(.border-slate-100, .border-slate-200, .border-slate-200\/70, .border-slate-300):not(
+    [class*='dark:border-']
+  ) {
+  border-color: var(--color-line);
 }
 
-html.dark .text-blue-900,
-html.dark .text-indigo-900 {
-  color: #c7d2fe !important;
+html.dark [data-theme-compat]
+  :is(.divide-slate-50, .divide-slate-100, .divide-slate-200):not([class*='dark:divide-'])
+  > :not(:last-child) {
+  border-color: var(--color-line);
 }
 
-html.dark .border-blue-200,
-html.dark .border-indigo-200,
-html.dark .border-sky-200 {
-  border-color: rgba(99, 102, 241, 0.35) !important;
+html.dark [data-theme-compat] :is(.text-slate-900, .text-slate-800):not([class*='dark:text-']) {
+  color: var(--color-fg);
 }
 
-html.dark .text-emerald-800,
-html.dark .text-emerald-900,
-html.dark .text-emerald-700 {
-  color: #6ee7b7 !important;
+html.dark [data-theme-compat] :is(.text-slate-700, .text-slate-600):not([class*='dark:text-']) {
+  color: #cbd5e1;
 }
 
-html.dark .border-emerald-200 {
-  border-color: rgba(52, 211, 153, 0.35) !important;
+html.dark [data-theme-compat] :is(.text-slate-500, .text-slate-400):not([class*='dark:text-']) {
+  color: var(--color-fg-muted);
 }
 
-html.dark input:not([type='checkbox']):not([type='radio']):not(.bg-transparent),
-html.dark textarea:not(.bg-transparent),
-html.dark select:not(.bg-transparent) {
-  background-color: #0f172a !important;
-  color: #f1f5f9 !important;
-  border-color: #334155 !important;
+html.dark [data-theme-compat]
+  :is(
+    .bg-brand-50,
+    .bg-brand-50\/30,
+    .bg-brand-50\/40,
+    .bg-brand-50\/60,
+    .bg-brand-50\/70,
+    .bg-brand-100,
+    .bg-brand-100\/70,
+    .bg-brand-100\/80
+  ):not([class*='dark:bg-']) {
+  background-color: rgba(16, 185, 129, 0.16);
 }
 
-html.dark input.bg-transparent,
-html.dark textarea.bg-transparent {
-  background-color: transparent !important;
-  color: #f1f5f9 !important;
+html.dark [data-theme-compat] :is(.bg-amber-50, .bg-amber-50\/70, .bg-amber-50\/80):not([class*='dark:bg-']) {
+  background-color: rgba(245, 158, 11, 0.14);
 }
 
-html.dark input::placeholder,
-html.dark textarea::placeholder {
-  color: #64748b !important;
+html.dark [data-theme-compat] :is(.text-amber-700, .text-amber-800, .text-amber-900):not([class*='dark:text-']) {
+  color: #fcd34d;
 }
 
-html.dark input:focus,
-html.dark textarea:focus,
-html.dark select:focus {
-  border-color: #10b981 !important;
+html.dark [data-theme-compat] :is(.border-amber-200, .border-amber-200\/80):not([class*='dark:border-']) {
+  border-color: rgba(245, 158, 11, 0.35);
 }
 
-html.dark option {
-  background-color: #0f172a;
-  color: #f1f5f9;
+html.dark [data-theme-compat] :is(.bg-blue-50\/60, .bg-indigo-50\/30):not([class*='dark:bg-']) {
+  background-color: rgba(99, 102, 241, 0.14);
 }
 
-html.dark .hover\:bg-neutral-50:hover,
-html.dark .hover\:bg-neutral-50\/80:hover,
-html.dark .hover\:bg-neutral-100:hover,
-html.dark .hover\:bg-neutral-200\/60:hover {
-  background-color: rgba(51, 65, 85, 0.45) !important;
+html.dark [data-theme-compat] :is(.text-blue-900, .text-indigo-900):not([class*='dark:text-']) {
+  color: #c7d2fe;
 }
 
-html.dark .ProseMirror p.is-editor-empty:first-child::before {
-  color: #64748b !important;
+html.dark [data-theme-compat] :is(.border-blue-200, .border-indigo-200, .border-sky-200):not([class*='dark:border-']) {
+  border-color: rgba(99, 102, 241, 0.35);
+}
+
+html.dark [data-theme-compat] :is(.text-brand-700, .text-brand-800, .text-brand-900):not([class*='dark:text-']) {
+  color: #6ee7b7;
+}
+
+html.dark [data-theme-compat] .border-brand-200:not([class*='dark:border-']) {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+html.dark [data-theme-compat]
+  :is(input:not([type='checkbox'], [type='radio'], .bg-transparent), textarea:not(.bg-transparent), select:not(.bg-transparent)):not(
+    [class*='dark:bg-']
+  ) {
+  background-color: var(--color-surface-muted);
+  color: var(--color-fg);
+}
+
+html.dark [data-theme-compat] :is(input.bg-transparent, textarea.bg-transparent):not([class*='dark:text-']) {
+  color: var(--color-fg);
+}
+
+html.dark [data-theme-compat] :is(input, textarea)::placeholder {
+  color: #94a3b8;
+}
+
+html.dark [data-theme-compat] option {
+  background-color: var(--color-surface-muted);
+  color: var(--color-fg);
+}
+
+html.dark [data-theme-compat]
+  :is(.hover\:bg-slate-50, .hover\:bg-slate-50\/80, .hover\:bg-slate-100, .hover\:bg-slate-200\/60):hover:not(
+    [class*='dark:hover:bg-']
+  ) {
+  background-color: rgba(51, 65, 85, 0.45);
+}
+
+html.dark [data-theme-compat] .ProseMirror p.is-editor-empty:first-child::before {
+  color: #94a3b8;
 }
 
 html.dark ::-webkit-scrollbar-thumb {
@@ -212,18 +361,19 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d4d4d8;
+  background: #cbd5e1;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #a1a1aa;
+  background: #94a3b8;
 }
 
-/* TipTap Placeholder styling */
-.ProseMirror p.is-editor-empty:first-child::before {
+/* TipTap Placeholder: dica "fantasma" que só aparece no bloco vazio em edição
+   e some assim que o usuário começa a digitar */
+.ProseMirror.ProseMirror-focused p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
-  color: #cbd5e1;
+  color: var(--color-fg-muted);
   pointer-events: none;
   height: 0;
 }
@@ -247,7 +397,23 @@ html.dark .ProseMirror code {
 }
 
 .ProseMirror a {
-  color: #059669;
+  color: var(--color-brand-700);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+html.dark .ProseMirror a {
+  color: var(--color-brand-400);
+}
+
+/* Respeita a preferência do sistema por menos movimento (spinners de carregamento continuam) */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -11,7 +11,18 @@ import {
 import { type TemplateCustomizerApplyPayload } from '@/components/TemplateCustomizerModal';
 import { POPULAR_UNIVERSE_TEMPLATES } from '@/core/universe/universeResolver';
 import { createProjectFromTemplate } from '@/core/storage/projectTemplates';
-import { importDocumentFile } from '@/core/storage/documentImporter';
+import {
+  importDocumentFile,
+  ImportCancelledError,
+  ImportFailure,
+  type ImportProgress,
+} from '@/core/storage/documentImporter';
+import {
+  describeImportError,
+  formatImportWarnings,
+  progressKey,
+  type ImportState,
+} from '@/components/import/importProgress';
 import { triggerBlobDownload } from '@/core/typst/projectCompiler';
 import {
   loadInitialActiveProject,
@@ -28,8 +39,25 @@ import {
 } from '@/core/storage/db';
 import { resolveRestoredProjectName } from '@/core/storage/driveTrash';
 import { pushTrashStateToDrive, purgeProjectFromDrive } from '@/core/storage/driveTrashSync';
+import { toast } from '@/components/ui/toastStore';
 
 export const FALLBACK_INITIAL_PROJECT = createProjectFromTemplate('tcc');
+
+/**
+ * Resolve depois que o navegador pintar o próximo quadro (com teto de 200 ms: em aba oculta o
+ * requestAnimationFrame não dispara).
+ */
+function waitForNextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    const fallback = setTimeout(resolve, 200);
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        clearTimeout(fallback);
+        resolve();
+      }, 0),
+    );
+  });
+}
 
 const DEFAULT_PROJECT_NAME_BY_TEMPLATE: Record<ProjectTemplateType, string> = {
   tcc: 'Trabalho de Conclusão de Curso',
@@ -160,7 +188,8 @@ interface UseProjectWorkspaceOptions {
   onBroadcastBlocksSync?: (blocks: Block[]) => void;
   onBroadcastBlockUpdate?: (blockId: string, content: string, meta?: Block['meta']) => void;
   onEmptyWorkspace: () => void;
-  onProjectImported: () => void;
+  /** Chamado com o trabalho recém-importado (já salvo e definido como ativo). */
+  onProjectImported: (project: DocumentProject) => void;
   onReferenceUpdated: () => void;
   /**
    * Fornece um token do Google Drive quando o usuário está logado com Google.
@@ -189,6 +218,10 @@ export function useProjectWorkspace({
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
 
   const skipNextAutoSaveRef = useRef(true);
+  /** Importação em andamento (exibida pelo ImportProgressModal); `null` quando não há nenhuma. */
+  const [importState, setImportState] = useState<ImportState | null>(null);
+  const importControllerRef = useRef<AbortController | null>(null);
+  const retryImportRef = useRef<(file: File) => void>(() => {});
 
   const resetWorkspaceState = useCallback(() => {
     skipNextAutoSaveRef.current = true;
@@ -431,17 +464,21 @@ export function useProjectWorkspace({
   );
 
   const handleCreateProject = useCallback(
-    async (templateType: ProjectTemplateType, customName?: string, universePackage?: string) => {
+    async (
+      templateType: ProjectTemplateType,
+      customName?: string,
+      universePackage?: string,
+    ): Promise<DocumentProject | null> => {
       let finalName = (customName || '').trim();
       if (finalName) {
         const alreadyExists = projects.some(
           (p) => p.name.trim().toLowerCase() === finalName.toLowerCase(),
         );
         if (alreadyExists) {
-          alert(
+          toast.error(
             `Já existe um trabalho ativo com o nome "${finalName}". Escolha um nome diferente para evitar substituição.`,
           );
-          return;
+          return null;
         }
       } else {
         finalName = generateDefaultProjectName(templateType, projects);
@@ -466,6 +503,7 @@ export function useProjectWorkspace({
       clearHistory();
       setProject(newProj);
       setActiveProjectId(newProj.id, activeOwner);
+      return newProj;
     },
     [projects, activeOwner, clearHistory, setProject],
   );
@@ -482,7 +520,7 @@ export function useProjectWorkspace({
         (p) => p.id !== id && p.name.trim().toLowerCase() === trimmed.toLowerCase(),
       );
       if (alreadyExists) {
-        alert(
+        toast.error(
           `Já existe outro trabalho com o nome "${trimmed}". Escolha um nome diferente para evitar substituição.`,
         );
         return;
@@ -500,7 +538,7 @@ export function useProjectWorkspace({
   );
 
   const handleDuplicateProject = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { activate?: boolean }) => {
       const original = projects.find((p) => p.id === id);
       if (!original) return;
       const cloned = await duplicateProject(id);
@@ -511,9 +549,13 @@ export function useProjectWorkspace({
       await saveProject(cloned, false);
       const all = await listProjects(activeOwner);
       setProjects(all);
-      skipNextAutoSaveRef.current = true;
-      setProject(cloned);
-      setActiveProjectId(cloned.id, activeOwner);
+      // Na Home, a cópia só aparece na lista; no editor, ela passa a ser o trabalho aberto
+      if (options?.activate !== false) {
+        skipNextAutoSaveRef.current = true;
+        setProject(cloned);
+        setActiveProjectId(cloned.id, activeOwner);
+      }
+      return cloned;
     },
     [projects, activeOwner, setProject],
   );
@@ -577,7 +619,7 @@ export function useProjectWorkspace({
   );
 
   const handleRestoreFromTrash = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { activate?: boolean }) => {
       const target = await getProject(id);
       if (!target) return;
 
@@ -596,9 +638,11 @@ export function useProjectWorkspace({
       const trashed = await listTrashedProjects(activeOwner);
       setProjects(all);
       setTrashedProjects(trashed);
-      skipNextAutoSaveRef.current = true;
-      setProject(restored);
-      setActiveProjectId(restored.id, activeOwner);
+      if (options?.activate !== false) {
+        skipNextAutoSaveRef.current = true;
+        setProject(restored);
+        setActiveProjectId(restored.id, activeOwner);
+      }
 
       if (needsDrive && getDriveAccessToken) {
         const token = await getDriveAccessToken().catch(() => null);
@@ -633,23 +677,76 @@ export function useProjectWorkspace({
 
   const handleImportBackup = useCallback(
     async (file: File) => {
+      if (importControllerRef.current) {
+        toast.info('Aguarde: já existe uma importação em andamento.');
+        return;
+      }
+      const controller = new AbortController();
+      importControllerRef.current = controller;
+      let lastProgressKey = '';
+      const reportProgress = (progress: ImportProgress) => {
+        const key = progressKey(progress);
+        if (key === lastProgressKey) return;
+        lastProgressKey = key;
+        setImportState({ fileName: file.name, progress });
+      };
+
+      reportProgress({ stage: 'reading' });
       try {
-        const imported = await importDocumentFile(file);
+        const { project: imported, warnings } = await importDocumentFile(file, {
+          signal: controller.signal,
+          onProgress: reportProgress,
+        });
+        if (controller.signal.aborted) throw new ImportCancelledError();
+
+        reportProgress({ stage: 'saving' });
         imported.ownerEmail = activeOwner;
         await saveProject(imported, false);
         const all = await listProjects(activeOwner);
+        // Montar o editor de um trabalho longo ocupa a página por alguns segundos: a etapa
+        // precisa estar na tela antes disso, senão o usuário vê "Salvando" congelado
+        reportProgress({ stage: 'opening' });
+        await waitForNextPaint();
         setProjects(all);
         skipNextAutoSaveRef.current = true;
         clearHistory();
         setProject(imported);
         setActiveProjectId(imported.id, activeOwner);
-        onProjectImported();
+        onProjectImported(imported);
+
+        toast.success(`"${imported.name}" foi importado.`);
+        const warningText = formatImportWarnings(warnings);
+        if (warningText) toast.info(warningText, { durationMs: 15000 });
       } catch (err) {
-        alert(err instanceof Error ? err.message : 'Erro ao importar documento.');
+        const description = describeImportError(err);
+        if (!description) {
+          toast.info('Importação cancelada.');
+          return;
+        }
+        if (!(err instanceof ImportFailure)) {
+          console.error('Erro inesperado ao importar documento:', err);
+        }
+        toast.error(
+          description.message,
+          description.retriable
+            ? { action: { label: 'Tentar novamente', onClick: () => retryImportRef.current(file) } }
+            : undefined,
+        );
+      } finally {
+        importControllerRef.current = null;
+        setImportState(null);
       }
     },
     [activeOwner, clearHistory, setProject, onProjectImported],
   );
+
+  useEffect(() => {
+    retryImportRef.current = (file) => {
+      void handleImportBackup(file);
+    };
+  }, [handleImportBackup]);
+
+  const cancelImport = useCallback(() => importControllerRef.current?.abort(), []);
 
   return {
     projects,
@@ -676,5 +773,7 @@ export function useProjectWorkspace({
     reloadProjectLists,
     handleExportBackup,
     handleImportBackup,
+    importState,
+    cancelImport,
   };
 }
