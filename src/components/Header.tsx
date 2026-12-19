@@ -293,7 +293,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          <span className="hidden xl:inline">Salvando…</span>
+          <span className="hidden 2xl:inline">Salvando…</span>
         </div>
       ) : driveSyncStatus === 'synced' ? (
         <div
@@ -302,7 +302,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <CloudCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden xl:inline">Salvo no Drive</span>
+          <span className="hidden 2xl:inline">Salvo no Drive</span>
         </div>
       ) : driveSyncStatus === 'error' ? (
         <button
@@ -322,7 +322,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden xl:inline">Salvo local</span>
+          <span className="hidden 2xl:inline">Salvo local</span>
         </div>
       )}
     </div>
@@ -518,7 +518,7 @@ export const Header: React.FC<HeaderProps> = ({
                 ) : (
                   <Compass className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
                 )}
-                <span className="hidden xl:inline text-xs font-semibold">Minha Jornada</span>
+                <span className="hidden 2xl:inline text-xs font-semibold">Minha Jornada</span>
               </button>
             )}
 
@@ -562,7 +562,7 @@ export const Header: React.FC<HeaderProps> = ({
               aria-label="Verificar antes de entregar"
             >
               <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-              <span className="hidden lg:inline">Verificar antes de entregar</span>
+              <span className="hidden 2xl:inline">Verificar antes de entregar</span>
               {readinessScore && !readinessScore.isPaused && readinessScore.score !== null && (
                 <span
                   className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
@@ -590,7 +590,7 @@ export const Header: React.FC<HeaderProps> = ({
               aria-label="Abrir Assistente de Ajuda"
             >
               <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
-              <span className="hidden xl:inline text-xs font-semibold">Ajuda</span>
+              <span className="hidden 2xl:inline text-xs font-semibold">Ajuda</span>
             </button>
           )}
 
