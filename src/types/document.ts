@@ -414,10 +414,13 @@ export interface DocumentProject {
   sourceProjectName?: string;
   generatedFrom?: SourceProjectOrigin;
 
-  // Gestão de Usuário e Google Drive Sync
+  // Gestão de Usuário, Permissões e Google Drive Sync
   ownerEmail?: string;
   driveFileId?: string;
   driveSyncedAt?: string;
+  driveHeadRevisionId?: string;
+  /** Permissão efetiva vinda de `capabilities.canEdit` do Google Drive (`true` por padrão para o dono). */
+  canEdit?: boolean;
   isSharedWithMe?: boolean;
   sharedBy?: {
     name?: string;
@@ -427,10 +430,19 @@ export interface DocumentProject {
 
   /** Link público de leitura ativo (`/ler/<pdfFileId>`), ou `null`/ausente quando não publicado. */
   publicLink?: PublicReadingLink | null;
+  /** Estado colaborativo Yjs codificado em Base64 (persistência e junção CRDT). */
+  yjsStateBase64?: string;
 }
 
 export interface RedijaBackupFile {
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
+  /** Estado binário do documento colaborativo Yjs em Base64 (.redija v2). */
+  yjsState?: string;
+  /** Mapa de binários de imagens por identificador de referência, fora do estado CRDT (.redija v2). */
+  assets?: Record<string, string>;
+  /** Retrato legível do documento (.redija v2). */
+  snapshot?: DocumentProject;
+  /** Mantido também em `project` para retrocompatibilidade de ferramentas. */
   project: DocumentProject;
 }
