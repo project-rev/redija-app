@@ -561,6 +561,15 @@ export function normalizeProject(raw: unknown): DocumentProject {
     };
   }
 
+  const institutionalTemplateSlug =
+    typeof data.institutionalTemplateSlug === 'string' && data.institutionalTemplateSlug.trim()
+      ? data.institutionalTemplateSlug.trim()
+      : undefined;
+  const institutionAcronym =
+    typeof data.institutionAcronym === 'string' && data.institutionAcronym.trim()
+      ? data.institutionAcronym.trim()
+      : undefined;
+
   // Configuração opcional de prazos, metas e histórico de escrita (RDJ-06)
   const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
   const TIME_HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -710,6 +719,8 @@ export function normalizeProject(raw: unknown): DocumentProject {
     id,
     name,
     templateType,
+    ...(institutionalTemplateSlug ? { institutionalTemplateSlug } : {}),
+    ...(institutionAcronym ? { institutionAcronym } : {}),
     templateConfig,
     ...(sidebarConfig ? { sidebarConfig } : {}),
     ...(writingGoals ? { writingGoals } : {}),
