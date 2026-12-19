@@ -5,6 +5,10 @@ import {
   BlockType,
   CitationFormat,
   DocumentMetadata,
+  DocumentProject,
+  PresentationAspectRatio,
+  PresentationTheme,
+  ProjectTemplateType,
   ReferenceOrdering,
   SubImageItem,
 } from '@/types/document';
@@ -17,7 +21,21 @@ import {
   MAX_IMAGES_PER_BLOCK,
   validateMultipleImageUploadsForProject,
 } from '@/core/storage/imageQuota';
-import { FileEdit, Loader2, Mic, Minus, Plus, Sparkles, Square, X } from 'lucide-react';
+import { copyVisualBlockToPresentation } from '@/core/transpiler/slideGenerator';
+import {
+  ArrowUpRight,
+  FileEdit,
+  Image as ImageIcon,
+  Loader2,
+  Mic,
+  Minus,
+  Palette,
+  Plus,
+  Presentation,
+  Sparkles,
+  Square,
+  X,
+} from 'lucide-react';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
 import { useVoiceDictation } from '@/hooks/useVoiceDictation';
 import {
@@ -39,6 +57,7 @@ import {
 } from './editor/blockHelpers';
 import { BlockControlsGutter } from './editor/BlockControlsGutter';
 import { SlashCommandMenu } from './editor/SlashCommandMenu';
+import { SourceFigurePickerModal } from './editor/SourceFigurePickerModal';
 import { HeadingBlockItem } from './editor/blocks/HeadingBlockItem';
 import { RichTextBlockItems } from './editor/blocks/RichTextBlockItems';
 import { CodeAndMathBlockItems } from './editor/blocks/CodeAndMathBlockItems';
@@ -49,6 +68,11 @@ interface EditorProps {
   blocks: Block[];
   metadata?: DocumentMetadata;
   references: AcademicReference[];
+  templateType?: ProjectTemplateType;
+  presentationTheme?: PresentationTheme;
+  presentationAspectRatio?: PresentationAspectRatio;
+  sourceProject?: DocumentProject | null;
+  sourceProjectName?: string;
   citationStyle?: 'uppercase' | 'titlecase';
   citationFormat?: CitationFormat;
   referenceOrdering?: ReferenceOrdering;
@@ -57,6 +81,11 @@ interface EditorProps {
   activeCollaborators?: CollaboratorPresence[];
   onOpenReferenceModal?: () => void;
   onChangeBlocks: (blocks: Block[]) => void;
+  onChangePresentationSettings?: (settings: {
+    presentationTheme?: PresentationTheme;
+    presentationAspectRatio?: PresentationAspectRatio;
+  }) => void;
+  onOpenSourceProject?: (sourceProject: DocumentProject) => void;
   onFocusBlock?: (blockId: string) => void;
   onMinimize?: () => void;
   /** Deixa só este painel visível (desktop). */
@@ -71,6 +100,11 @@ export const Editor: React.FC<EditorProps> = ({
   blocks,
   metadata,
   references,
+  templateType,
+  presentationTheme = 'institucional',
+  presentationAspectRatio = '16:9',
+  sourceProject = null,
+  sourceProjectName,
   citationStyle = 'titlecase',
   citationFormat,
   referenceOrdering = 'alphabetical',
@@ -79,6 +113,8 @@ export const Editor: React.FC<EditorProps> = ({
   activeCollaborators = [],
   onOpenReferenceModal,
   onChangeBlocks,
+  onChangePresentationSettings,
+  onOpenSourceProject,
   onFocusBlock,
   onMinimize,
   onMaximize,
@@ -93,6 +129,13 @@ export const Editor: React.FC<EditorProps> = ({
   const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
   const [imageErrorByBlock, setImageErrorByBlock] = useState<Record<string, string | null>>({});
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
+  const [isSourceFigurePickerOpen, setIsSourceFigurePickerOpen] = useState(false);
+
+  const isPresentation = templateType === 'presentation';
+  const slideCount = useMemo(
+    () => (isPresentation ? blocks.filter((b) => b.type === 'h1').length : 0),
+    [isPresentation, blocks],
+  );
   const dictation = useVoiceDictation();
   const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
 
@@ -139,6 +182,40 @@ export const Editor: React.FC<EditorProps> = ({
     setFocusedBlockId(newId);
   };
 
+  const addNewSlide = () => {
+    const titleId = crypto.randomUUID();
+    const bulletId = crypto.randomUUID();
+    const nextSlideNumber = slideCount + 1;
+    const newSlideTitle: Block = {
+      id: titleId,
+      type: 'h1',
+      content: `Novo Slide ${nextSlideNumber}`,
+    };
+    const newSlideBullet: Block = {
+      id: bulletId,
+      type: 'bullet',
+      content: 'Tópico principal deste slide.',
+    };
+    onChangeBlocks([...blocks, newSlideTitle, newSlideBullet]);
+    setFocusedBlockId(titleId);
+  };
+
+  const handleInsertVisualFromSource = (sourceBlock: Block) => {
+    const insertAfterId = focusedBlockId || blocks[blocks.length - 1]?.id;
+    const result = copyVisualBlockToPresentation(
+      { blocks, metadata: metadata ?? ({} as DocumentMetadata) },
+      sourceBlock,
+      insertAfterId,
+    );
+    if (!result.ok || result.error) {
+      toast.error(result.error || 'Não foi possível inserir a figura neste slide.');
+      return;
+    }
+
+    onChangeBlocks(result.updatedBlocks);
+    setFocusedBlockId(result.clonedBlock.id);
+  };
+
   const removeBlock = (id: string) => {
     if (blocks.length <= 1) return;
     const index = blocks.findIndex((b) => b.id === id);
@@ -178,10 +255,10 @@ export const Editor: React.FC<EditorProps> = ({
       blocks.map((b) =>
         b.id === id
           ? {
-              ...b,
-              type,
-              meta: createDefaultMetaForType(type) ?? b.meta,
-            }
+            ...b,
+            type,
+            meta: createDefaultMetaForType(type) ?? b.meta,
+          }
           : b,
       ),
     );
@@ -350,9 +427,12 @@ export const Editor: React.FC<EditorProps> = ({
         <HeadingBlockItem
           block={block}
           sectionNumber={sectionNumbers[block.id]}
+          isPresentation={isPresentation}
           autoFocus={autoFocus}
           onUpdateContent={updateBlockContent}
-          onAddParagraphBelow={(afterId) => addBlock(afterId, 'paragraph')}
+          onAddParagraphBelow={(afterId) =>
+            addBlock(afterId, isPresentation ? 'bullet' : 'paragraph')
+          }
           onRemoveBlock={removeBlock}
         />
       );
@@ -536,9 +616,8 @@ export const Editor: React.FC<EditorProps> = ({
       )}
 
       <div
-        className={`@container flex-1 min-h-0 overflow-y-auto flex justify-center ${
-          isCompact ? 'px-4 py-4' : 'py-8 pl-24 pr-6 @3xl:pl-28 @3xl:pr-14'
-        }`}
+        className={`@container flex-1 min-h-0 overflow-y-auto flex justify-center ${isCompact ? 'px-4 py-4' : 'py-8 pl-24 pr-6 @3xl:pl-28 @3xl:pr-14'
+          }`}
       >
         <p className="sr-only" role="status" aria-live="polite">
           {moveAnnouncement}
@@ -548,6 +627,133 @@ export const Editor: React.FC<EditorProps> = ({
             isFullWidth || isCompact ? 'max-w-5xl' : 'max-w-2xl'
           } space-y-2 sm:space-y-3 pb-28 transition-all duration-200`}
         >
+          {/* Barra Contextual de Apresentação de Defesa (RDJ-09.2, RDJ-09.3, RDJ-09.4, RDJ-09.5) */}
+          {isPresentation && (
+            <div className="mb-4 p-3 rounded-xl border border-brand-200 bg-brand-50/60 flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-brand-700 text-white text-xs font-bold uppercase tracking-wide shrink-0">
+                    <Presentation className="w-3.5 h-3.5" />
+                    <span>{slideCount} Slides (+ Capa)</span>
+                  </span>
+                  {(sourceProjectName || sourceProject?.name) && (
+                    <span
+                      data-testid="generated-from-banner"
+                      className="text-xs text-brand-900 truncate flex items-center gap-1"
+                    >
+                      <span>
+                        Gerado a partir de{' '}
+                        <strong className="font-semibold">
+                          {sourceProject?.name || sourceProjectName}
+                        </strong>
+                      </span>
+                      {sourceProject && onOpenSourceProject && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenSourceProject(sourceProject)}
+                          className="inline-flex items-center gap-0.5 text-brand-700 hover:underline font-semibold ml-1"
+                          title="Abrir trabalho acadêmico de origem"
+                        >
+                          <span>Abrir origem</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onChangePresentationSettings && (
+                    <>
+                      <div className="inline-flex items-center gap-1 bg-white border border-brand-200 rounded-lg px-2 py-1 text-xs">
+                        <Palette className="w-3 h-3 text-brand-700 shrink-0" />
+                        <select
+                          aria-label="Tema dos slides"
+                          value={presentationTheme}
+                          onChange={(e) =>
+                            onChangePresentationSettings({
+                              presentationTheme: e.target.value as PresentationTheme,
+                            })
+                          }
+                          className="bg-transparent font-medium text-slate-700 focus:outline-none cursor-pointer"
+                        >
+                          <option value="institucional">Tema Institucional</option>
+                          <option value="sobrio">Tema Sóbrio</option>
+                          <option value="dark">Tema Escuro</option>
+                        </select>
+                      </div>
+
+                      <div className="inline-flex items-center gap-1 bg-white border border-brand-200 rounded-lg px-2 py-1 text-xs">
+                        <select
+                          aria-label="Proporção dos slides"
+                          value={presentationAspectRatio}
+                          onChange={(e) =>
+                            onChangePresentationSettings({
+                              presentationAspectRatio: e.target.value as PresentationAspectRatio,
+                            })
+                          }
+                          className="bg-transparent font-semibold text-slate-700 focus:outline-none cursor-pointer"
+                        >
+                          <option value="16:9">16:9 (Widescreen)</option>
+                          <option value="4:3">4:3 (Tradicional)</option>
+                        </select>
+                      </div>
+                    </>
+                  )}
+
+                  {(sourceProject || sourceProjectName) && (
+                    <button
+                      type="button"
+                      onClick={() => setIsSourceFigurePickerOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-brand-300 hover:bg-brand-100 text-brand-800 text-xs font-semibold transition-colors"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-brand-700" />
+                      <span>Inserir figura do trabalho</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={addNewSlide}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold shadow-xs transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Novo Slide</span>
+                  </button>
+                </div>
+              </div>
+              <p className="text-xs text-brand-800">
+                Cada título <strong>Slide N (H1)</strong> inicia um novo slide no PDF. Reordene blocos
+                arrastando pela lateral ou digite <kbd className="px-1 py-0.5 bg-white border rounded font-mono">/</kbd> para inserir tópicos, figuras, tabelas ou equações.
+              </p>
+            </div>
+          )}
+
+          {/* Banner de Origem para Pôster A0 gerado em 1 clique (RDJ-09.7) */}
+          {!isPresentation && (sourceProjectName || sourceProject?.name) && (
+            <div
+              data-testid="generated-from-banner"
+              className="mb-3 px-3 py-2 rounded-xl border border-brand-200 bg-brand-50/50 text-xs text-brand-900 flex items-center justify-between gap-2"
+            >
+              <span>
+                Gerado a partir de{' '}
+                <strong className="font-semibold">
+                  {sourceProject?.name || sourceProjectName}
+                </strong>
+              </span>
+              {sourceProject && onOpenSourceProject && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSourceProject(sourceProject)}
+                  className="inline-flex items-center gap-1 text-brand-700 hover:underline font-semibold"
+                >
+                  <span>Abrir trabalho de origem</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          )}
+
           {blocks.map((block, blockIndex) => {
             const activeCollab = activeCollaborators.find((c) => c.activeBlockId === block.id);
             return (
@@ -630,6 +836,7 @@ export const Editor: React.FC<EditorProps> = ({
                   <SlashCommandMenu
                     blockId={block.id}
                     searchQuery={menuSearch}
+                    templateType={templateType}
                     onChangeSearch={setMenuSearch}
                     onClose={() => setActiveMenuBlockId(null)}
                     onSelect={handleSelectSlashOption}
@@ -647,16 +854,39 @@ export const Editor: React.FC<EditorProps> = ({
           })}
 
           {/* Botão para adicionar bloco no final */}
-          <button
-            type="button"
-            onClick={() => addBlock(blocks[blocks.length - 1]?.id ?? '', 'paragraph')}
-            className="mt-4 flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Adicionar parágrafo</span>
-          </button>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                addBlock(blocks[blocks.length - 1]?.id ?? '', isPresentation ? 'bullet' : 'paragraph')
+              }
+              className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isPresentation ? 'Adicionar tópico ao slide' : 'Adicionar parágrafo'}</span>
+            </button>
+
+            {isPresentation && (
+              <button
+                type="button"
+                onClick={addNewSlide}
+                className="flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-800 py-2 px-3 rounded-md bg-brand-50 hover:bg-brand-100 transition-colors"
+              >
+                <Presentation className="w-3.5 h-3.5" />
+                <span>Adicionar Slide</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      <SourceFigurePickerModal
+        isOpen={isSourceFigurePickerOpen}
+        onClose={() => setIsSourceFigurePickerOpen(false)}
+        sourceProject={sourceProject ?? null}
+        sourceProjectName={sourceProjectName}
+        onInsertVisualBlock={handleInsertVisualFromSource}
+      />
 
       <DictationPrivacyModal
         isOpen={dictation.isPrivacyModalOpen}
