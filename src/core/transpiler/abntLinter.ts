@@ -348,6 +348,7 @@ export async function lookupByDoiOrIsbn(query: string): Promise<Partial<Academic
     city: book.publish_places?.[0]?.name || 'São Paulo',
     publisher: book.publishers?.[0]?.name || 'Editora',
     year: yearMatch ? yearMatch[1] : String(new Date().getFullYear()),
+    isbn,
   };
 }
 
@@ -539,7 +540,8 @@ export function auditCitationsAndReferences(
   const citedNumbers = new Set<number>();
   const citedRefIds = new Set<string>();
   const reportedMissingTokens = new Set<string>();
-  const numericCitationRegex = /(?:^|[\s([{"'“])\[(\d{1,3}(?:\s*,\s*\d{1,3})*)(?:,\s*p\.\s*\d+(?:-\d+)?)?\](?=[\s.,;:!?)\]}"'”]|$)/g;
+  const numericCitationRegex =
+    /(?:^|[\s([{"'“])\[(\d{1,3}(?:\s*,\s*\d{1,3})*)(?:,\s*p\.\s*\d+(?:-\d+)?)?\](?=[\s.,;:!?)\]}"'”]|$)/g;
   const htmlSupRegex = /<sup[^>]*>(\d{1,3}(?:\s*,\s*\d{1,3})*)<\/sup>/gi;
   const unicodeSupRegex = /([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g;
 
@@ -839,7 +841,8 @@ export function runAbntLinter(
       id: 'keywords-empty',
       severity: 'warning',
       title: 'Palavras-chave ausentes (NBR 6028)',
-      description: 'O trabalho acadêmico deve conter palavras-chave representativas do conteúdo do documento.',
+      description:
+        'O trabalho acadêmico deve conter palavras-chave representativas do conteúdo do documento.',
     });
   }
 
@@ -851,7 +854,8 @@ export function runAbntLinter(
           id: `fig-meta-${b.id}`,
           severity: 'warning',
           title: `Figura no bloco #${idx + 1} incompleta (NBR 14724)`,
-          description: 'Toda ilustração deve possuir título/legenda na parte superior e fonte na parte inferior.',
+          description:
+            'Toda ilustração deve possuir título/legenda na parte superior e fonte na parte inferior.',
           blockId: b.id,
         });
       }
