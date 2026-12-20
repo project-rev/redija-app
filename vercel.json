@@ -1,7 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "cleanUrls": true,
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
@@ -15,34 +14,6 @@
         }
       ],
       "destination": "/api/og-ler?id=:fileId"
-    },
-    {
-      "source": "/ler/:fileId",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/abrir",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/abrir/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/docs",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/docs/:path*",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/modelos",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/modelos/:path*",
-      "destination": "/index.html"
     },
     {
       "source": "/((?!api/|assets/|fonts/|.*\\.[a-zA-Z0-9]+$).*)",
