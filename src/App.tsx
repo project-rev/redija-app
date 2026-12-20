@@ -761,7 +761,7 @@ export const App: React.FC = () => {
   return (
     <div
       data-theme-compat
-      className={`h-dvh flex flex-col bg-surface-sunken overflow-hidden ${resizingPane ? 'select-none cursor-col-resize' : ''
+      className={`relative h-dvh flex flex-col bg-surface-sunken overflow-hidden ${resizingPane ? 'select-none cursor-col-resize' : ''
         }`}
     >
       {/* Alerta de Recomendação de Backup para Usuários sem Login */}
