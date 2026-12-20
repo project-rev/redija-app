@@ -25,11 +25,13 @@ interface GooglePickerApi {
   Response: { ACTION: string; DOCUMENTS: string };
   Document: { ID: string; NAME: string };
   ViewId: { DOCS: string };
+  DocsViewMode?: { LIST: string; GRID: string };
   Feature: { NAV_HIDDEN: string };
   DocsView: new (viewId?: string) => {
     setIncludeFolders: (include: boolean) => unknown;
     setSelectFolderEnabled: (enabled: boolean) => unknown;
     setOwnedByMe?: (ownedByMe: boolean) => unknown;
+    setMode?: (mode: string) => unknown;
     setQuery?: (query: string) => unknown;
   };
   PickerBuilder: new () => {
@@ -154,6 +156,9 @@ export async function openGoogleDriveFilePicker(
     sharedView.setIncludeFolders(true);
     sharedView.setSelectFolderEnabled(false);
     sharedView.setOwnedByMe?.(false);
+    if (pickerApi.DocsViewMode?.LIST) {
+      sharedView.setMode?.(pickerApi.DocsViewMode.LIST);
+    }
     if (options.query) {
       sharedView.setQuery?.(options.query);
     }
@@ -161,6 +166,9 @@ export async function openGoogleDriveFilePicker(
     const allView = new pickerApi.DocsView(pickerApi.ViewId.DOCS);
     allView.setIncludeFolders(true);
     allView.setSelectFolderEnabled(false);
+    if (pickerApi.DocsViewMode?.LIST) {
+      allView.setMode?.(pickerApi.DocsViewMode.LIST);
+    }
     if (options.query) {
       allView.setQuery?.(options.query);
     }

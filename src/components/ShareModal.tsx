@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import {
   X,
@@ -101,6 +101,10 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
   const [isRevokingLink, setIsRevokingLink] = useState(false);
   const [isSavingToDrive, setIsSavingToDrive] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const onHasCollaboratorsChangedRef = useRef(onHasCollaboratorsChanged);
+  useEffect(() => {
+    onHasCollaboratorsChangedRef.current = onHasCollaboratorsChanged;
+  }, [onHasCollaboratorsChanged]);
 
   // Carrega a lista de colaboradores ao abrir o modal
   useEffect(() => {
@@ -119,7 +123,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
       .then((list) => {
         if (isMounted && list) {
           setCollaborators(list);
-          onHasCollaboratorsChanged?.(list.some((c) => c.role !== 'owner'));
+          onHasCollaboratorsChangedRef.current?.(list.some((c) => c.role !== 'owner'));
         }
       })
       .catch((err: unknown) => {
@@ -136,7 +140,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
     return () => {
       isMounted = false;
     };
-  }, [driveFileId, getAccessToken, onHasCollaboratorsChanged]);
+  }, [driveFileId, getAccessToken]);
 
   const isOutdated = useMemo(() => isPublishedVersionOutdated(project), [project]);
   const hasOptionDiff =
