@@ -44,6 +44,7 @@ interface ShareModalProps {
   currentUserEmail?: string;
   onEnsureProjectSavedToDrive: () => Promise<string | null>;
   onPublicLinkChanged: (nextLink: PublicReadingLink | null) => Promise<void> | void;
+  onHasCollaboratorsChanged?: (hasCollaborators: boolean) => void;
 }
 
 function formatPublishedDateTime(iso?: string): string {
@@ -71,6 +72,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
   currentUserEmail,
   onEnsureProjectSavedToDrive,
   onPublicLinkChanged,
+  onHasCollaboratorsChanged,
 }) => {
   const driveFileId = project.driveFileId;
   const activePublicLink = project.publicLink ?? null;
@@ -112,7 +114,10 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
         return listCollaborators(driveFileId, token);
       })
       .then((list) => {
-        if (isMounted && list) setCollaborators(list);
+        if (isMounted && list) {
+          setCollaborators(list);
+          onHasCollaboratorsChanged?.(list.some((c) => c.role !== 'owner'));
+        }
       })
       .catch((err: unknown) => {
         if (isMounted) {
@@ -128,7 +133,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
     return () => {
       isMounted = false;
     };
-  }, [driveFileId, getAccessToken]);
+  }, [driveFileId, getAccessToken, onHasCollaboratorsChanged]);
 
   const isOutdated = useMemo(() => isPublishedVersionOutdated(project), [project]);
   const hasOptionDiff =
@@ -296,6 +301,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
       // Recarrega a lista
       const updated = await listCollaborators(fileId, token);
       setCollaborators(updated);
+      onHasCollaboratorsChanged?.(true);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -316,7 +322,11 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
 
     try {
       await removeCollaborator(driveFileId, perm.id, token);
-      setCollaborators((prev) => prev.filter((c) => c.id !== perm.id));
+      setCollaborators((prev) => {
+        const next = prev.filter((c) => c.id !== perm.id);
+        onHasCollaboratorsChanged?.(next.some((c) => c.role !== 'owner'));
+        return next;
+      });
       setSuccessMessage(`Acesso de ${perm.emailAddress} removido.`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Não foi possível revogar a permissão.';

@@ -181,6 +181,7 @@ export const App: React.FC = () => {
   } = usePaneLayout();
 
   const isReadOnly = project.canEdit === false;
+  const isSharedDocument = Boolean(project.isSharedWithMe || project.hasCollaborators);
   const broadcastYjsStateRef = useRef<
     ((update: Uint8Array, assets?: Record<string, string>) => void) | null
   >(null);
@@ -203,6 +204,7 @@ export const App: React.FC = () => {
     isAuthenticated,
     user,
     driveFileId: project.driveFileId,
+    isSharedDocument,
     canEdit: !isReadOnly,
     getValidAccessToken,
     getLocalState: getEncodedYjsState,
@@ -1180,6 +1182,14 @@ export const App: React.FC = () => {
         currentUserEmail={user?.email}
         onEnsureProjectSavedToDrive={handleEnsureProjectSavedToDrive}
         onPublicLinkChanged={(nextLink) => handleUpdatePublicLink(project.id, nextLink)}
+        onHasCollaboratorsChanged={(hasCollaborators) => {
+          setProject((prev) => {
+            if (prev.hasCollaborators === hasCollaborators) return prev;
+            const next = { ...prev, hasCollaborators };
+            void saveProject(next, false);
+            return next;
+          });
+        }}
       />
 
       <WritingGoalsModal

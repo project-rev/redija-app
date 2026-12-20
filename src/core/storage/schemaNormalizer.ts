@@ -925,6 +925,9 @@ export function normalizeProject(raw: unknown): DocumentProject {
       typeof data.driveHeadRevisionId === 'string' ? data.driveHeadRevisionId : undefined,
     canEdit: typeof data.canEdit === 'boolean' ? data.canEdit : undefined,
     isSharedWithMe: Boolean(data.isSharedWithMe),
+    ...(typeof data.hasCollaborators === 'boolean'
+      ? { hasCollaborators: data.hasCollaborators }
+      : {}),
     sharedBy:
       data.sharedBy && typeof data.sharedBy === 'object'
         ? (data.sharedBy as DocumentProject['sharedBy'])

@@ -10,6 +10,8 @@ interface UseCollabSessionOptions {
   isAuthenticated: boolean;
   user: GoogleUserProfile | null;
   driveFileId?: string;
+  /** Só abre sessão WebSocket em tempo real quando o documento é compartilhado (`isSharedWithMe` ou `hasCollaborators`). */
+  isSharedDocument: boolean;
   canEdit: boolean;
   getValidAccessToken: (interactive?: boolean) => Promise<string | null>;
   getLocalState: () => { base64: string; assets: Record<string, string> } | null;
@@ -20,6 +22,7 @@ export function useCollabSession({
   isAuthenticated,
   user,
   driveFileId,
+  isSharedDocument,
   canEdit,
   getValidAccessToken,
   getLocalState,
@@ -37,7 +40,7 @@ export function useCollabSession({
   }, [getLocalState, onRemoteUpdate]);
 
   useEffect(() => {
-    if (!isAuthenticated || !user || !driveFileId) {
+    if (!isAuthenticated || !user || !driveFileId || !isSharedDocument) {
       clientRef.current?.destroy();
       clientRef.current = null;
       return;
@@ -69,7 +72,7 @@ export function useCollabSession({
       setActiveCollaborators([]);
       setRealtimeStatus('idle');
     };
-  }, [isAuthenticated, user, driveFileId, canEdit, getValidAccessToken]);
+  }, [isAuthenticated, user, driveFileId, isSharedDocument, canEdit, getValidAccessToken]);
 
   const broadcastCursor = useCallback((blockId: string) => {
     clientRef.current?.updateCursor(blockId);

@@ -303,22 +303,21 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
 
   // Atualiza permissão de edição dinamicamente quando `readOnly` muda
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed) return;
     if (editor.isEditable === readOnly) {
       editor.setEditable(!readOnly);
     }
   }, [editor, readOnly]);
 
   // Popula o Y.XmlFragment uma única vez quando o bloco ainda não recebeu conteúdo no Y.Doc
-  // (o ySyncPlugin inicializa fragmentos vazios com um `<p></p>`, então verificamos se o conteúdo está vazio)
+  // (o ySyncPlugin inicializa fragmentos vazios com um `<p></p>`, então verificamos `editor.isEmpty`)
   const seededFragmentRef = useRef<unknown>(null);
   useEffect(() => {
-    if (!editor || !collabFragment) return;
+    if (!editor || editor.isDestroyed || !collabFragment) return;
     if (seededFragmentRef.current === collabFragment) return;
     seededFragmentRef.current = collabFragment;
     const seed = initialValueRef.current;
-    const isEditorEmpty = editor.isEmpty || stripHtmlTags(editor.getHTML()).trim() === '';
-    if (isEditorEmpty && seed && seed !== '<p></p>') {
+    if (editor.isEmpty && seed && seed !== '<p></p>') {
       editor.commands.setContent(seed, { emitUpdate: false });
     }
   }, [editor, collabFragment]);
@@ -362,7 +361,7 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   // Sincroniza quando o projeto é trocado externamente (apenas fora do modo CRDT,
   // pois no modo CRDT o Y.XmlFragment já sincroniza em tempo real mesmo com o editor focado)
   useEffect(() => {
-    if (!editor || collabFragment) return;
+    if (!editor || editor.isDestroyed || collabFragment) return;
     const current = editor.getHTML();
     const normalizedCurrent = current === '<p></p>' ? '' : current;
     if (value !== normalizedCurrent && !editor.isFocused) {

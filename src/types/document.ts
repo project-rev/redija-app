@@ -422,6 +422,8 @@ export interface DocumentProject {
   /** Permissão efetiva vinda de `capabilities.canEdit` do Google Drive (`true` por padrão para o dono). */
   canEdit?: boolean;
   isSharedWithMe?: boolean;
+  /** Indica se o proprietário já compartilhou este documento com pelo menos um colaborador. */
+  hasCollaborators?: boolean;
   sharedBy?: {
     name?: string;
     email?: string;
