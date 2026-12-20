@@ -27,6 +27,7 @@ import {
   inviteCollaborator,
   listCollaborators,
   removeCollaborator,
+  sendRedijaShareInviteEmail,
 } from '@/core/storage/googleDriveService';
 import { compileProjectToPdf } from '@/core/typst/projectCompiler';
 import {
@@ -41,6 +42,7 @@ interface ShareModalProps {
   onClose: () => void;
   project: DocumentProject;
   getAccessToken: () => Promise<string | null>;
+  currentUserName?: string;
   currentUserEmail?: string;
   onEnsureProjectSavedToDrive: () => Promise<string | null>;
   onPublicLinkChanged: (nextLink: PublicReadingLink | null) => Promise<void> | void;
@@ -69,6 +71,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
   onClose,
   project,
   getAccessToken,
+  currentUserName,
   currentUserEmail,
   onEnsureProjectSavedToDrive,
   onPublicLinkChanged,
@@ -293,9 +296,20 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
       }
 
       const { openUrl } = await inviteCollaborator(fileId, email, token, inviteRole);
+      const emailSent = await sendRedijaShareInviteEmail({
+        toEmail: email,
+        projectName: project.name,
+        openUrl,
+        role: inviteRole,
+        inviterName: currentUserName,
+        inviterEmail: currentUserEmail,
+      });
       setEmailInput('');
+      const roleLabel = inviteRole === 'reader' ? 'Somente leitura' : 'Editor';
       setSuccessMessage(
-        `Convite enviado para ${email} (${inviteRole === 'reader' ? 'Somente leitura' : 'Editor'}). Link direto: ${openUrl}`,
+        emailSent
+          ? `Convite enviado por e-mail do RedijaApp para ${email} (${roleLabel})!`
+          : `Permissão concedida para ${email} (${roleLabel}). Copie e envie o link abaixo para o convidado abrir no RedijaApp.`,
       );
 
       // Recarrega a lista

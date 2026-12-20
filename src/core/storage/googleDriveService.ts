@@ -1101,11 +1101,11 @@ export async function inviteCollaborator(
     return { openUrl };
   }
 
-  const emailMessage = encodeURIComponent(
-    `Abra e colabore neste trabalho diretamente no RedijaApp: ${openUrl}`,
-  );
+  // Concede a permissão silenciosamente no Google Drive (`sendNotificationEmail=false`)
+  // para evitar o e-mail confuso do Drive com botão que abre o JSON cru; o convite
+  // amigável é enviado pelo próprio RedijaApp via `/api/share-invite` (Resend).
   const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=true&emailMessage=${emailMessage}`,
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=false`,
     {
       method: 'POST',
       headers: {
@@ -1125,6 +1125,31 @@ export async function inviteCollaborator(
     throw new Error(err.error?.message || 'Não foi possível convidar este usuário.');
   }
   return { openUrl };
+}
+
+/**
+ * Dispara o e-mail de convite com a identidade do RedijaApp via `/api/share-invite`.
+ * Retorna `true` se o e-mail foi enviado com sucesso, ou `false` se o envio não estiver
+ * disponível/verificado neste ambiente (caso em que o usuário pode copiar o link direto).
+ */
+export async function sendRedijaShareInviteEmail(payload: {
+  toEmail: string;
+  projectName: string;
+  openUrl: string;
+  role: 'writer' | 'reader';
+  inviterName?: string;
+  inviterEmail?: string;
+}): Promise<boolean> {
+  try {
+    const res = await fetch('/api/share-invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**
