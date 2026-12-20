@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import {
   X,
@@ -79,6 +79,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
 }) => {
   const driveFileId = project.driveFileId;
   const activePublicLink = project.publicLink ?? null;
+  const isOwner = !project.isSharedWithMe;
 
   const [emailInput, setEmailInput] = useState('');
   const [inviteRole, setInviteRole] = useState<'writer' | 'reader'>('writer');
@@ -101,6 +102,10 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
   const [isRevokingLink, setIsRevokingLink] = useState(false);
   const [isSavingToDrive, setIsSavingToDrive] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const onHasCollaboratorsChangedRef = useRef(onHasCollaboratorsChanged);
+  useEffect(() => {
+    onHasCollaboratorsChangedRef.current = onHasCollaboratorsChanged;
+  }, [onHasCollaboratorsChanged]);
 
   // Carrega a lista de colaboradores ao abrir o modal
   useEffect(() => {
@@ -119,7 +124,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
       .then((list) => {
         if (isMounted && list) {
           setCollaborators(list);
-          onHasCollaboratorsChanged?.(list.some((c) => c.role !== 'owner'));
+          onHasCollaboratorsChangedRef.current?.(list.some((c) => c.role !== 'owner'));
         }
       })
       .catch((err: unknown) => {
@@ -136,7 +141,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
     return () => {
       isMounted = false;
     };
-  }, [driveFileId, getAccessToken, onHasCollaboratorsChanged]);
+  }, [driveFileId, getAccessToken]);
 
   const isOutdated = useMemo(() => isPublishedVersionOutdated(project), [project]);
   const hasOptionDiff =
@@ -692,50 +697,57 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
           </section>
 
           {/* ================================================================= */}
-          {/* Seção 2: Convidar Colaboradores (E-mail Google)                   */}
+          {/* Seção 2: Convidar Colaboradores (somente proprietário)            */}
           {/* ================================================================= */}
-          <form onSubmit={handleInvite} className="space-y-2 pt-2 border-t border-slate-100">
-            <label className="block text-xs font-semibold text-slate-700">
-              Adicionar colega ou orientador (E-mail Google)
-            </label>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1 min-w-0">
-                <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="exemplo@gmail.com"
-                  required
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
-                />
+          {isOwner ? (
+            <form onSubmit={handleInvite} className="space-y-2 pt-2 border-t border-slate-100">
+              <label className="block text-xs font-semibold text-slate-700">
+                Adicionar colega ou orientador (E-mail Google)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    value={emailInput}
+                    onChange={(e) => setEmailInput(e.target.value)}
+                    placeholder="exemplo@gmail.com"
+                    required
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+                  />
+                </div>
+                <select
+                  aria-label="Nível de permissão do convidado"
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as 'writer' | 'reader')}
+                  className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                >
+                  <option value="writer">Editor</option>
+                  <option value="reader">Somente leitura</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={isInviting || !emailInput.trim()}
+                  className="flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-50 text-white transition-colors w-full sm:w-auto shrink-0"
+                >
+                  {isInviting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <UserPlus className="w-4 h-4" />
+                  )}
+                  <span>Convidar</span>
+                </button>
               </div>
-              <select
-                aria-label="Nível de permissão do convidado"
-                value={inviteRole}
-                onChange={(e) => setInviteRole(e.target.value as 'writer' | 'reader')}
-                className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
-              >
-                <option value="writer">Editor</option>
-                <option value="reader">Somente leitura</option>
-              </select>
-              <button
-                type="submit"
-                disabled={isInviting || !emailInput.trim()}
-                className="flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-50 text-white transition-colors w-full sm:w-auto shrink-0"
-              >
-                {isInviting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <UserPlus className="w-4 h-4" />
-                )}
-                <span>Convidar</span>
-              </button>
+              <p className="text-xs text-slate-500">
+                O convite inclui o link direto para abrir este trabalho no RedijaApp.
+              </p>
+            </form>
+          ) : (
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+              Este trabalho foi compartilhado com você. Apenas o proprietário pode adicionar ou
+              remover colaboradores.
             </div>
-            <p className="text-xs text-slate-500">
-              O convite inclui o link direto para abrir este trabalho no RedijaApp.
-            </p>
-          </form>
+          )}
 
           {/* Link direto de abertura para convidados (/abrir?file=<id>) */}
           {driveFileId && (
@@ -827,9 +839,14 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
 
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                          {c.role === 'owner' ? 'Proprietário' : 'Editor'}
+                          {c.role === 'owner'
+                            ? 'Proprietário'
+                            : c.role === 'reader'
+                              ? 'Leitor'
+                              : 'Editor'}
                         </span>
-                        {c.role !== 'owner' &&
+                        {isOwner &&
+                          c.role !== 'owner' &&
                           (pendingRemovalId === c.id ? (
                             <span className="flex items-center gap-1">
                               <button

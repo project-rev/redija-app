@@ -511,6 +511,7 @@ export async function saveProjectToDrive(
           },
           body: JSON.stringify({
             name: fileName,
+            writersCanShare: false,
             appProperties: {
               redijaProjectId: effectiveProject.id,
             },
@@ -573,6 +574,7 @@ export async function saveProjectToDrive(
     name: fileName,
     mimeType: REDIJA_MIME_TYPE,
     description: 'Documento científico criado com RedijaApp',
+    writersCanShare: false,
     appProperties: {
       redijaProjectId: effectiveProject.id,
     },

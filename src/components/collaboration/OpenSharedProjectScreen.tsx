@@ -121,7 +121,6 @@ export const OpenSharedProjectScreen: React.FC<OpenSharedProjectScreenProps> = (
         return;
       }
       const picked = await openGoogleDriveFilePicker(token, {
-        query: '.redija',
         title: 'Selecione o trabalho .redija compartilhado com você',
       });
       if (!picked) {
