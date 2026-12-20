@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, EditorContent, Extension } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import Collaboration from '@tiptap/extension-collaboration';
 import Underline from '@tiptap/extension-underline';
 import Superscript from '@tiptap/extension-superscript';
 import Subscript from '@tiptap/extension-subscript';
 import Placeholder from '@tiptap/extension-placeholder';
+import type * as Y from 'yjs';
+import { getBlockXmlFragment } from '@/core/collaboration/yjsDocument';
 import {
   Bold,
   Italic,
@@ -69,6 +72,8 @@ interface RichTextInputProps {
   blockId?: string;
   value: string;
   onChange: (html: string) => void;
+  ydoc?: Y.Doc | null;
+  readOnly?: boolean;
   references?: AcademicReference[];
   refIndexMap?: Map<string, number>;
   citationStyle?: 'uppercase' | 'titlecase';
@@ -89,6 +94,8 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   blockId,
   value,
   onChange,
+  ydoc = null,
+  readOnly = false,
   references = [],
   refIndexMap: externalRefIndexMap,
   citationStyle = 'titlecase',
@@ -196,82 +203,124 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     },
   });
 
-  const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: false,
-        bulletList: false,
-        orderedList: false,
-        blockquote: false,
-        codeBlock: false,
-        horizontalRule: false,
-        underline: false,
-        link: {
-          openOnClick: false,
-          autolink: true,
-          linkOnPaste: true,
-          protocols: ['https', 'http', 'mailto'],
+  const collabFragment = useMemo(
+    () => (ydoc && blockId ? getBlockXmlFragment(ydoc, blockId) : null),
+    [ydoc, blockId],
+  );
+  const initialValueRef = useRef(value);
+  useEffect(() => {
+    initialValueRef.current = value;
+  }, [value]);
+
+  const editor = useEditor(
+    {
+      editable: !readOnly,
+      extensions: [
+        StarterKit.configure({
+          heading: false,
+          bulletList: false,
+          orderedList: false,
+          blockquote: false,
+          codeBlock: false,
+          horizontalRule: false,
+          underline: false,
+          ...(collabFragment ? { undoRedo: false } : {}),
+          link: {
+            openOnClick: false,
+            autolink: true,
+            linkOnPaste: true,
+            protocols: ['https', 'http', 'mailto'],
+          },
+        }),
+        ...(collabFragment ? [Collaboration.configure({ fragment: collabFragment })] : []),
+        Underline,
+        Superscript,
+        Subscript,
+        CitationNode,
+        InlineMathNode,
+        Placeholder.configure({
+          placeholder,
+        }),
+        KeyboardShortcuts,
+      ],
+      ...(collabFragment ? {} : { content: value }),
+      autofocus: autoFocus ? 'end' : false,
+      editorProps: {
+        attributes: {
+          class: `focus:outline-none min-h-[1.5rem] ${className}`,
         },
-      }),
-      Underline,
-      Superscript,
-      Subscript,
-      CitationNode,
-      InlineMathNode,
-      Placeholder.configure({
-        placeholder,
-      }),
-      KeyboardShortcuts,
-    ],
-    content: value,
-    autofocus: autoFocus ? 'end' : false,
-    editorProps: {
-      attributes: {
-        class: `focus:outline-none min-h-[1.5rem] ${className}`,
+        handleTextInput: (view, _from, _to, text) => {
+          if (readOnly) return true;
+          if (text === '/' && view.state.doc.textContent.trim() === '' && onSlashCommand) {
+            onSlashCommand();
+            return true;
+          }
+          if (text === '@') {
+            setShowCitationPicker(true);
+            return true;
+          }
+          return false;
+        },
       },
-      handleTextInput: (view, _from, _to, text) => {
-        if (text === '/' && view.state.doc.textContent.trim() === '' && onSlashCommand) {
-          onSlashCommand();
-          return true;
+      onUpdate: ({ editor: ed }) => {
+        if (readOnly) return;
+        const html = ed.getHTML();
+        const normalized = html === '<p></p>' ? '' : html;
+        const normalizedValue = initialValueRef.current === '<p></p>' ? '' : initialValueRef.current;
+        if (normalized === normalizedValue) return;
+
+        // Se a única diferença for o wrapping inicial de <p> (ex: plain text "Olá" vs "<p>Olá</p>"),
+        // não dispara onChange no primeiro clique/foco
+        const plainHtml = stripHtmlTags(normalized).trim();
+        const plainValue = stripHtmlTags(normalizedValue).trim();
+        const hasMarkup = hasRichHtmlMarkup(normalized);
+
+        if (plainHtml === plainValue && !hasMarkup && !normalizedValue.startsWith('<')) {
+          return;
         }
-        if (text === '@') {
-          setShowCitationPicker(true);
-          return true;
+
+        onChange(normalized);
+      },
+      onSelectionUpdate: ({ editor: ed }) => {
+        if (readOnly) {
+          setHasSelection(false);
+          return;
         }
-        return false;
+        const { from, to } = ed.state.selection;
+        setHasSelection(to > from);
+      },
+      onFocus: () => {
+        if (blockId) {
+          setActiveDictationBlockId(blockId);
+        }
+      },
+      onBlur: () => {
+        setTimeout(() => setHasSelection(false), 180);
       },
     },
-    onUpdate: ({ editor: ed }) => {
-      const html = ed.getHTML();
-      const normalized = html === '<p></p>' ? '' : html;
-      const normalizedValue = value === '<p></p>' ? '' : value;
-      if (normalized === normalizedValue) return;
+    [collabFragment],
+  );
 
-      // Se a única diferença for o wrapping inicial de <p> (ex: plain text "Olá" vs "<p>Olá</p>"),
-      // não dispara onChange no primeiro clique/foco
-      const plainHtml = stripHtmlTags(normalized).trim();
-      const plainValue = stripHtmlTags(normalizedValue).trim();
-      const hasMarkup = hasRichHtmlMarkup(normalized);
+  // Atualiza permissão de edição dinamicamente quando `readOnly` muda
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    if (editor.isEditable === readOnly) {
+      editor.setEditable(!readOnly);
+    }
+  }, [editor, readOnly]);
 
-      if (plainHtml === plainValue && !hasMarkup && !normalizedValue.startsWith('<')) {
-        return;
-      }
-
-      onChange(normalized);
-    },
-    onSelectionUpdate: ({ editor: ed }) => {
-      const { from, to } = ed.state.selection;
-      setHasSelection(to > from);
-    },
-    onFocus: () => {
-      if (blockId) {
-        setActiveDictationBlockId(blockId);
-      }
-    },
-    onBlur: () => {
-      setTimeout(() => setHasSelection(false), 180);
-    },
-  });
+  // Popula o Y.XmlFragment uma única vez quando o bloco ainda não recebeu conteúdo no Y.Doc
+  // (o ySyncPlugin inicializa fragmentos vazios com um `<p></p>`, então verificamos `editor.isEmpty`)
+  const seededFragmentRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !collabFragment) return;
+    if (seededFragmentRef.current === collabFragment) return;
+    seededFragmentRef.current = collabFragment;
+    const seed = initialValueRef.current;
+    if (editor.isEmpty && seed && seed !== '<p></p>') {
+      editor.commands.setContent(seed, { emitUpdate: false });
+    }
+  }, [editor, collabFragment]);
 
   // Registra o editor atual como alvo de ditado na posição exata do cursor
   useEffect(() => {
@@ -309,15 +358,16 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     });
   }, [editor, blockId]);
 
-  // Sincroniza quando o projeto é trocado externamente
+  // Sincroniza quando o projeto é trocado externamente (apenas fora do modo CRDT,
+  // pois no modo CRDT o Y.XmlFragment já sincroniza em tempo real mesmo com o editor focado)
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed || collabFragment) return;
     const current = editor.getHTML();
     const normalizedCurrent = current === '<p></p>' ? '' : current;
     if (value !== normalizedCurrent && !editor.isFocused) {
       editor.commands.setContent(value || '');
     }
-  }, [value, editor]);
+  }, [value, editor, collabFragment]);
 
   const contextValue = useMemo(
     () => ({

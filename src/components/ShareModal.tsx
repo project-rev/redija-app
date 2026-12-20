@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { DocumentProject, PublicReadingLink } from '@/types/document';
 import {
+  buildSharedOpenUrl,
   Collaborator,
   inviteCollaborator,
   listCollaborators,
@@ -43,6 +44,7 @@ interface ShareModalProps {
   currentUserEmail?: string;
   onEnsureProjectSavedToDrive: () => Promise<string | null>;
   onPublicLinkChanged: (nextLink: PublicReadingLink | null) => Promise<void> | void;
+  onHasCollaboratorsChanged?: (hasCollaborators: boolean) => void;
 }
 
 function formatPublishedDateTime(iso?: string): string {
@@ -70,11 +72,14 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
   currentUserEmail,
   onEnsureProjectSavedToDrive,
   onPublicLinkChanged,
+  onHasCollaboratorsChanged,
 }) => {
   const driveFileId = project.driveFileId;
   const activePublicLink = project.publicLink ?? null;
 
   const [emailInput, setEmailInput] = useState('');
+  const [inviteRole, setInviteRole] = useState<'writer' | 'reader'>('writer');
+  const [copiedDirectLink, setCopiedDirectLink] = useState(false);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isInviting, setIsInviting] = useState(false);
@@ -109,7 +114,10 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
         return listCollaborators(driveFileId, token);
       })
       .then((list) => {
-        if (isMounted && list) setCollaborators(list);
+        if (isMounted && list) {
+          setCollaborators(list);
+          onHasCollaboratorsChanged?.(list.some((c) => c.role !== 'owner'));
+        }
       })
       .catch((err: unknown) => {
         if (isMounted) {
@@ -125,7 +133,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
     return () => {
       isMounted = false;
     };
-  }, [driveFileId, getAccessToken]);
+  }, [driveFileId, getAccessToken, onHasCollaboratorsChanged]);
 
   const isOutdated = useMemo(() => isPublishedVersionOutdated(project), [project]);
   const hasOptionDiff =
@@ -284,13 +292,16 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
         );
       }
 
-      await inviteCollaborator(fileId, email, token);
+      const { openUrl } = await inviteCollaborator(fileId, email, token, inviteRole);
       setEmailInput('');
-      setSuccessMessage(`Convite enviado com sucesso para ${email}!`);
+      setSuccessMessage(
+        `Convite enviado para ${email} (${inviteRole === 'reader' ? 'Somente leitura' : 'Editor'}). Link direto: ${openUrl}`,
+      );
 
       // Recarrega a lista
       const updated = await listCollaborators(fileId, token);
       setCollaborators(updated);
+      onHasCollaboratorsChanged?.(true);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -311,7 +322,11 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
 
     try {
       await removeCollaborator(driveFileId, perm.id, token);
-      setCollaborators((prev) => prev.filter((c) => c.id !== perm.id));
+      setCollaborators((prev) => {
+        const next = prev.filter((c) => c.id !== perm.id);
+        onHasCollaboratorsChanged?.(next.some((c) => c.role !== 'owner'));
+        return next;
+      });
       setSuccessMessage(`Acesso de ${perm.emailAddress} removido.`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Não foi possível revogar a permissão.';
@@ -663,11 +678,11 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
           </section>
 
           {/* ================================================================= */}
-          {/* Seção 2: Convidar Colaboradores para Edição (E-mail Google)       */}
+          {/* Seção 2: Convidar Colaboradores (E-mail Google)                   */}
           {/* ================================================================= */}
           <form onSubmit={handleInvite} className="space-y-2 pt-2 border-t border-slate-100">
             <label className="block text-xs font-semibold text-slate-700">
-              Adicionar colega ou orientador para editar (E-mail Google)
+              Adicionar colega ou orientador (E-mail Google)
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1 min-w-0">
@@ -681,6 +696,15 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
                   className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
                 />
               </div>
+              <select
+                aria-label="Nível de permissão do convidado"
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as 'writer' | 'reader')}
+                className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+              >
+                <option value="writer">Editor</option>
+                <option value="reader">Somente leitura</option>
+              </select>
               <button
                 type="submit"
                 disabled={isInviting || !emailInput.trim()}
@@ -695,9 +719,44 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              O colega receberá autorização no Google Drive e o projeto aparecerá no Redija dele.
+              O convite inclui o link direto para abrir este trabalho no RedijaApp.
             </p>
           </form>
+
+          {/* Link direto de abertura para convidados (/abrir?file=<id>) */}
+          {driveFileId && (
+            <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 space-y-1.5">
+              <p className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5 text-brand-700" />
+                <span>Link de abertura direta para convidados</span>
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  aria-label="Link de abertura direta"
+                  value={buildSharedOpenUrl(driveFileId)}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(buildSharedOpenUrl(driveFileId));
+                    setCopiedDirectLink(true);
+                    setTimeout(() => setCopiedDirectLink(false), 2000);
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 shrink-0"
+                >
+                  {copiedDirectLink ? (
+                    <Check className="w-3.5 h-3.5 text-brand-700" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedDirectLink ? 'Copiado' : 'Copiar'}</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Lista de Pessoas com Acesso */}
           <div className="space-y-2 pt-2 border-t border-slate-100">

@@ -55,7 +55,14 @@ const ProjectMeta: React.FC<{ project: DocumentProject }> = ({ project }) => (
     {project.isSharedWithMe ? (
       <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-300">
         <Users className="w-3.5 h-3.5" aria-hidden="true" />
-        <span>{project.sharedBy?.name ? `de ${project.sharedBy.name.split(' ')[0]}` : 'compartilhado'}</span>
+        <span>
+          {project.sharedBy?.name ? `de ${project.sharedBy.name.split(' ')[0]}` : 'compartilhado'}
+        </span>
+        {project.canEdit === false && (
+          <span className="ml-0.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[0.65rem] font-semibold">
+            Somente leitura
+          </span>
+        )}
       </span>
     ) : (
       project.driveFileId && (

@@ -1,10 +1,13 @@
 import React from 'react';
+import type * as Y from 'yjs';
 import { MessageSquareQuote, Quote } from 'lucide-react';
 import { AcademicReference, Block, BlockType, CitationFormat } from '@/types/document';
 import { RichTextInput } from '../../RichTextInput';
 
 interface RichTextBlockItemsProps {
   block: Block;
+  ydoc?: Y.Doc | null;
+  readOnly?: boolean;
   references: AcademicReference[];
   refIndexMap: Map<string, number>;
   citationStyle: 'uppercase' | 'titlecase';
@@ -24,6 +27,8 @@ interface RichTextBlockItemsProps {
 
 export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
   block,
+  ydoc = null,
+  readOnly = false,
   references,
   refIndexMap,
   citationStyle,
@@ -45,6 +50,8 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
       <RichTextInput
         blockId={block.id}
         value={block.content}
+        ydoc={ydoc}
+        readOnly={readOnly}
         references={references}
         refIndexMap={refIndexMap}
         citationStyle={citationStyle}
@@ -71,6 +78,8 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
         <RichTextInput
           blockId={block.id}
           value={block.content}
+          ydoc={ydoc}
+          readOnly={readOnly}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
@@ -96,6 +105,8 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
         <RichTextInput
           blockId={block.id}
           value={block.content}
+          ydoc={ydoc}
+          readOnly={readOnly}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
@@ -126,6 +137,8 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
         <RichTextInput
           blockId={block.id}
           value={block.content}
+          ydoc={ydoc}
+          readOnly={readOnly}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
@@ -179,6 +192,8 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
         <RichTextInput
           blockId={block.id}
           value={block.content}
+          ydoc={ydoc}
+          readOnly={readOnly}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}

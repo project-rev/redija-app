@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { scrollBehavior } from '@/core/motion';
 
-export type AppRoute = 'app' | 'docs' | 'modelos' | 'read';
+export type AppRoute = 'app' | 'docs' | 'modelos' | 'read' | 'open-shared';
 
 export interface ResolvedAppRoute {
   route: AppRoute;
@@ -14,11 +14,14 @@ export interface ResolvedAppRoute {
   modelSlug?: string;
   /** Slug de modelo institucional pendente para criação automática (`/?modelo=<slug>`). */
   pendingModelSlug?: string;
+  /** ID do arquivo no Google Drive para abertura compartilhada (`/abrir?file=<id>`). */
+  sharedFileId?: string;
 }
 
 const VALID_DOCS_PATH_PREFIX = /^\/docs(?:\/([^/]+))?\/?$/i;
 const VALID_READ_PATH_PREFIX = /^\/ler(?:\/([^/]+))?\/?$/i;
 const VALID_MODELS_PATH_PREFIX = /^\/modelos(?:\/([^/]+))?\/?$/i;
+const VALID_OPEN_SHARED_PATH = /^\/abrir\/?$/i;
 const PROJECT_PARAM = 'p';
 const MODEL_PARAM = 'modelo';
 
@@ -28,6 +31,7 @@ export function resolveRouteFromLocation(
   hash: string,
 ): ResolvedAppRoute {
   const cleanHash = hash.replace(/^#/, '').trim();
+  const params = new URLSearchParams(search);
   const readMatch = pathname.match(VALID_READ_PATH_PREFIX);
   if (readMatch) {
     let readFileId: string | undefined;
@@ -41,6 +45,14 @@ export function resolveRouteFromLocation(
     return {
       route: 'read',
       readFileId,
+    };
+  }
+
+  if (VALID_OPEN_SHARED_PATH.test(pathname)) {
+    const sharedFileId = params.get('file')?.trim() || undefined;
+    return {
+      route: 'open-shared',
+      sharedFileId,
     };
   }
 
@@ -63,7 +75,6 @@ export function resolveRouteFromLocation(
     };
   }
 
-  const params = new URLSearchParams(search);
   const viewParam = params.get('view');
   if (params.has('docs') || viewParam === 'docs') {
     return {
@@ -180,6 +191,7 @@ export function useAppRoute() {
     readFileId: locationState.readFileId,
     modelSlug: locationState.modelSlug,
     pendingModelSlug: locationState.pendingModelSlug,
+    sharedFileId: locationState.sharedFileId,
     navigateTo,
     openProjectRoute,
     goHomeRoute,

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import type * as Y from 'yjs';
 import {
   AcademicReference,
   Block,
@@ -13,7 +14,7 @@ import {
   SubImageItem,
 } from '@/types/document';
 import { getReferenceIndexMap } from '@/core/transpiler/abntLinter';
-import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
+import { CollaboratorPresence } from '@/core/collaboration/yjsCollabProvider';
 import {
   calculateProjectImageBytes,
   getBlockImages,
@@ -79,6 +80,12 @@ interface EditorProps {
   isFullWidth?: boolean;
   isCompact?: boolean;
   activeCollaborators?: CollaboratorPresence[];
+  /** Documento Yjs ativo para edição colaborativa em tempo real no mesmo parágrafo. */
+  collabYDoc?: Y.Doc | null;
+  /** Modo somente leitura (convidado com permissão `canEdit === false`). */
+  readOnly?: boolean;
+  /** Callback para duplicar um trabalho somente leitura na conta do usuário. */
+  onMakeCopy?: () => void;
   onOpenReferenceModal?: () => void;
   onChangeBlocks: (blocks: Block[]) => void;
   onChangePresentationSettings?: (settings: {
@@ -111,6 +118,9 @@ export const Editor: React.FC<EditorProps> = ({
   isFullWidth = false,
   isCompact = false,
   activeCollaborators = [],
+  collabYDoc = null,
+  readOnly = false,
+  onMakeCopy,
   onOpenReferenceModal,
   onChangeBlocks,
   onChangePresentationSettings,
@@ -147,12 +157,14 @@ export const Editor: React.FC<EditorProps> = ({
   const sectionNumbers = useMemo(() => computeSectionNumbers(blocks), [blocks]);
 
   const updateBlockContent = (id: string, content: string) => {
+    if (readOnly) return;
     const current = blocks.find((b) => b.id === id);
     if (!current || shouldSkipContentUpdate(current.content, content)) return;
     onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, content } : b)));
   };
 
   const updateBlockMeta = (id: string, meta: NonNullable<Block['meta']>) => {
+    if (readOnly) return;
     const current = blocks.find((b) => b.id === id);
     if (current && JSON.stringify(current.meta) === JSON.stringify({ ...current.meta, ...meta })) {
       return;
@@ -161,6 +173,7 @@ export const Editor: React.FC<EditorProps> = ({
   };
 
   const addBlock = (afterId: string, type: BlockType = 'paragraph') => {
+    if (readOnly) return;
     const newId = crypto.randomUUID();
     const newBlock: Block = {
       id: newId,
@@ -448,6 +461,8 @@ export const Editor: React.FC<EditorProps> = ({
       return (
         <RichTextBlockItems
           block={block}
+          ydoc={collabYDoc}
+          readOnly={readOnly}
           references={references}
           refIndexMap={refIndexMap}
           citationStyle={citationStyle}
@@ -627,6 +642,29 @@ export const Editor: React.FC<EditorProps> = ({
             isFullWidth || isCompact ? 'max-w-5xl' : 'max-w-2xl'
           } space-y-2 sm:space-y-3 pb-28 transition-all duration-200`}
         >
+          {/* Banner de Modo Somente Leitura (RDJ-03.11) */}
+          {readOnly && (
+            <div
+              role="status"
+              data-testid="readonly-banner"
+              className="mb-4 p-3 rounded-xl border border-amber-200 bg-amber-50/90 dark:bg-amber-950/40 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <span>
+                <strong>Modo somente leitura</strong> — você pode visualizar e exportar o PDF deste
+                trabalho, mas não pode editá-lo diretamente.
+              </span>
+              {onMakeCopy && (
+                <button
+                  type="button"
+                  onClick={onMakeCopy}
+                  className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold transition-colors shrink-0"
+                >
+                  Fazer uma cópia editável
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Barra Contextual de Apresentação de Defesa (RDJ-09.2, RDJ-09.3, RDJ-09.4, RDJ-09.5) */}
           {isPresentation && (
             <div className="mb-4 p-3 rounded-xl border border-brand-200 bg-brand-50/60 flex flex-col gap-2.5">
@@ -802,10 +840,10 @@ export const Editor: React.FC<EditorProps> = ({
                 {activeCollab && (
                   <div
                     className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-100 text-brand-800 border border-brand-300 shadow-xs animate-in fade-in zoom-in-95 duration-150"
-                    title={`${activeCollab.user.name} (${activeCollab.user.email}) está editando este bloco`}
+                    title={`${activeCollab.name} (${activeCollab.email}) está editando este bloco`}
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />
-                    <span>{activeCollab.user.name.split(' ')[0]} está aqui</span>
+                    <span>{activeCollab.name.split(' ')[0]} está aqui</span>
                   </div>
                 )}
 

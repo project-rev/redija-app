@@ -369,7 +369,7 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
   },
   {
     id: 'nuvem-colaboracao',
-    label: 'Drive BYOS, P2P & Privacidade',
+    label: 'Drive BYOS, Colaboração CRDT & Privacidade',
     description:
       'Arquitetura Privacy by Design: seus trabalhos não passam por bancos de dados proprietários de terceiros.',
     articles: [
@@ -387,13 +387,14 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
       },
       {
         id: 'colaboracao-p2p',
-        badge: 'Tempo Real',
-        title: 'Colaboração ao Vivo via WebRTC (P2P) & Auto-Merge',
+        badge: 'Colaboração',
+        title: 'Colaboração sem Conflitos (Yjs CRDT) & Compartilhamento no Drive',
         summary:
-          'Edite simultaneamente com orientadores e coautores com indicadores de presença direto no bloco ativo.',
+          'Compartilhe trabalhos como Editor ou Somente Leitura e una edições simultâneas com segurança, inclusive no mesmo parágrafo.',
         bullets: [
-          'Comunicação direta navegador-a-navegador via WebRTC (PeerJS) e BroadcastChannel entre abas locais.',
-          'Mesclagem automática por timestamp de cada bloco (updatedAt) para evitar perda silenciosa de parágrafos.',
+          'Formato .redija v2 baseado em CRDT (Yjs): junta alterações offline ou simultâneas no Google Drive sem sobrescrever parágrafos nem duplicar blocos, mantendo imagens fora do estado CRDT.',
+          'Edição simultânea no mesmo parágrafo via TipTap + Yjs (y-prosemirror) e histórico individual de Desfazer/Refazer (Y.UndoManager): Ctrl+Z desfaz apenas as suas edições.',
+          'Convites diretos pelo Google Drive (/abrir?file=...) com autorização segura via Google Picker sob o escopo mínimo drive.file e suporte opcional a relay WebSocket efêmero em memória.',
         ],
       },
       {
