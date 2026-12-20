@@ -29,10 +29,10 @@ test.describe('RedijaApp: Documentação Integrada (/docs) & Links GitHub', () =
     // Testa filtro de busca rápida
     await page.getByLabel('Buscar na documentação', { exact: true }).fill('NBR 14724');
     await expect(page.getByText('ABNT NBR 14724', { exact: true })).toBeVisible();
-    await expect(page.getByText(/Colaboração ao Vivo via WebRTC/i)).not.toBeVisible();
+    await expect(page.getByText(/Colaboração sem Conflitos \(Yjs CRDT\)/i)).not.toBeVisible();
 
     await page.getByLabel('Limpar busca').click();
-    await expect(page.getByText(/Colaboração ao Vivo via WebRTC/i)).toBeVisible();
+    await expect(page.getByText(/Colaboração sem Conflitos \(Yjs CRDT\)/i)).toBeVisible();
 
     await expect(page.getByText(/localStorage/i)).toBeVisible();
     await expect(page.getByText(/apenas na memória da aba \(RAM\)/i)).not.toBeVisible();

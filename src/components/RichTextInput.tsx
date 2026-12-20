@@ -309,11 +309,16 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     }
   }, [editor, readOnly]);
 
-  // Popula o Y.XmlFragment uma única vez quando o bloco ainda não foi inicializado no Y.Doc
+  // Popula o Y.XmlFragment uma única vez quando o bloco ainda não recebeu conteúdo no Y.Doc
+  // (o ySyncPlugin inicializa fragmentos vazios com um `<p></p>`, então verificamos se o conteúdo está vazio)
+  const seededFragmentRef = useRef<unknown>(null);
   useEffect(() => {
     if (!editor || !collabFragment) return;
+    if (seededFragmentRef.current === collabFragment) return;
+    seededFragmentRef.current = collabFragment;
     const seed = initialValueRef.current;
-    if (collabFragment.length === 0 && seed && seed !== '<p></p>') {
+    const isEditorEmpty = editor.isEmpty || stripHtmlTags(editor.getHTML()).trim() === '';
+    if (isEditorEmpty && seed && seed !== '<p></p>') {
       editor.commands.setContent(seed, { emitUpdate: false });
     }
   }, [editor, collabFragment]);
