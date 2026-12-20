@@ -4,6 +4,7 @@ import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { compileProjectToPdf } from '@/core/typst/projectCompiler';
 import { mergeCollaborativeProjects } from '@/core/collaboration/yjsDocument';
 import {
+  deleteProject,
   getProject,
   listAllProjectsForOwner,
   listProjects,
@@ -36,6 +37,8 @@ import {
 import { JOURNEY_SYNC_DEBOUNCE_MS, syncJourneyWithDrive } from '@/core/journey/journeySync';
 import {
   deleteDriveProject,
+  DriveRequestError,
+  getDriveFileAccessInfo,
   listDriveProjects,
   listTrashedDriveProjectIds,
   loadProjectFromDrive,
@@ -103,6 +106,8 @@ interface UseDriveSyncOrchestratorOptions {
   getValidAccessToken: (interactive?: boolean) => Promise<string | null>;
   /** Chamado quando a sincronização move projetos para dentro/fora da lixeira local. */
   onTrashStateChanged?: () => void | Promise<void>;
+  /** Chamado quando o acesso a um ou mais trabalhos compartilhados foi revogado no Drive. */
+  onSharedAccessRevoked?: (revokedProjects: Array<{ id: string; name: string }>) => void;
 }
 
 export function useDriveSyncOrchestrator({
@@ -116,6 +121,7 @@ export function useDriveSyncOrchestrator({
   login,
   getValidAccessToken,
   onTrashStateChanged,
+  onSharedAccessRevoked,
 }: UseDriveSyncOrchestratorOptions) {
   const [rawDriveSyncStatus, setRawDriveSyncStatus] = useState<'synced' | 'syncing' | 'error'>(
     'synced',
@@ -481,6 +487,33 @@ export function useDriveSyncOrchestrator({
           }
         }
 
+        // Limpa automaticamente do cache local trabalhos compartilhados (`isSharedWithMe: true`)
+        // cujo acesso foi revogado pelo proprietário no Google Drive (confirmado via 403/404).
+        const revokedProjects: Array<{ id: string; name: string }> = [];
+        for (const localProj of currentProjects) {
+          if (!localProj.isSharedWithMe || !localProj.driveFileId) continue;
+          if (
+            activeDriveIds.has(localProj.driveFileId) ||
+            trashedDriveIds?.has(localProj.driveFileId)
+          ) {
+            continue;
+          }
+          try {
+            await getDriveFileAccessInfo(localProj.driveFileId, token);
+          } catch (accessErr) {
+            if (
+              accessErr instanceof DriveRequestError &&
+              (accessErr.status === 403 || accessErr.status === 404)
+            ) {
+              await deleteProject(localProj.id);
+              delete driveFileIdByProjectIdRef.current[localProj.id];
+              delete lastSyncedSignatureRef.current[localProj.id];
+              revokedProjects.push({ id: localProj.id, name: localProj.name });
+              hasNewOrUpdated = true;
+            }
+          }
+        }
+
         if (hasNewOrUpdated) {
           const all = await listProjects(user.email);
           setProjects(all);
@@ -488,6 +521,9 @@ export function useDriveSyncOrchestrator({
           if (activeUpdated && activeUpdated.driveFileId !== project.driveFileId) {
             setProject(activeUpdated);
           }
+        }
+        if (revokedProjects.length > 0) {
+          onSharedAccessRevoked?.(revokedProjects);
         }
         if (hasTrashChanges) {
           await onTrashStateChanged?.();
@@ -507,6 +543,7 @@ export function useDriveSyncOrchestrator({
       setProjects,
       setProject,
       onTrashStateChanged,
+      onSharedAccessRevoked,
     ],
   );
 

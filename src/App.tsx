@@ -293,6 +293,14 @@ export const App: React.FC = () => {
       login,
       getValidAccessToken,
       onTrashStateChanged: reloadProjectLists,
+      onSharedAccessRevoked: (revoked) => {
+        for (const item of revoked) {
+          toast.info(`Seu acesso a "${item.name}" foi revogado pelo proprietário.`);
+        }
+        if (revoked.some((item) => item.id === project.id)) {
+          goHomeRoute({ replace: true });
+        }
+      },
     });
 
   const {
@@ -1179,6 +1187,7 @@ export const App: React.FC = () => {
         onClose={() => setIsShareModalOpen(false)}
         project={project}
         getAccessToken={getValidAccessToken}
+        currentUserName={user?.name}
         currentUserEmail={user?.email}
         onEnsureProjectSavedToDrive={handleEnsureProjectSavedToDrive}
         onPublicLinkChanged={(nextLink) => handleUpdatePublicLink(project.id, nextLink)}

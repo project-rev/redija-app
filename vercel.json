@@ -21,6 +21,30 @@
       "destination": "/index.html"
     },
     {
+      "source": "/abrir",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/abrir/:path*",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/docs",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/docs/:path*",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/modelos",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/modelos/:path*",
+      "destination": "/index.html"
+    },
+    {
       "source": "/((?!api/|assets/|fonts/|.*\\.[a-zA-Z0-9]+$).*)",
       "destination": "/index.html"
     }
