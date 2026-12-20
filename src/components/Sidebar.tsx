@@ -135,7 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside
         aria-label="Estrutura do documento"
         style={isFullBleed ? undefined : { width: `${widthPx}px` }}
-        className={`border-r border-slate-200 bg-white flex flex-col h-full overflow-y-auto min-w-0 ${
+        className={`relative border-r border-slate-200 bg-white flex flex-col h-full overflow-y-auto min-w-0 ${
           isFullBleed ? 'flex-1 w-full' : 'shrink-0'
         }`}
       >
@@ -243,7 +243,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <section
               aria-label="Painel de metas e sequência"
               data-testid="sidebar-goals-streak-panel"
-              className="p-3.5 bg-gradient-to-br from-brand-50/50 to-amber-50/40 space-y-2"
+              className="p-3.5 bg-gradient-to-br from-brand-50/50 to-amber-50/40 dark:from-brand-950/35 dark:to-slate-900/90 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
