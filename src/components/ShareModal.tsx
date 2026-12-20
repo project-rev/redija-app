@@ -407,11 +407,12 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
           )}
 
           {/* ================================================================= */}
-          {/* Seção 1: Link Público de Leitura sem Login (Épico RDJ-08)         */}
+          {/* Seção 1: Link Público de Leitura sem Login (somente proprietário) */}
           {/* ================================================================= */}
+          {(isOwner || activePublicLink) && (
           <section
             aria-labelledby="public-reading-link-heading"
-            className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4 space-y-3"
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-3.5 sm:p-4 space-y-3"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="space-y-0.5">
@@ -600,101 +601,107 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
                   </span>
                 </p>
 
-                {/* Aviso de versão desatualizada (RDJ-08.4 Cenário 2) */}
-                {isOutdated && (
-                  <div
-                    role="status"
-                    className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950"
-                  >
-                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                    <div className="space-y-0.5">
-                      <p className="font-semibold">A versão publicada está desatualizada</p>
-                      <p className="text-amber-800">
-                        O trabalho foi editado após a publicação. Atualize para enviar o novo PDF
-                        mantendo exatamente o mesmo link.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={allowRedijaDownload}
-                    onChange={(e) => setAllowRedijaDownload(e.target.checked)}
-                    disabled={isPublishingLink || isRevokingLink}
-                    className="rounded border-slate-300 text-brand-700 focus:ring-brand-500"
-                  />
-                  <span>Permitir baixar o projeto (.redija)</span>
-                </label>
-
-                {confirmingRevoke ? (
-                  <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2 text-xs text-red-900">
-                    <p className="font-semibold">Revogar este link público de leitura?</p>
-                    <p className="text-red-800">
-                      A permissão pública será removida no seu Google Drive e quem abrir o link verá
-                      &ldquo;Este trabalho não está mais disponível&rdquo;.
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeLink()}
-                        disabled={isRevokingLink}
-                        className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white transition-colors"
+                {/* Controles de gerenciamento do link público — restritos ao proprietário */}
+                {isOwner && (
+                  <>
+                    {/* Aviso de versão desatualizada (RDJ-08.4 Cenário 2) */}
+                    {isOutdated && (
+                      <div
+                        role="status"
+                        className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950"
                       >
-                        {isRevokingLink ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          <p className="font-semibold">A versão publicada está desatualizada</p>
+                          <p className="text-amber-800">
+                            O trabalho foi editado após a publicação. Atualize para enviar o novo
+                            PDF mantendo exatamente o mesmo link.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={allowRedijaDownload}
+                        onChange={(e) => setAllowRedijaDownload(e.target.checked)}
+                        disabled={isPublishingLink || isRevokingLink}
+                        className="rounded border-slate-300 text-brand-700 focus:ring-brand-500"
+                      />
+                      <span>Permitir baixar o projeto (.redija)</span>
+                    </label>
+
+                    {confirmingRevoke ? (
+                      <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2 text-xs text-red-900">
+                        <p className="font-semibold">Revogar este link público de leitura?</p>
+                        <p className="text-red-800">
+                          A permissão pública será removida no seu Google Drive e quem abrir o link
+                          verá &ldquo;Este trabalho não está mais disponível&rdquo;.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeLink()}
+                            disabled={isRevokingLink}
+                            className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white transition-colors"
+                          >
+                            {isRevokingLink ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Ban className="w-3.5 h-3.5" />
+                            )}
+                            <span>{isRevokingLink ? 'Revogando…' : 'Confirmar revogação'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingRevoke(false)}
+                            disabled={isRevokingLink}
+                            className="touch-target px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void handlePublishOrUpdate()}
+                          disabled={isPublishingLink || isRevokingLink}
+                          className={`touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors disabled:opacity-60 ${
+                            isOutdated || hasOptionDiff
+                              ? 'bg-brand-700 hover:bg-brand-800 text-white'
+                              : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {isPublishingLink ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {isPublishingLink ? 'Atualizando…' : 'Atualizar versão publicada'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingRevoke(true)}
+                          disabled={isPublishingLink || isRevokingLink}
+                          className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-red-700 hover:bg-red-50 border border-transparent hover:border-red-200 disabled:opacity-60 transition-colors"
+                        >
                           <Ban className="w-3.5 h-3.5" />
-                        )}
-                        <span>{isRevokingLink ? 'Revogando…' : 'Confirmar revogação'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingRevoke(false)}
-                        disabled={isRevokingLink}
-                        className="touch-target px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors"
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => void handlePublishOrUpdate()}
-                      disabled={isPublishingLink || isRevokingLink}
-                      className={`touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors disabled:opacity-60 ${
-                        isOutdated || hasOptionDiff
-                          ? 'bg-brand-700 hover:bg-brand-800 text-white'
-                          : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {isPublishingLink ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {isPublishingLink ? 'Atualizando…' : 'Atualizar versão publicada'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingRevoke(true)}
-                      disabled={isPublishingLink || isRevokingLink}
-                      className="touch-target inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-red-700 hover:bg-red-50 border border-transparent hover:border-red-200 disabled:opacity-60 transition-colors"
-                    >
-                      <Ban className="w-3.5 h-3.5" />
-                      <span>Revogar link</span>
-                    </button>
-                  </div>
+                          <span>Revogar link</span>
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
           </section>
+          )}
 
           {/* ================================================================= */}
           {/* Seção 2: Convidar Colaboradores (somente proprietário)            */}
@@ -749,47 +756,33 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
             </div>
           )}
 
-          {/* Link direto de abertura para convidados (/abrir?file=<id>) */}
-          {driveFileId && (
-            <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-1.5">
-              <p className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-brand-700" />
-                <span>Link de abertura direta para convidados</span>
-              </p>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  aria-label="Link de abertura direta"
-                  value={buildSharedOpenUrl(driveFileId)}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-600"
-                />
+          {/* Lista de Pessoas com Acesso */}
+          <div className="space-y-2 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-slate-500" />
+                <span>Pessoas com acesso</span>
+              </h3>
+              {driveFileId && collaborators.some((c) => c.role !== 'owner') && (
                 <button
                   type="button"
+                  title="Copia o link direto para abrir no Redija (funciona apenas para os e-mails listados abaixo)"
                   onClick={() => {
                     void navigator.clipboard?.writeText(buildSharedOpenUrl(driveFileId));
                     setCopiedDirectLink(true);
                     setTimeout(() => setCopiedDirectLink(false), 2000);
                   }}
-                  className="px-2.5 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 shrink-0"
+                  className="px-2 py-1 text-xs font-medium rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 shrink-0 transition-colors"
                 >
                   {copiedDirectLink ? (
                     <Check className="w-3.5 h-3.5 text-brand-700" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
-                  <span>{copiedDirectLink ? 'Copiado' : 'Copiar'}</span>
+                  <span>{copiedDirectLink ? 'Link copiado' : 'Copiar link de acesso'}</span>
                 </button>
-              </div>
+              )}
             </div>
-          )}
-
-          {/* Lista de Pessoas com Acesso */}
-          <div className="space-y-2 pt-2 border-t border-slate-100">
-            <h3 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-slate-500" />
-              <span>Pessoas com acesso de edição</span>
-            </h3>
 
             {isLoading ? (
               <div className="py-6 flex flex-col items-center justify-center text-slate-500 text-xs gap-2">
