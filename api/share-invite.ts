@@ -1,5 +1,17 @@
-import type { EmailProvider } from '../src/core/feedback/types';
-import { ResendEmailProvider } from '../src/core/feedback/emailProvider';
+import { Resend } from 'resend';
+
+export interface ShareInviteEmailMessage {
+  from: string;
+  to: string;
+  replyTo?: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+export interface ShareInviteEmailProvider {
+  send(message: ShareInviteEmailMessage): Promise<{ id?: string; error?: string }>;
+}
 
 export interface ShareInvitePayload {
   toEmail: string;
@@ -22,12 +34,28 @@ interface NodeLikeResponse {
   setHeader: (name: string, value: string) => void;
 }
 
-export type EmailProviderFactory = () => EmailProvider | null;
+export type EmailProviderFactory = () => ShareInviteEmailProvider | null;
 
-function defaultResendProviderFactory(): EmailProvider | null {
+function defaultResendProviderFactory(): ShareInviteEmailProvider | null {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return null;
-  return new ResendEmailProvider(apiKey);
+  const resend = new Resend(apiKey);
+  return {
+    async send(message: ShareInviteEmailMessage) {
+      const { data, error } = await resend.emails.send({
+        from: message.from,
+        to: message.to,
+        replyTo: message.replyTo,
+        subject: message.subject,
+        text: message.text,
+        html: message.html,
+      });
+      if (error) {
+        return { error: error.message || 'Erro desconhecido ao enviar e-mail via Resend.' };
+      }
+      return { id: data?.id };
+    },
+  };
 }
 
 function escapeHtml(raw: string): string {
