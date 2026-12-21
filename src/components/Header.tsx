@@ -22,12 +22,11 @@ import {
   Loader2,
   BookOpen,
   PanelLeft,
-  Presentation,
-  LayoutTemplate,
   Compass,
   Flame,
   Target,
   HelpCircle,
+  MoreHorizontal,
 } from 'lucide-react';
 import { type WritingGoalStatus } from '@/core/goals/writingGoals';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
@@ -67,9 +66,6 @@ interface HeaderProps {
   onOpenBugReportModal: () => void;
   onOpenBetaNoticeModal?: () => void;
   onOpenTemplateCustomizer?: () => void;
-  canGenerateDefense?: boolean;
-  onGenerateDefenseSlides?: () => void;
-  onGeneratePosterFromWork?: () => void;
   onOpenReadinessCheck?: () => void;
   readinessScore?: ComplianceScoreResult;
   onOpenWelcomeModal?: () => void;
@@ -136,9 +132,6 @@ export const Header: React.FC<HeaderProps> = ({
   homeSearch,
   onOpenBugReportModal,
   onOpenBetaNoticeModal,
-  canGenerateDefense = false,
-  onGenerateDefenseSlides,
-  onGeneratePosterFromWork,
   onOpenReadinessCheck,
   readinessScore,
   onOpenFullDocs,
@@ -161,29 +154,35 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenJourneyModal,
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
-  const [isDefenseMenuOpen, setIsDefenseMenuOpen] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
-  const defenseMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const userMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const moreMenuButtonRef = useRef<HTMLButtonElement>(null);
   const userMenuId = useId();
-  const defenseMenuId = useId();
+  const moreMenuId = useId();
 
-  // Fecha o menu ao clicar fora ou com Esc (devolvendo o foco ao botão)
+  // Fecha os menus ao clicar fora ou com Esc (devolvendo o foco ao botão)
   useEffect(() => {
-    if (!isUserMenuOpen && !isDefenseMenuOpen) return;
+    if (!isUserMenuOpen && !isMoreMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
         setIsUserMenuOpen(false);
       }
-      if (defenseMenuRef.current && !defenseMenuRef.current.contains(event.target as Node)) {
-        setIsDefenseMenuOpen(false);
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setIsMoreMenuOpen(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setIsUserMenuOpen(false);
-        setIsDefenseMenuOpen(false);
-        userMenuButtonRef.current?.focus();
+        if (isMoreMenuOpen) {
+          setIsMoreMenuOpen(false);
+          moreMenuButtonRef.current?.focus();
+        }
+        if (isUserMenuOpen) {
+          setIsUserMenuOpen(false);
+          userMenuButtonRef.current?.focus();
+        }
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -192,7 +191,7 @@ export const Header: React.FC<HeaderProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isUserMenuOpen, isDefenseMenuOpen]);
+  }, [isUserMenuOpen, isMoreMenuOpen]);
 
   const paneTabs: PaneTab[] = [
     {
@@ -359,6 +358,38 @@ export const Header: React.FC<HeaderProps> = ({
     </button>
   );
 
+  const journeyItem =
+    gamificationEnabled &&
+    onOpenJourneyModal &&
+    (view === 'editor' || hasProject || currentStreak > 0) ? (
+      <button
+        type="button"
+        onClick={() => {
+          setIsUserMenuOpen(false);
+          onOpenJourneyModal();
+        }}
+        data-testid="header-journey-button"
+        className={`${MENU_ITEM} justify-between`}
+      >
+        <span className="flex items-center gap-2">
+          {currentStreak > 0 ? (
+            <Flame className="w-4 h-4 text-amber-500 shrink-0" />
+          ) : (
+            <Compass className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+          )}
+          <span>Minha Jornada</span>
+        </span>
+        {currentStreak > 0 && (
+          <span
+            data-testid="header-streak-counter"
+            className="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+          >
+            {currentStreak}d
+          </span>
+        )}
+      </button>
+    ) : null;
+
   const docsItems = (
     <>
       {onOpenHelpAssistant && (
@@ -368,6 +399,7 @@ export const Header: React.FC<HeaderProps> = ({
             setIsUserMenuOpen(false);
             onOpenHelpAssistant();
           }}
+          data-testid="header-help-assistant-button"
           className={MENU_ITEM}
         >
           <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400" />
@@ -506,194 +538,139 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Menu 1-Clique: Gerar Slides de Defesa / Gerar Pôster A0 (RDJ-09.2 & RDJ-09.7) */}
-          {view === 'editor' &&
-            canGenerateDefense &&
-            (onGenerateDefenseSlides || onGeneratePosterFromWork) && (
-              <div className="relative" ref={defenseMenuRef}>
+          {/* Ações do trabalho aberto — Desktop: apenas Verificar + Compartilhar; Mobile: menu compacto ⋯ */}
+          {view === 'editor' && !isCompact && (
+            <>
+              {/* Verificar antes de entregar (RDJ-05.4) */}
+              {onOpenReadinessCheck && (
                 <button
                   type="button"
-                  onClick={() => setIsDefenseMenuOpen((prev) => !prev)}
-                  className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-brand-300 dark:border-brand-800 bg-brand-50/70 dark:bg-brand-950/40 text-brand-800 dark:text-brand-300 hover:bg-brand-100 dark:hover:bg-brand-900/60 transition-colors"
-                  title="Transformar este trabalho em Slides de Defesa ou Pôster A0 em 1 clique"
-                  aria-label="Gerar slides de defesa ou pôster"
-                  aria-expanded={isDefenseMenuOpen}
-                  aria-controls={defenseMenuId}
+                  onClick={onOpenReadinessCheck}
+                  className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+                  title="Verificar conformidade antes de entregar"
+                  aria-label="Verificar antes de entregar"
                 >
-                  <Presentation className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-                  <span className="hidden 2xl:inline">Defesa &amp; Pôster</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-brand-700 dark:text-brand-400" />
+                  <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                  <span className="hidden lg:inline whitespace-nowrap">
+                    Verificar antes de entregar
+                  </span>
+                  {readinessScore && !readinessScore.isPaused && readinessScore.score !== null && (
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                        readinessScore.band === 'ready'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : readinessScore.band === 'attention'
+                            ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                      }`}
+                    >
+                      {readinessScore.score}
+                    </span>
+                  )}
                 </button>
+              )}
 
-                {isDefenseMenuOpen && (
-                  <div id={defenseMenuId} className={`${menuPanelClass} w-72`}>
-                    <div className="px-3.5 py-2">
-                      <p className="text-xs font-bold uppercase tracking-wider text-fg-muted">
-                        Gerar a partir deste trabalho
-                      </p>
-                    </div>
-                    <div className="py-1">
-                      {onGenerateDefenseSlides && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsDefenseMenuOpen(false);
-                            onGenerateDefenseSlides();
-                          }}
-                          className="w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left hover:bg-surface-sunken transition-colors"
-                        >
-                          <Presentation className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="block text-xs font-semibold text-fg">
-                              Gerar slides de defesa
-                            </span>
-                            <span className="block text-xs text-fg-muted">
-                              Cria apresentação 16:9 com capa, seções, figuras e referências
-                            </span>
-                          </div>
-                        </button>
-                      )}
-                      {onGeneratePosterFromWork && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsDefenseMenuOpen(false);
-                            onGeneratePosterFromWork();
-                          }}
-                          className="w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left hover:bg-surface-sunken transition-colors"
-                        >
-                          <LayoutTemplate className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="block text-xs font-semibold text-fg">
-                              Gerar pôster
-                            </span>
-                            <span className="block text-xs text-fg-muted">
-                              Cria banner científico A0 em 3 colunas com as seções e figuras
-                            </span>
-                          </div>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-          {/* Minha Jornada e Sequência de Dias (RDJ-11) */}
-          {gamificationEnabled &&
-            onOpenJourneyModal &&
-            (view === 'editor' || hasProject || currentStreak > 0) && (
+              {/* Compartilhar */}
               <button
                 type="button"
-                onClick={onOpenJourneyModal}
-                data-testid="header-journey-button"
+                onClick={onOpenShareModal}
                 className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
-                title={
-                  currentStreak > 0
-                    ? `Minha Jornada · Sequência ativa de ${currentStreak} dia(s)`
-                    : 'Abrir Minha Jornada e conquistas'
-                }
-                aria-label="Minha Jornada"
+                title="Compartilhar projeto via e-mail do Google"
+                aria-label="Compartilhar trabalho"
               >
-                {currentStreak > 0 ? (
-                  <span
-                    data-testid="header-streak-counter"
-                    className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-400"
-                  >
-                    <Flame className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span>{currentStreak}d</span>
-                  </span>
-                ) : (
-                  <Compass className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
-                )}
-                <span className="hidden 2xl:inline text-xs font-semibold">Minha Jornada</span>
+                <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                <span className="hidden md:inline">Compartilhar</span>
               </button>
-            )}
-
-          {/* Prazos e Metas (RDJ-06: só no editor) */}
-          {view === 'editor' && onOpenGoalsModal && (
-            <button
-              type="button"
-              onClick={onOpenGoalsModal}
-              className={`touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border transition-colors ${
-                goalStatus?.state === 'today_reached' || goalStatus?.state === 'total_reached'
-                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60'
-                  : goalStatus?.state === 'deadline_passed'
-                    ? 'border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300 hover:bg-amber-100/80'
-                    : 'border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken'
-              }`}
-              title={goalStatus?.statusMessage ?? 'Abrir painel de prazos e metas de escrita'}
-              aria-label="Abrir painel de prazos e metas"
-            >
-              <Target className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
-              <span className="hidden md:inline whitespace-nowrap">
-                {goalStatus?.state === 'today_reached'
-                  ? 'Meta concluída'
-                  : goalStatus?.state === 'total_reached'
-                    ? 'Meta total atingida'
-                    : goalStatus?.state === 'deadline_passed'
-                      ? 'Prazo encerrado'
-                      : goalStatus?.state === 'in_progress' && goalStatus.dailyTarget
-                        ? `${Math.max(0, goalStatus.todayNetWords).toLocaleString('pt-BR')}/${goalStatus.dailyTarget.toLocaleString('pt-BR')}`
-                        : 'Metas'}
-              </span>
-            </button>
+            </>
           )}
 
-          {/* Verificar antes de entregar (RDJ-05.4) */}
-          {view === 'editor' && onOpenReadinessCheck && (
-            <button
-              type="button"
-              onClick={onOpenReadinessCheck}
-              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
-              title="Verificar conformidade antes de entregar"
-              aria-label="Verificar antes de entregar"
-            >
-              <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-              <span className="hidden 2xl:inline">Verificar antes de entregar</span>
-              {readinessScore && !readinessScore.isPaused && readinessScore.score !== null && (
-                <span
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
-                    readinessScore.band === 'ready'
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : readinessScore.band === 'attention'
-                        ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
-                        : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
-                  }`}
-                >
-                  {readinessScore.score}
-                </span>
+          {view === 'editor' && isCompact && (
+            <div className="relative" ref={moreMenuRef}>
+              <button
+                ref={moreMenuButtonRef}
+                type="button"
+                onClick={() => setIsMoreMenuOpen((prev) => !prev)}
+                className="touch-target flex items-center justify-center p-1.5 rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+                title="Mais ações do trabalho"
+                aria-label="Mais ações do trabalho"
+                aria-expanded={isMoreMenuOpen}
+                aria-controls={moreMenuId}
+                data-testid="header-mobile-more-button"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+
+              {isMoreMenuOpen && (
+                <div id={moreMenuId} className={`${menuPanelClass} w-64`}>
+                  <div className="py-1">
+                    {onOpenReadinessCheck && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          onOpenReadinessCheck();
+                        }}
+                        className={`${MENU_ITEM} justify-between`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                          <span>Verificar antes de entregar</span>
+                        </span>
+                        {readinessScore &&
+                          !readinessScore.isPaused &&
+                          readinessScore.score !== null && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                                readinessScore.band === 'ready'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : readinessScore.band === 'attention'
+                                    ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                              }`}
+                            >
+                              {readinessScore.score}
+                            </span>
+                          )}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        onOpenShareModal();
+                      }}
+                      className={MENU_ITEM}
+                    >
+                      <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                      <span>Compartilhar trabalho</span>
+                    </button>
+
+                    {onOpenGoalsModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          onOpenGoalsModal();
+                        }}
+                        className={`${MENU_ITEM} justify-between`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Target className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                          <span>Prazos &amp; Metas</span>
+                        </span>
+                        {goalStatus?.state === 'in_progress' && goalStatus.dailyTarget && (
+                          <span className="text-xs font-mono text-fg-muted">
+                            {Math.max(0, goalStatus.todayNetWords).toLocaleString('pt-BR')}/
+                            {goalStatus.dailyTarget.toLocaleString('pt-BR')}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
-            </button>
-          )}
-
-          {/* Assistente de Ajuda RAG (RDJ-14) */}
-          {onOpenHelpAssistant && (
-            <button
-              type="button"
-              onClick={onOpenHelpAssistant}
-              data-testid="header-help-assistant-button"
-              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
-              title="Tirar dúvidas sobre como usar o Redija (funciona offline)"
-              aria-label="Abrir Assistente de Ajuda"
-            >
-              <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
-              <span className="hidden 2xl:inline text-xs font-semibold">Ajuda</span>
-            </button>
-          )}
-
-          {/* Compartilhar (ação do trabalho aberto: só no editor) */}
-          {view === 'editor' && (
-            <button
-              type="button"
-              onClick={onOpenShareModal}
-              className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
-              title="Compartilhar projeto via e-mail do Google"
-              aria-label="Compartilhar trabalho"
-            >
-              <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-              <span className="hidden md:inline">Compartilhar</span>
-            </button>
+            </div>
           )}
 
           {/* Perfil do Usuário / Login (o menu também traz Ajuda: documentação e relatar problema) */}
@@ -731,6 +708,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
 
                   <div className="py-1">
+                    {journeyItem}
                     {appearanceItem}
                     <button
                       type="button"
@@ -839,7 +817,8 @@ export const Header: React.FC<HeaderProps> = ({
                           <span>Conectar conta Google</span>
                         </button>
                       )}
-                      {appearanceItem}
+                      {journeyItem}
+                    {appearanceItem}
                       <button
                         type="button"
                         onClick={() => {

@@ -9,7 +9,14 @@ async function enterGuestHome(page: import('@playwright/test').Page) {
   if (await guestBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
     await guestBtn.click();
   }
-  await expect(page.getByTestId('header-help-assistant-button')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Menu do perfil local' })).toBeVisible({
+    timeout: 10_000,
+  });
+}
+
+async function openHelpAssistant(page: import('@playwright/test').Page) {
+  await page.getByRole('button', { name: 'Menu do perfil local' }).click();
+  await page.getByTestId('header-help-assistant-button').click();
 }
 
 test.describe('Épico 14 — Assistente de Ajuda sobre o Redija (RAG 100% no Navegador)', () => {
@@ -18,7 +25,7 @@ test.describe('Épico 14 — Assistente de Ajuda sobre o Redija (RAG 100% no Nav
   }) => {
     await enterGuestHome(page);
 
-    await page.getByTestId('header-help-assistant-button').click();
+    await openHelpAssistant(page);
     const modal = page.getByTestId('help-assistant-modal');
     await expect(modal).toBeVisible();
     await expect(modal.getByTestId('help-assistant-mode-badge')).toContainText('Busca local');
@@ -49,7 +56,7 @@ test.describe('Épico 14 — Assistente de Ajuda sobre o Redija (RAG 100% no Nav
     await context.setOffline(true);
     await page.evaluate(() => window.dispatchEvent(new Event('offline')));
 
-    await page.getByTestId('header-help-assistant-button').click();
+    await openHelpAssistant(page);
     const modal = page.getByTestId('help-assistant-modal');
     await expect(modal).toBeVisible();
     await expect(modal.getByText('Offline', { exact: true })).toBeVisible();
@@ -99,7 +106,7 @@ test.describe('Épico 14 — Assistente de Ajuda sobre o Redija (RAG 100% no Nav
     await page.getByRole('button', { name: /Fechar/i }).first().click();
 
     // Abre o Assistente de Ajuda e envia uma pergunta
-    await page.getByTestId('header-help-assistant-button').click();
+    await openHelpAssistant(page);
     const modal = page.getByTestId('help-assistant-modal');
     await expect(modal.getByTestId('help-assistant-mode-badge')).toContainText('IA · Gemini');
 

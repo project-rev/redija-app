@@ -156,13 +156,15 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           {onGenerateDefenseSlides && (
             <button type="button" onClick={run(onGenerateDefenseSlides)} className={MENU_ITEM}>
               <Presentation className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-              <span>Gerar slides de defesa</span>
+              <span>
+                {project.formats?.defense ? 'Abrir slides de defesa' : 'Gerar slides de defesa'}
+              </span>
             </button>
           )}
           {onGeneratePosterFromWork && (
             <button type="button" onClick={run(onGeneratePosterFromWork)} className={MENU_ITEM}>
               <LayoutTemplate className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-              <span>Gerar pôster A0</span>
+              <span>{project.formats?.poster ? 'Abrir pôster A0' : 'Gerar pôster A0'}</span>
             </button>
           )}
           <div className="my-1 border-t border-line" />

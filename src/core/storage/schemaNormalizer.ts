@@ -39,6 +39,8 @@ import {
   DailyWritingLogEntry,
   DailyTargetLock,
   WritingReminderConfig,
+  ProjectFormat,
+  ProjectFormatsMap,
 } from '@/types/document';
 import { VALID_FONT_FAMILY_IDS, sanitizeCustomFontFamily } from '@/core/typst/fontCatalog';
 
@@ -866,6 +868,49 @@ export function normalizeProject(raw: unknown): DocumentProject {
     };
   }
 
+  // Formato ativo e variantes vinculadas (Defesa e Pôster no mesmo projeto)
+  const validFormats: ProjectFormat[] = ['work', 'defense', 'poster'];
+  const activeFormat: ProjectFormat | undefined =
+    typeof data.activeFormat === 'string' &&
+    validFormats.includes(data.activeFormat as ProjectFormat)
+      ? (data.activeFormat as ProjectFormat)
+      : undefined;
+
+  let formats: ProjectFormatsMap | undefined;
+  if (data.formats && typeof data.formats === 'object') {
+    const rawFormats = data.formats as Record<string, unknown>;
+    const normalizedFormats: ProjectFormatsMap = {};
+
+    for (const key of ['defense', 'poster'] as const) {
+      const rawVariant = rawFormats[key];
+      if (!rawVariant || typeof rawVariant !== 'object') continue;
+      const rv = rawVariant as Record<string, unknown>;
+      if (!Array.isArray(rv.blocks)) continue;
+      const tempNorm = normalizeProject({
+        id: 'variant-norm',
+        name: 'variant-norm',
+        templateType: key === 'defense' ? 'presentation' : 'poster',
+        metadata: {},
+        blocks: rv.blocks,
+        templateConfig: rv.templateConfig,
+        references: [],
+      });
+      normalizedFormats[key] = {
+        blocks: tempNorm.blocks,
+        ...(rv.templateConfig && typeof rv.templateConfig === 'object'
+          ? { templateConfig: tempNorm.templateConfig }
+          : {}),
+        ...(typeof rv.updatedAt === 'string' && !Number.isNaN(new Date(rv.updatedAt).getTime())
+          ? { updatedAt: rv.updatedAt }
+          : {}),
+      };
+    }
+
+    if (normalizedFormats.defense || normalizedFormats.poster) {
+      formats = normalizedFormats;
+    }
+  }
+
   return {
     id,
     name,
@@ -879,6 +924,8 @@ export function normalizeProject(raw: unknown): DocumentProject {
     metadata,
     blocks,
     references,
+    ...(activeFormat ? { activeFormat } : {}),
+    ...(formats ? { formats } : {}),
     updatedAt,
     deletedAt,
     ...(data.driveTrashSync === 'pending-trash' ||

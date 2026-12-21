@@ -49,7 +49,13 @@ import {
   getTemplateCapabilities,
   type ContextualGuideMode,
 } from '@/core/templates/templateCapabilities';
-import { canGenerateDefenseFromProject } from '@/core/transpiler/slideGenerator';
+import {
+  getActiveFormat,
+  getEffectiveProject,
+  getExportProjectForFormat,
+  hasFormatVariant,
+  supportsUnifiedFormats,
+} from '@/core/formats/projectFormats';
 import { runDocumentLinter } from '@/core/transpiler/linters';
 import {
   buildReadinessReport,
@@ -255,6 +261,8 @@ export const App: React.FC = () => {
     handleCreateInstitutionalProject,
     handleRenameProject,
     handleDuplicateProject,
+    handleSwitchFormat,
+    handleEnsureFormatVariant,
     handleGenerateDefenseSlides,
     handleGeneratePosterFromWork,
     handleUpdatePublicLink,
@@ -280,6 +288,13 @@ export const App: React.FC = () => {
     onReferenceUpdated: clearEditingReference,
     getDriveAccessToken: isAuthenticated && user ? getValidAccessToken : null,
   });
+
+  const unifiedFormatsEnabled = useMemo(() => supportsUnifiedFormats(project), [project]);
+  const activeFormat = useMemo(() => getActiveFormat(project), [project]);
+  const hasDefenseVariant = useMemo(() => hasFormatVariant(project, 'defense'), [project]);
+  const hasPosterVariant = useMemo(() => hasFormatVariant(project, 'poster'), [project]);
+  const effectiveProject = useMemo(() => getEffectiveProject(project), [project]);
+  const exportProject = useMemo(() => getExportProjectForFormat(project), [project]);
 
   const { driveSyncStatus, isSyncingDrive, handleSyncFromDrive, handleEnsureProjectSavedToDrive } =
     useDriveSyncOrchestrator({
@@ -334,10 +349,10 @@ export const App: React.FC = () => {
     handleExportProjectZip,
     handleExportTypst,
   } = useDocumentExport({
-    project,
+    project: exportProject,
     isAuthenticated,
     getValidAccessToken,
-    onPdfExported: (exportedProj) => void handleRecordPdfExport(exportedProj),
+    onPdfExported: () => void handleRecordPdfExport(project),
   });
 
   // Prazos e metas de escrita (RDJ-06)
@@ -354,12 +369,13 @@ export const App: React.FC = () => {
 
   const handleCompiledPagesChange = useCallback(
     (totalCompiledPages: number) => {
+      if (activeFormat !== 'work') return;
       const textualPages = estimateTextualPages(totalCompiledPages, project);
       if (textualPages !== undefined) {
         handleUpdateCompiledTextualPages(textualPages);
       }
     },
-    [project, handleUpdateCompiledTextualPages],
+    [activeFormat, project, handleUpdateCompiledTextualPages],
   );
 
   useWritingGoalReminder({
@@ -523,20 +539,49 @@ export const App: React.FC = () => {
 
   const handleGenerateSlidesAndOpen = useCallback(
     async (sourceProj: DocumentProject = project) => {
-      const created = await handleGenerateDefenseSlides(sourceProj);
-      openProjectRoute(created.id);
-      toast.success(`Slides de defesa gerados: "${created.name}".`);
+      const hadDefense = hasFormatVariant(sourceProj, 'defense');
+      const updated = await handleGenerateDefenseSlides(sourceProj);
+      openProjectRoute(updated.id);
+      toast.success(
+        hadDefense
+          ? `Slides de defesa abertos em "${updated.name}".`
+          : `Slides de defesa gerados em "${updated.name}".`,
+      );
     },
     [project, handleGenerateDefenseSlides, openProjectRoute],
   );
 
   const handleGeneratePosterAndOpen = useCallback(
     async (sourceProj: DocumentProject = project) => {
-      const created = await handleGeneratePosterFromWork(sourceProj);
-      openProjectRoute(created.id);
-      toast.success(`Pôster A0 gerado: "${created.name}".`);
+      const hadPoster = hasFormatVariant(sourceProj, 'poster');
+      const updated = await handleGeneratePosterFromWork(sourceProj);
+      openProjectRoute(updated.id);
+      toast.success(
+        hadPoster
+          ? `Pôster A0 aberto em "${updated.name}".`
+          : `Pôster A0 gerado em "${updated.name}".`,
+      );
     },
     [project, handleGeneratePosterFromWork, openProjectRoute],
+  );
+
+  const handleGenerateFormatVariantFromEditor = useCallback(
+    async (
+      format: 'defense' | 'poster',
+      mode: 'from_work' | 'blank',
+      options?: { overwrite?: boolean },
+    ) => {
+      await handleEnsureFormatVariant(format, mode, project, options);
+      const label = format === 'defense' ? 'Slides de defesa' : 'Pôster A0';
+      if (options?.overwrite) {
+        toast.success(`${label} atualizados a partir do Trabalho.`);
+      } else if (mode === 'blank') {
+        toast.success(`${label} em branco criados neste projeto.`);
+      } else {
+        toast.success(`${label} gerados a partir do Trabalho.`);
+      }
+    },
+    [project, handleEnsureFormatVariant],
   );
 
   const handleChangePresentationSettings = useCallback(
@@ -545,7 +590,7 @@ export const App: React.FC = () => {
       presentationAspectRatio?: PresentationAspectRatio;
     }) => {
       const nextConfig = {
-        ...(project.templateConfig ?? DEFAULT_TEMPLATE_CONFIG),
+        ...(effectiveProject.templateConfig ?? DEFAULT_TEMPLATE_CONFIG),
         ...settings,
       };
       handleApplyTemplateCustomizer({
@@ -554,10 +599,9 @@ export const App: React.FC = () => {
         selectedTemplateType: 'presentation',
       });
     },
-    [project.templateConfig, project.metadata, handleApplyTemplateCustomizer],
+    [effectiveProject.templateConfig, project.metadata, handleApplyTemplateCustomizer],
   );
 
-  const canGenerateDefense = canGenerateDefenseFromProject(project);
   const sourceProjectId =
     project.sourceProjectId ||
     project.generatedFrom?.id ||
@@ -609,10 +653,10 @@ export const App: React.FC = () => {
   );
 
   const readinessReport = useMemo(() => {
-    const caps = getTemplateCapabilities(project);
-    const lint = runDocumentLinter(project, caps);
-    return buildReadinessReport(project, caps, lint);
-  }, [project]);
+    const caps = getTemplateCapabilities(effectiveProject);
+    const lint = runDocumentLinter(effectiveProject, caps);
+    return buildReadinessReport(effectiveProject, caps, lint);
+  }, [effectiveProject]);
 
   const handleNavigateToChecklistTarget = useCallback(
     (target: ChecklistNavigationTarget) => {
@@ -798,9 +842,6 @@ export const App: React.FC = () => {
         view={isEditorView ? 'editor' : 'home'}
         onGoHome={goHome}
         onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
-        canGenerateDefense={canGenerateDefense}
-        onGenerateDefenseSlides={() => void handleGenerateSlidesAndOpen(project)}
-        onGeneratePosterFromWork={() => void handleGeneratePosterAndOpen(project)}
         onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
         readinessScore={readinessReport.scoreResult}
         onOpenBugReportModal={() => setIsBugReportOpen(true)}
@@ -902,7 +943,7 @@ export const App: React.FC = () => {
               fallbackMessage="Ocorreu um erro ao renderizar os metadados ou referências. Seus dados continuam salvos no navegador."
             >
               <Sidebar
-                project={project}
+                project={effectiveProject}
                 metadata={project.metadata}
                 onChangeMetadata={handleMetadataChange}
                 onChangeSidebarConfig={handleChangeSidebarConfig}
@@ -926,12 +967,6 @@ export const App: React.FC = () => {
                 onUpdateReference={handleUpdateReference}
                 onRemoveReference={handleRemoveReference}
                 onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
-                onGenerateDefenseSlides={
-                  canGenerateDefense ? () => void handleGenerateSlidesAndOpen(project) : undefined
-                }
-                onGeneratePosterFromWork={
-                  canGenerateDefense ? () => void handleGeneratePosterAndOpen(project) : undefined
-                }
                 onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
                 onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
                 readinessReport={readinessReport}
@@ -1001,23 +1036,32 @@ export const App: React.FC = () => {
               fallbackMessage="O editor visual encontrou uma falha temporária. Seus parágrafos e citações continuam preservados com segurança."
             >
               <Editor
-                blocks={project.blocks}
+                blocks={effectiveProject.blocks}
                 metadata={project.metadata}
                 references={project.references}
-                templateType={project.templateType}
-                presentationTheme={project.templateConfig?.presentationTheme}
-                presentationAspectRatio={project.templateConfig?.presentationAspectRatio}
-                sourceProject={sourceProject}
-                sourceProjectName={sourceProjectName}
-                citationStyle={
-                  project.templateConfig?.citationStyle ?? DEFAULT_TEMPLATE_CONFIG.citationStyle
+                templateType={effectiveProject.templateType}
+                presentationTheme={effectiveProject.templateConfig?.presentationTheme}
+                presentationAspectRatio={effectiveProject.templateConfig?.presentationAspectRatio}
+                sourceProject={activeFormat !== 'work' ? project : sourceProject}
+                sourceProjectName={activeFormat !== 'work' ? project.name : sourceProjectName}
+                supportsUnifiedFormats={unifiedFormatsEnabled}
+                activeFormat={activeFormat}
+                hasDefenseVariant={hasDefenseVariant}
+                hasPosterVariant={hasPosterVariant}
+                onSwitchFormat={handleSwitchFormat}
+                onGenerateFormatVariant={(format, mode, options) =>
+                  void handleGenerateFormatVariantFromEditor(format, mode, options)
                 }
-                citationFormat={project.templateConfig?.citationFormat}
-                referenceOrdering={project.templateConfig?.referenceOrdering}
+                citationStyle={
+                  effectiveProject.templateConfig?.citationStyle ??
+                  DEFAULT_TEMPLATE_CONFIG.citationStyle
+                }
+                citationFormat={effectiveProject.templateConfig?.citationFormat}
+                referenceOrdering={effectiveProject.templateConfig?.referenceOrdering}
                 isFullWidth={isCompact || (!showSidebar && !showPreview)}
                 isCompact={isCompact}
                 activeCollaborators={activeCollaborators}
-                collabYDoc={activeYDoc}
+                collabYDoc={activeFormat === 'work' ? activeYDoc : null}
                 readOnly={isReadOnly}
                 onMakeCopy={() => {
                   void handleDuplicateProject(project.id).then((duplicated) => {
@@ -1077,7 +1121,7 @@ export const App: React.FC = () => {
               fallbackMessage="Ocorreu um erro no módulo de pré-visualização. O documento continua são e salvo e pode ser baixado normalmente."
             >
               <PdfPreview
-                project={project}
+                project={effectiveProject}
                 showCode={showCode}
                 onToggleCode={() => setShowCode(!showCode)}
                 onDownloadPdf={handleDownloadPdf}
@@ -1252,10 +1296,10 @@ export const App: React.FC = () => {
       <TemplateCustomizerModal
         isOpen={isCustomizerOpen}
         onClose={() => setIsCustomizerOpen(false)}
-        config={project.templateConfig ?? DEFAULT_TEMPLATE_CONFIG}
+        config={effectiveProject.templateConfig ?? DEFAULT_TEMPLATE_CONFIG}
         metadata={project.metadata}
-        templateType={project.templateType}
-        blocks={project.blocks}
+        templateType={effectiveProject.templateType}
+        blocks={effectiveProject.blocks}
         onApply={handleApplyTemplateCustomizer}
       />
 
