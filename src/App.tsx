@@ -122,7 +122,7 @@ export const App: React.FC = () => {
   const [isBackupNoticeVisible, setIsBackupNoticeVisible] = useState<boolean>(
     () => !isBackupNoticeDismissed(),
   );
-  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [shareTargetId, setShareTargetId] = useState<string | null>(null);
   const [isGoalsModalOpen, setIsGoalsModalOpen] = useState(false);
   const [isAccountSettingsOpen, setIsAccountSettingsOpen] = useState(false);
 
@@ -860,7 +860,7 @@ export const App: React.FC = () => {
         onLogout={handleLogout}
         isGuestMode={isGuestMode}
         onExitGuestMode={handleExitGuestMode}
-        onOpenShareModal={() => setIsShareModalOpen(true)}
+        onOpenShareModal={() => setShareTargetId(project.id)}
         onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
         goalStatus={goalStatus}
         onOpenAccountSettings={() => setIsAccountSettingsOpen(true)}
@@ -884,7 +884,6 @@ export const App: React.FC = () => {
           onCreateFromInstitutional={(slug, name) =>
             void createAndOpenInstitutionalProject(slug, name)
           }
-          onOpenModelsCatalog={() => navigateToModels()}
           customTemplates={customTemplates.templates}
           onAddCustomTemplate={customTemplates.add}
           onRemoveCustomTemplate={(template) => {
@@ -896,6 +895,7 @@ export const App: React.FC = () => {
           onCreateFromCustom={createFromCustomTemplate}
           onImport={openImportPicker}
           onOpen={openProject}
+          onShare={(p) => setShareTargetId(p.id)}
           onDownloadPdf={(p) => void handleDownloadFromHome(p)}
           onDuplicate={(p) => void handleDuplicateFromHome(p)}
           onGenerateDefenseSlides={(p) => void handleGenerateSlidesAndOpen(p)}
@@ -1218,17 +1218,40 @@ export const App: React.FC = () => {
       />
 
       <ShareModal
-        isOpen={isShareModalOpen}
-        onClose={() => setIsShareModalOpen(false)}
-        project={project}
+        isOpen={Boolean(shareTargetId)}
+        onClose={() => setShareTargetId(null)}
+        project={
+          (shareTargetId
+            ? (projects.find((p) => p.id === shareTargetId) ??
+              (project.id === shareTargetId ? project : null))
+            : null) ?? project
+        }
         getAccessToken={getValidAccessToken}
         currentUserName={user?.name}
         currentUserEmail={user?.email}
-        onEnsureProjectSavedToDrive={handleEnsureProjectSavedToDrive}
-        onPublicLinkChanged={(nextLink) => handleUpdatePublicLink(project.id, nextLink)}
+        onEnsureProjectSavedToDrive={() => {
+          const target =
+            (shareTargetId
+              ? (projects.find((p) => p.id === shareTargetId) ??
+                (project.id === shareTargetId ? project : null))
+              : null) ?? project;
+          return handleEnsureProjectSavedToDrive(target);
+        }}
+        onPublicLinkChanged={(nextLink) =>
+          handleUpdatePublicLink(shareTargetId ?? project.id, nextLink)
+        }
         onHasCollaboratorsChanged={(hasCollaborators) => {
+          const targetId = shareTargetId ?? project.id;
+          setProjects((prevList) =>
+            prevList.map((item) => {
+              if (item.id !== targetId || item.hasCollaborators === hasCollaborators) return item;
+              const next = { ...item, hasCollaborators };
+              void saveProject(next, false);
+              return next;
+            }),
+          );
           setProject((prev) => {
-            if (prev.hasCollaborators === hasCollaborators) return prev;
+            if (prev.id !== targetId || prev.hasCollaborators === hasCollaborators) return prev;
             const next = { ...prev, hasCollaborators };
             void saveProject(next, false);
             return next;

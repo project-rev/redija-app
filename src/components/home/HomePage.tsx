@@ -72,7 +72,6 @@ export interface HomePageProps extends ProjectCardActions {
   onSyncFromDrive?: () => void;
   onQuickCreate: (templateType: ProjectTemplateType, name?: string) => void;
   onCreateFromInstitutional: (slug: string, name?: string) => void;
-  onOpenModelsCatalog?: () => void;
   customTemplates: CustomTemplate[];
   onAddCustomTemplate: (input: { name: string; packageId: string }) => CustomTemplate;
   onRemoveCustomTemplate: (template: CustomTemplate) => void;
@@ -98,7 +97,6 @@ export const HomePage: React.FC<HomePageProps> = ({
   onSyncFromDrive,
   onQuickCreate,
   onCreateFromInstitutional,
-  onOpenModelsCatalog,
   customTemplates,
   onAddCustomTemplate,
   onRemoveCustomTemplate,
@@ -359,15 +357,6 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <Globe className="w-4 h-4" />
                   Buscar novos modelos
                 </button>
-                {onOpenModelsCatalog && (
-                  <button
-                    type="button"
-                    onClick={onOpenModelsCatalog}
-                    className="inline-flex items-center gap-1.5 font-medium text-brand-700 dark:text-brand-400 hover:underline"
-                  >
-                    Catálogo por instituição
-                  </button>
-                )}
               </div>
             </section>
           </section>
