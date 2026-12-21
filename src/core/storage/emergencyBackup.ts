@@ -1,6 +1,6 @@
 // =====================================================================
 // RedijaApp: Sistema de Backup Local de Emergência (Runtime Shield)
-// Salva snapshots instantâneos na memória do navegador antes de
+// Salva snapshots instantâneos leves no navegador antes de
 // operações de risco (sincronização com nuvem, importação, migração).
 // =====================================================================
 
@@ -8,7 +8,10 @@ import { DocumentProject } from '@/types/document';
 
 const EMERGENCY_PREFIX = 'redija:emergency_backup:';
 const EMERGENCY_INDEX_KEY = 'redija:emergency_backups_index';
-const MAX_SNAPSHOTS_PER_PROJECT = 5;
+const MAX_SNAPSHOTS_PER_PROJECT = 1;
+const MAX_TOTAL_SNAPSHOTS = 3;
+/** Limite máximo por snapshot (~200 KB) para nunca esgotar a cota de ~5 MB do localStorage. */
+const MAX_SNAPSHOT_CHARS = 200_000;
 
 export interface EmergencySnapshot {
   id: string;
@@ -19,7 +22,54 @@ export interface EmergencySnapshot {
 }
 
 /**
- * Cria um snapshot de emergência do projeto no localStorage.
+ * Remove TODAS as chaves de backup de emergência do localStorage (inclusive órfãs fora do índice).
+ * Usado para recuperar espaço caso o localStorage esteja próximo do limite (ex.: antes de salvar sessão).
+ */
+export function purgeAllEmergencySnapshots(): number {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return 0;
+  }
+
+  let removed = 0;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(EMERGENCY_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+      removed++;
+    }
+    localStorage.removeItem(EMERGENCY_INDEX_KEY);
+  } catch {
+    // Fallback para mocks de localStorage que não implementam .length/.key()
+    try {
+      const rawIndex = localStorage.getItem(EMERGENCY_INDEX_KEY);
+      if (rawIndex) {
+        const index: unknown = JSON.parse(rawIndex);
+        if (Array.isArray(index)) {
+          for (const key of index) {
+            if (typeof key === 'string') {
+              localStorage.removeItem(key);
+              removed++;
+            }
+          }
+        }
+      }
+      localStorage.removeItem(EMERGENCY_INDEX_KEY);
+    } catch {
+      // Ignora erros ao limpar
+    }
+  }
+  return removed;
+}
+
+/**
+ * Cria um snapshot de emergência leve do projeto no localStorage.
+ * Ignora snapshots grandes (> 200 KB) para nunca comprometer credenciais ou preferências no localStorage.
  */
 export function saveEmergencySnapshot(project: DocumentProject): EmergencySnapshot | null {
   if (typeof window === 'undefined' || !window.localStorage) {
@@ -28,18 +78,24 @@ export function saveEmergencySnapshot(project: DocumentProject): EmergencySnapsh
 
   try {
     const snapshotId = `${project.id}_${Date.now()}`;
+    const clonedProject = structuredClone(project);
+    // Remove o binário CRDT Yjs do snapshot de emergência (já persistido no IndexedDB)
+    delete clonedProject.yjsStateBase64;
+
     const snapshot: EmergencySnapshot = {
       id: snapshotId,
       projectId: project.id,
       projectName: project.name,
       timestamp: new Date().toISOString(),
-      project: structuredClone(project),
+      project: clonedProject,
     };
 
-    const storageKey = `${EMERGENCY_PREFIX}${snapshotId}`;
-    localStorage.setItem(storageKey, JSON.stringify(snapshot));
+    const serialized = JSON.stringify(snapshot);
+    if (serialized.length > MAX_SNAPSHOT_CHARS) {
+      return null;
+    }
 
-    // Atualiza o índice de snapshots
+    // Lê o índice atual e remove snapshots anteriores deste projeto antes de gravar o novo
     let index: string[] = [];
     try {
       const raw = localStorage.getItem(EMERGENCY_INDEX_KEY);
@@ -47,21 +103,39 @@ export function saveEmergencySnapshot(project: DocumentProject): EmergencySnapsh
     } catch {
       index = [];
     }
-
     if (!Array.isArray(index)) index = [];
-    index.unshift(storageKey);
 
-    // Limita número de snapshots mantidos
-    const projectSnapshots = index.filter((k) => k.startsWith(`${EMERGENCY_PREFIX}${project.id}_`));
-    if (projectSnapshots.length > MAX_SNAPSHOTS_PER_PROJECT) {
-      const toRemove = projectSnapshots.slice(MAX_SNAPSHOTS_PER_PROJECT);
+    const storageKey = `${EMERGENCY_PREFIX}${snapshotId}`;
+    const existingForProject = index.filter((k) =>
+      k.startsWith(`${EMERGENCY_PREFIX}${project.id}_`),
+    );
+    if (existingForProject.length >= MAX_SNAPSHOTS_PER_PROJECT) {
+      const toRemove = existingForProject.slice(MAX_SNAPSHOTS_PER_PROJECT - 1);
       for (const key of toRemove) {
         localStorage.removeItem(key);
         index = index.filter((k) => k !== key);
       }
     }
 
-    localStorage.setItem(EMERGENCY_INDEX_KEY, JSON.stringify(index.slice(0, 30)));
+    // Remove excedentes globais ANTES de gravar para liberar espaço no localStorage
+    while (index.length >= MAX_TOTAL_SNAPSHOTS) {
+      const oldestKey = index.pop();
+      if (oldestKey) {
+        localStorage.removeItem(oldestKey);
+      }
+    }
+
+    try {
+      localStorage.setItem(storageKey, serialized);
+    } catch {
+      // Se ainda falhou por cota cheia, limpa backups antigos e tenta uma única vez
+      purgeAllEmergencySnapshots();
+      index = [];
+      localStorage.setItem(storageKey, serialized);
+    }
+
+    index.unshift(storageKey);
+    localStorage.setItem(EMERGENCY_INDEX_KEY, JSON.stringify(index.slice(0, MAX_TOTAL_SNAPSHOTS)));
     return snapshot;
   } catch (err) {
     console.warn('Não foi possível gravar snapshot de emergência no localStorage:', err);
@@ -119,7 +193,11 @@ export function clearEmergencySnapshots(projectId: string): void {
         remaining.push(key);
       }
     }
-    localStorage.setItem(EMERGENCY_INDEX_KEY, JSON.stringify(remaining));
+    if (remaining.length === 0) {
+      localStorage.removeItem(EMERGENCY_INDEX_KEY);
+    } else {
+      localStorage.setItem(EMERGENCY_INDEX_KEY, JSON.stringify(remaining));
+    }
   } catch {
     // Ignora erros ao limpar
   }
