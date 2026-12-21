@@ -339,9 +339,7 @@ const WritingGoalsModalContent: React.FC<WritingGoalsModalProps> = ({
               <h2 id={titleId} className="text-base font-bold text-fg truncate">
                 Prazos e Metas de Escrita
               </h2>
-              <p className="text-xs text-fg-muted truncate">
-                {project.name} • Dados salvos apenas no seu navegador e Drive
-              </p>
+              <p className="text-xs text-fg-muted truncate">{project.name}</p>
             </div>
           </div>
 

@@ -53,6 +53,8 @@ export function getProjectContentSignature(p: DocumentProject): string {
     metadata: p.metadata,
     blocks: p.blocks,
     references: p.references,
+    activeFormat: p.activeFormat ?? null,
+    formats: p.formats ?? null,
     templateConfig: p.templateConfig,
     sidebarConfig: p.sidebarConfig,
     publicLink: p.publicLink ?? null,
@@ -132,8 +134,24 @@ export function useDriveSyncOrchestrator({
     !isAuthenticated || !user ? 'local' : rawDriveSyncStatus;
 
   const isDriveSyncingRef = useRef(false);
+  const isListingDriveRef = useRef(false);
   const driveFileIdByProjectIdRef = useRef<Record<string, string>>({});
   const lastSyncedSignatureRef = useRef<Record<string, string>>({});
+  const activeProjectRef = useRef(project);
+  const onTrashStateChangedRef = useRef(onTrashStateChanged);
+  const onSharedAccessRevokedRef = useRef(onSharedAccessRevoked);
+
+  useEffect(() => {
+    activeProjectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    onTrashStateChangedRef.current = onTrashStateChanged;
+  }, [onTrashStateChanged]);
+
+  useEffect(() => {
+    onSharedAccessRevokedRef.current = onSharedAccessRevoked;
+  }, [onSharedAccessRevoked]);
 
   // Sincronização em segundo plano com o Google Drive (Debounce de 3.5 segundos)
   useEffect(() => {
@@ -313,6 +331,8 @@ export function useDriveSyncOrchestrator({
   const handleSyncFromDrive = useCallback(
     async (interactive = false) => {
       if (!isAuthenticated || !user) return;
+      if (isListingDriveRef.current) return;
+      isListingDriveRef.current = true;
       setIsSyncingDrive(true);
       try {
         const token = await getValidAccessToken(interactive);
@@ -433,9 +453,11 @@ export function useDriveSyncOrchestrator({
             ).getTime();
             const revisionChanged =
               Boolean(summary.headRevisionId) &&
+              Boolean(existsLocally.driveHeadRevisionId) &&
               summary.headRevisionId !== existsLocally.driveHeadRevisionId;
             const permChanged =
-              typeof summary.canEdit === 'boolean' && summary.canEdit !== existsLocally.canEdit;
+              typeof summary.canEdit === 'boolean' &&
+              summary.canEdit !== (existsLocally.canEdit ?? true);
             if (remoteTime > localTime + 2000 || revisionChanged || permChanged) {
               try {
                 const remoteLoaded = await loadProjectFromDrive(summary.id, token);
@@ -524,20 +546,22 @@ export function useDriveSyncOrchestrator({
         if (hasNewOrUpdated) {
           const all = await listProjects(user.email);
           setProjects(all);
-          const activeUpdated = all.find((p) => p.id === project.id);
-          if (activeUpdated && activeUpdated.driveFileId !== project.driveFileId) {
+          const currentActive = activeProjectRef.current;
+          const activeUpdated = all.find((p) => p.id === currentActive.id);
+          if (activeUpdated && activeUpdated.driveFileId !== currentActive.driveFileId) {
             setProject(activeUpdated);
           }
         }
         if (revokedProjects.length > 0) {
-          onSharedAccessRevoked?.(revokedProjects);
+          onSharedAccessRevokedRef.current?.(revokedProjects);
         }
         if (hasTrashChanges) {
-          await onTrashStateChanged?.();
+          await onTrashStateChangedRef.current?.();
         }
       } catch (err) {
         console.error('Erro ao listar projetos do Drive:', err);
       } finally {
+        isListingDriveRef.current = false;
         setIsSyncingDrive(false);
       }
     },
@@ -545,12 +569,8 @@ export function useDriveSyncOrchestrator({
       isAuthenticated,
       getValidAccessToken,
       user,
-      project.id,
-      project.driveFileId,
       setProjects,
       setProject,
-      onTrashStateChanged,
-      onSharedAccessRevoked,
     ],
   );
 

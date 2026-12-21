@@ -37,11 +37,20 @@ export function useCollaborativeHistory(
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const isApplyingUndoRedoRef = useRef(false);
+  const pendingStopCapturingRef = useRef(false);
   const onLocalYjsUpdateRef = useRef(onLocalYjsUpdate);
 
   useEffect(() => {
     onLocalYjsUpdateRef.current = onLocalYjsUpdate;
   }, [onLocalYjsUpdate]);
+
+  useEffect(() => {
+    return () => {
+      docRef.current?.undoManager.destroy();
+      docRef.current?.ydoc.destroy();
+      docRef.current = null;
+    };
+  }, []);
 
   const ensureDocSession = useCallback((target: DocumentProject) => {
     if (docRef.current && docRef.current.projectId === target.id) {
@@ -89,7 +98,12 @@ export function useCollaborativeHistory(
     const session = ensureDocSession(project);
     if (isApplyingUndoRedoRef.current) {
       isApplyingUndoRedoRef.current = false;
+      pendingStopCapturingRef.current = false;
       return;
+    }
+    if (pendingStopCapturingRef.current) {
+      pendingStopCapturingRef.current = false;
+      session.undoManager.stopCapturing();
     }
     session.assets = syncProjectIntoYDoc(session.ydoc, project, session.assets, LOCAL_YJS_ORIGIN);
     setCanUndo(session.undoManager.undoStack.length > 0);
@@ -97,23 +111,17 @@ export function useCollaborativeHistory(
   }, [project, ensureDocSession]);
 
   /**
-   * Compatível com a assinatura de `useProjectWorkspace`: antes de uma nova mudança discreta
-   * (`forceNewEntry === true`), fecha o grupo atual do `Y.UndoManager`.
+   * Compatível com a assinatura de `useProjectWorkspace`: pode ser chamado dentro de updaters
+   * de `setProject`, portanto não executa efeitos colaterais síncronos no `Y.Doc`; apenas
+   * agenda o fechamento do grupo atual do `Y.UndoManager` quando `forceNewEntry === true`.
    */
   const recordHistorySnapshot = useCallback(
-    (currentProj: DocumentProject, forceNewEntry = false) => {
-      const session = ensureDocSession(currentProj);
-      session.assets = syncProjectIntoYDoc(
-        session.ydoc,
-        currentProj,
-        session.assets,
-        LOCAL_YJS_ORIGIN,
-      );
+    (_currentProj: DocumentProject, forceNewEntry = false) => {
       if (forceNewEntry) {
-        session.undoManager.stopCapturing();
+        pendingStopCapturingRef.current = true;
       }
     },
-    [ensureDocSession],
+    [],
   );
 
   /** Aplica uma atualização binária remota no Y.Doc sem contaminar a pilha de Undo local. */

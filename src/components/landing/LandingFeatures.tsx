@@ -217,11 +217,11 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                 isDark ? 'text-white' : 'text-slate-900'
               }`}
             >
-              Velocidade instantânea com o motor oficial do Typst em WASM
+              PDF em tempo real enquanto você escreve
             </h3>
 
             <p className={`text-sm sm:text-base leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-              Em vez de depender de servidores remotos lentos e caros que colocam seu trabalho em filas, o Redija compila o documento inteiro diretamente no seu navegador utilizando WebAssembly nativo.
+              Em vez de filas em servidores lentos, o Redija compila seu documento diretamente no navegador usando Typst, atualizando a prévia em milissegundos.
             </p>
 
             <ul className="space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
@@ -242,13 +242,13 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
         </div>
 
         {/* ======================================================== */}
-        {/* PILAR 3: GOOGLE DRIVE PESSOAL (BYOS)                     */}
+        {/* PILAR 3: GOOGLE DRIVE PESSOAL                            */}
         {/* ======================================================== */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
           <div className="lg:col-span-6 space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
               <HardDrive className="w-3.5 h-3.5" />
-              <span>Soberania de Dados &amp; BYOS</span>
+              <span>Google Drive Pessoal</span>
             </div>
 
             <h3
@@ -260,7 +260,7 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
             </h3>
 
             <p className={`text-sm sm:text-base leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-              Você não precisa confiar que um servidor nosso guardará sua pesquisa com segurança. O Redija adota a arquitetura BYOS (Bring Your Own Storage): tudo fica salvo diretamente na sua conta Google pessoal, em pastas organizadas.
+              Tudo fica salvo diretamente na sua conta Google pessoal, em pastas organizadas, sem depender de servidores de terceiros para guardar sua pesquisa.
             </p>
 
             <div className="space-y-3 pt-2">
@@ -292,10 +292,10 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                 <WifiOff className="w-5 h-5 text-blue-500 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Modo Local-First &amp; 100% Offline
+                    Funciona offline
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    O IndexedDB do navegador guarda seus dados localmente: escreva mesmo sem conexão com a internet.
+                    Seus documentos ficam salvos localmente no navegador: escreva mesmo sem conexão com a internet.
                   </p>
                 </div>
               </div>
@@ -361,7 +361,7 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
             >
               <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
                 <span className="text-xs font-mono font-bold text-purple-600 dark:text-purple-400">
-                  Sessão WebRTC P2P Ativa
+                  Sessão Colaborativa Ativa
                 </span>
                 <div className="flex items-center -space-x-2">
                   <div className="w-6 h-6 rounded-full bg-brand-500 text-white flex items-center justify-center text-xs font-bold border-2 border-white dark:border-slate-900">
@@ -392,7 +392,7 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                     <span>Você acabou de aprovar a sugestão:</span>
                   </div>
                   <p className="text-slate-700 dark:text-slate-300 text-xs">
-                    Auto-Merge aplicado instantaneamente sem conflitos.
+                    Alteração sincronizada automaticamente sem conflitos.
                   </p>
                 </div>
               </div>
@@ -402,7 +402,7 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
           <div className="lg:col-span-6 space-y-6 order-1 lg:order-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
               <Users className="w-3.5 h-3.5" />
-              <span>Colaboração Descentralizada</span>
+              <span>Colaboração em Tempo Real</span>
             </div>
 
             <h3
@@ -410,11 +410,11 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                 isDark ? 'text-white' : 'text-slate-900'
               }`}
             >
-              Trabalhe junto com seu orientador em tempo real sem intermediários
+              Trabalhe junto com seu orientador em tempo real
             </h3>
 
             <p className={`text-sm sm:text-base leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-              Compartilhe o acesso pelo Google Drive e conecte-se via WebRTC P2P (Peer-to-Peer): as edições trafegam diretamente entre os navegadores com criptografia de ponta a ponta.
+              Compartilhe o acesso pelo Google Drive e edite ao vivo com orientadores e colegas direto no navegador.
             </p>
 
             <ul className="space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">

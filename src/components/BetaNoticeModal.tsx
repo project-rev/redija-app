@@ -47,7 +47,7 @@ export const BetaNoticeModal: React.FC<BetaNoticeModalProps> = ({
                 </span>
               </div>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                Editor acadêmico visual moderno com motor Typst WebAssembly.
+                Editor acadêmico em versão beta.
               </p>
             </div>
           </div>
@@ -101,7 +101,7 @@ export const BetaNoticeModal: React.FC<BetaNoticeModalProps> = ({
                 Encontrou um erro ou tem sugestões?
               </p>
               <p className="text-blue-900 dark:text-blue-300">
-                Abra o menu do seu perfil, no canto superior direito, e escolha <strong>Relatar problema ou sugestão</strong> para nos enviar um relato direto, com print e diagnóstico automático. Sua opinião molda o futuro do aplicativo!
+                Abra o menu do seu perfil, no canto superior direito, e escolha <strong>Relatar problema</strong> para enviar um relato com print.
               </p>
             </div>
           </div>

@@ -49,10 +49,10 @@ function getModeBadgeInfo(
   isOnline: boolean,
 ): { label: string; isAi: boolean } {
   if (!settings || !isAiReadyToUse(settings)) {
-    return { label: 'Busca local (sem IA)', isAi: false };
+    return { label: 'Busca local', isAi: false };
   }
   if (settings.provider === 'local') {
-    return { label: 'IA · Modo local (WebGPU)', isAi: true };
+    return { label: 'IA local', isAi: true };
   }
   if (!isOnline) {
     return { label: 'Busca local (offline)', isAi: false };
@@ -63,7 +63,7 @@ function getModeBadgeInfo(
   if (settings.provider === 'openai') {
     return { label: 'IA · OpenAI', isAi: true };
   }
-  return { label: 'Busca local (sem IA)', isAi: false };
+  return { label: 'Busca local', isAi: false };
 }
 
 function getAnswerModeLabel(mode: HelpAnswerMode): string {
@@ -73,9 +73,9 @@ function getAnswerModeLabel(mode: HelpAnswerMode): string {
     case 'ai-openai':
       return 'IA · OpenAI';
     case 'ai-local':
-      return 'IA · Modo local (WebGPU)';
+      return 'IA local';
     default:
-      return 'Busca local (sem IA)';
+      return 'Busca local';
   }
 }
 
@@ -226,8 +226,8 @@ export const HelpAssistantModal: React.FC<HelpAssistantModalProps> = ({
                 )}
               </div>
               <p className="text-xs text-fg-muted mt-0.5">
-                Tire dúvidas sobre ABNT, citações, exportação, offline, colaboração e atalhos. Busca
-                100% no seu navegador.
+                Tire dúvidas sobre ABNT, citações, exportação, colaboração e atalhos. Funciona
+                offline.
               </p>
             </div>
           </div>
@@ -249,8 +249,7 @@ export const HelpAssistantModal: React.FC<HelpAssistantModalProps> = ({
               <div className="rounded-xl border border-line bg-surface p-4 text-sm text-fg-muted space-y-1.5">
                 <p className="font-medium text-fg">Como posso ajudar com o Redija?</p>
                 <p className="text-xs leading-relaxed">
-                  Pesquiso diretamente na documentação oficial e no guia operacional do Redija.
-                  Nenhuma conversa é salva em servidores.
+                  Pesquiso diretamente na documentação oficial do Redija.
                 </p>
               </div>
 
@@ -350,7 +349,7 @@ export const HelpAssistantModal: React.FC<HelpAssistantModalProps> = ({
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-50 dark:bg-brand-950/50 text-brand-800 dark:text-brand-300 border border-brand-200 dark:border-brand-800/60 hover:bg-brand-100 dark:hover:bg-brand-900/50 font-semibold transition-colors"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                          <span>Ativar respostas com IA (grátis com Gemini ou local)</span>
+                          <span>Ativar IA</span>
                         </button>
                       </div>
                     )}
@@ -414,7 +413,7 @@ export const HelpAssistantModal: React.FC<HelpAssistantModalProps> = ({
                 className="inline-flex items-center gap-1 hover:text-fg transition-colors"
               >
                 <Bug className="w-3.5 h-3.5" />
-                <span>Relatar problema ou sugestão</span>
+                <span>Relatar problema</span>
               </button>
             </div>
 

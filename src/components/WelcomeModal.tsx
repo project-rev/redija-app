@@ -190,8 +190,7 @@ const WelcomeModalContent: React.FC<{
                     <span>PDF Real no Navegador</span>
                   </div>
                   <p className="text-xs text-slate-500 leading-snug">
-                    A prévia à direita não é uma simulação: é o próprio PDF compilado em
-                    milissegundos pelo motor Typst WASM.
+                    A prévia à direita não é uma simulação: é o próprio PDF compilado em tempo real.
                   </p>
                 </div>
 
