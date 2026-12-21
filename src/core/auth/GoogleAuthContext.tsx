@@ -4,7 +4,8 @@
 // Sem popups intrusivos em F5 ou auto-save, preservando sessão e Drive Sync
 // =====================================================================
 
-import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
+import { purgeAllEmergencySnapshots } from '@/core/storage/emergencyBackup';
 
 export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const FULL_AUTH_SCOPE = `openid email profile ${GOOGLE_DRIVE_SCOPE}`;
@@ -38,13 +39,93 @@ export const TOKEN_EXPIRES_AT_STORAGE_KEY = 'redija:tokenExpiresAt';
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
 /**
+ * Grava uma chave de sessão no localStorage com recuperação automática de cota
+ * (limpa snapshots de emergência órfãos em caso de QuotaExceededError) e espelho em sessionStorage.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function persistAuthStorageItem(key: string, value: string): boolean {
+  let savedLocal: boolean;
+  try {
+    localStorage.setItem(key, value);
+    savedLocal = true;
+  } catch {
+    // localStorage possivelmente cheio (ex.: snapshots de emergência antigos) -> limpa e tenta de novo
+    try {
+      purgeAllEmergencySnapshots();
+      localStorage.setItem(key, value);
+      savedLocal = true;
+    } catch {
+      savedLocal = false;
+    }
+  }
+
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignora falha de sessionStorage
+  }
+
+  return savedLocal;
+}
+
+/**
+ * Lê uma chave de sessão do localStorage, com fallback para sessionStorage caso o localStorage
+ * tenha falhado ou sido bloqueado.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function readAuthStorageItem(key: string): string | null {
+  try {
+    const localVal = localStorage.getItem(key);
+    if (localVal !== null) return localVal;
+  } catch {
+    // Tenta fallback
+  }
+
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const sessionVal = sessionStorage.getItem(key);
+      if (sessionVal !== null) {
+        // Tenta reidratar o localStorage para futuras abas
+        persistAuthStorageItem(key, sessionVal);
+        return sessionVal;
+      }
+    }
+  } catch {
+    // Ignora
+  }
+
+  return null;
+}
+
+/**
+ * Remove uma chave de sessão tanto do localStorage quanto do sessionStorage.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function removeAuthStorageItem(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignora
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignora
+  }
+}
+
+/**
  * Lê o token de acesso persistido e valida se ainda está no período de validade
  * com margem de segurança de 60 segundos antes da expiração.
  */
 function getStoredTokenData(): { token: string | null; expiresAt: number } {
   try {
-    const token = localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
-    const expiresAt = Number(localStorage.getItem(TOKEN_EXPIRES_AT_STORAGE_KEY) || 0);
+    const token = readAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY);
+    const expiresAt = Number(readAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY) || 0);
     if (token && expiresAt > Date.now() + 60_000) {
       return { token, expiresAt };
     }
@@ -57,14 +138,19 @@ function getStoredTokenData(): { token: string | null; expiresAt: number } {
 export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<GoogleUserProfile | null>(() => {
     try {
-      const stored = localStorage.getItem(USER_PROFILE_STORAGE_KEY);
+      const stored = readAuthStorageItem(USER_PROFILE_STORAGE_KEY);
       return stored ? JSON.parse(stored) : null;
     } catch {
       return null;
     }
   });
 
-  // Token persistido e mantido em sincronia com o localStorage.
+  // Limpa snapshots de emergência órfãos acumulados em versões anteriores para evitar QuotaExceededError
+  useEffect(() => {
+    purgeAllEmergencySnapshots();
+  }, []);
+
+  // Token persistido e mantido em sincronia com o localStorage/sessionStorage.
   // Permite recargas de página (F5) sem perder a sessão e sem disparar popups de login.
   const initialTokenData = getStoredTokenData();
   const accessTokenRef = useRef<string | null>(initialTokenData.token);
@@ -80,27 +166,19 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const clearError = () => setError(null);
 
   /**
-   * Atualiza ou remove o token e sua expiração em memória e no localStorage.
+   * Atualiza ou remove o token e sua expiração em memória e no storage.
    */
   const saveToken = useCallback((token: string | null, expiresInSeconds = 0) => {
     accessTokenRef.current = token;
     if (token && expiresInSeconds > 0) {
       const expiresAt = Date.now() + expiresInSeconds * 1000;
       tokenExpiresAtRef.current = expiresAt;
-      try {
-        localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
-        localStorage.setItem(TOKEN_EXPIRES_AT_STORAGE_KEY, String(expiresAt));
-      } catch {
-        // Ignora falha de localStorage
-      }
+      persistAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY, token);
+      persistAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY, String(expiresAt));
     } else {
       tokenExpiresAtRef.current = 0;
-      try {
-        localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
-        localStorage.removeItem(TOKEN_EXPIRES_AT_STORAGE_KEY);
-      } catch {
-        // Ignora falha de localStorage
-      }
+      removeAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY);
+      removeAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY);
     }
   }, []);
 
@@ -237,13 +315,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
         const profile = await fetchUserInfo(token);
         setUser(profile);
-        try {
-          localStorage.setItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-          localStorage.removeItem('redija:guestMode');
-          sessionStorage.removeItem('redija:guestMode');
-        } catch {
-          // Ignora
-        }
+        persistAuthStorageItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+        removeAuthStorageItem('redija:guestMode');
 
         return token;
       } catch (err: unknown) {
@@ -273,13 +346,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     saveToken('mock_dev_token_xyz', 3600);
     setUser(mockUser);
     setError(null);
-    try {
-      localStorage.setItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(mockUser));
-      localStorage.removeItem('redija:guestMode');
-      sessionStorage.removeItem('redija:guestMode');
-    } catch {
-      // Ignora
-    }
+    persistAuthStorageItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(mockUser));
+    removeAuthStorageItem('redija:guestMode');
   }, [saveToken]);
 
   /**
@@ -301,13 +369,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     saveToken(null);
     setUser(null);
     setError(null);
-    try {
-      localStorage.removeItem(USER_PROFILE_STORAGE_KEY);
-      localStorage.removeItem('redija:guestMode');
-      sessionStorage.removeItem('redija:guestMode');
-    } catch {
-      // Ignora
-    }
+    removeAuthStorageItem(USER_PROFILE_STORAGE_KEY);
+    removeAuthStorageItem('redija:guestMode');
   }, [saveToken]);
 
   /**

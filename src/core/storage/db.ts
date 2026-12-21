@@ -6,7 +6,7 @@ import Dexie, { type Table } from 'dexie';
 import { DocumentProject, ReferenceType } from '@/types/document';
 import { validateProjectQuota } from './imageQuota';
 import { normalizeProject } from './schemaNormalizer';
-import { saveEmergencySnapshot } from './emergencyBackup';
+import { clearEmergencySnapshots, saveEmergencySnapshot } from './emergencyBackup';
 import { addDriveTombstone } from './driveTrash';
 import { parseRedijaPayload, serializeRedijaPayload } from '@/core/collaboration/yjsDocument';
 
@@ -268,6 +268,7 @@ export async function saveProject(
     updatedAt: touchTimestamp ? new Date().toISOString() : project.updatedAt,
   };
   await db.projects.put(updated);
+  clearEmergencySnapshots(project.id);
   return updated;
 }
 

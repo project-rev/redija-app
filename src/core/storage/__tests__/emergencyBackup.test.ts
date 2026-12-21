@@ -91,4 +91,21 @@ describe('emergencyBackup: Blindagem contra perda de dados', () => {
     clearEmergencySnapshots('test-emergency-proj');
     expect(getLatestEmergencySnapshot('test-emergency-proj')).toBeNull();
   });
+
+  it('ignora snapshots muito grandes (> 200 KB) para não esgotar o localStorage', () => {
+    const hugeProject: DocumentProject = {
+      ...sampleProject,
+      id: 'huge-proj',
+      blocks: [
+        {
+          id: 'b-huge',
+          type: 'paragraph',
+          content: 'x'.repeat(250_000),
+        },
+      ],
+    };
+    const saved = saveEmergencySnapshot(hugeProject);
+    expect(saved).toBeNull();
+    expect(getLatestEmergencySnapshot('huge-proj')).toBeNull();
+  });
 });
