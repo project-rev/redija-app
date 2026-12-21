@@ -53,6 +53,8 @@ export function getProjectContentSignature(p: DocumentProject): string {
     metadata: p.metadata,
     blocks: p.blocks,
     references: p.references,
+    activeFormat: p.activeFormat ?? null,
+    formats: p.formats ?? null,
     templateConfig: p.templateConfig,
     sidebarConfig: p.sidebarConfig,
     publicLink: p.publicLink ?? null,

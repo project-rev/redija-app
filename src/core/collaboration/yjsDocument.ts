@@ -16,6 +16,8 @@ import type {
   Block,
   DocumentMetadata,
   DocumentProject,
+  ProjectFormat,
+  ProjectFormatsMap,
   ProjectJourneyData,
   RedijaBackupFile,
   SidebarConfig,
@@ -127,37 +129,61 @@ export function extractProjectBinaryAssets(
     };
   }
 
-  const nextBlocks: Block[] = project.blocks.map((block) => {
-    if (!block.meta) return block;
-    let metaChanged = false;
-    const nextMeta = { ...block.meta };
+  const stripBlocks = (blocks: Block[]): Block[] =>
+    blocks.map((block) => {
+      if (!block.meta) return block;
+      let metaChanged = false;
+      const nextMeta = { ...block.meta };
 
-    if (isBinaryDataUrl(nextMeta.imageDataUrl)) {
-      nextMeta.imageDataUrl = storeAsset(nextMeta.imageDataUrl);
-      metaChanged = true;
-    }
-
-    if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
-      const mappedSubs: SubImageItem[] = nextMeta.subImages.map((sub) => {
-        if (isBinaryDataUrl(sub.dataUrl)) {
-          metaChanged = true;
-          return { ...sub, dataUrl: storeAsset(sub.dataUrl) };
-        }
-        return sub;
-      });
-      if (metaChanged) {
-        nextMeta.subImages = mappedSubs;
+      if (isBinaryDataUrl(nextMeta.imageDataUrl)) {
+        nextMeta.imageDataUrl = storeAsset(nextMeta.imageDataUrl);
+        metaChanged = true;
       }
-    }
 
-    return metaChanged ? { ...block, meta: nextMeta } : block;
-  });
+      if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
+        const mappedSubs: SubImageItem[] = nextMeta.subImages.map((sub) => {
+          if (isBinaryDataUrl(sub.dataUrl)) {
+            metaChanged = true;
+            return { ...sub, dataUrl: storeAsset(sub.dataUrl) };
+          }
+          return sub;
+        });
+        if (metaChanged) {
+          nextMeta.subImages = mappedSubs;
+        }
+      }
+
+      return metaChanged ? { ...block, meta: nextMeta } : block;
+    });
+
+  const nextBlocks: Block[] = stripBlocks(project.blocks);
+  const nextFormats: ProjectFormatsMap | undefined = project.formats
+    ? {
+        ...(project.formats.defense
+          ? {
+              defense: {
+                ...project.formats.defense,
+                blocks: stripBlocks(project.formats.defense.blocks),
+              },
+            }
+          : {}),
+        ...(project.formats.poster
+          ? {
+              poster: {
+                ...project.formats.poster,
+                blocks: stripBlocks(project.formats.poster.blocks),
+              },
+            }
+          : {}),
+      }
+    : undefined;
 
   return {
     strippedProject: {
       ...project,
       metadata: nextMetadata,
       blocks: nextBlocks,
+      ...(nextFormats ? { formats: nextFormats } : {}),
     },
     assets,
   };
@@ -184,33 +210,57 @@ export function rehydrateProjectBinaryAssets(
     };
   }
 
-  const nextBlocks = project.blocks.map((block) => {
-    if (!block.meta) return block;
-    let changed = false;
-    const nextMeta = { ...block.meta };
+  const hydrateBlocks = (blocks: Block[]): Block[] =>
+    blocks.map((block) => {
+      if (!block.meta) return block;
+      let changed = false;
+      const nextMeta = { ...block.meta };
 
-    if (isAssetReference(nextMeta.imageDataUrl)) {
-      nextMeta.imageDataUrl = resolveAsset(nextMeta.imageDataUrl);
-      changed = true;
-    }
+      if (isAssetReference(nextMeta.imageDataUrl)) {
+        nextMeta.imageDataUrl = resolveAsset(nextMeta.imageDataUrl);
+        changed = true;
+      }
 
-    if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
-      nextMeta.subImages = nextMeta.subImages.map((sub) => {
-        if (isAssetReference(sub.dataUrl)) {
-          changed = true;
-          return { ...sub, dataUrl: resolveAsset(sub.dataUrl) ?? sub.dataUrl };
-        }
-        return sub;
-      });
-    }
+      if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
+        nextMeta.subImages = nextMeta.subImages.map((sub) => {
+          if (isAssetReference(sub.dataUrl)) {
+            changed = true;
+            return { ...sub, dataUrl: resolveAsset(sub.dataUrl) ?? sub.dataUrl };
+          }
+          return sub;
+        });
+      }
 
-    return changed ? { ...block, meta: nextMeta } : block;
-  });
+      return changed ? { ...block, meta: nextMeta } : block;
+    });
+
+  const nextBlocks = hydrateBlocks(project.blocks);
+  const nextFormats: ProjectFormatsMap | undefined = project.formats
+    ? {
+        ...(project.formats.defense
+          ? {
+              defense: {
+                ...project.formats.defense,
+                blocks: hydrateBlocks(project.formats.defense.blocks),
+              },
+            }
+          : {}),
+        ...(project.formats.poster
+          ? {
+              poster: {
+                ...project.formats.poster,
+                blocks: hydrateBlocks(project.formats.poster.blocks),
+              },
+            }
+          : {}),
+      }
+    : undefined;
 
   return {
     ...project,
     metadata: nextMetadata,
     blocks: nextBlocks,
+    ...(nextFormats ? { formats: nextFormats } : {}),
   };
 }
 
@@ -337,11 +387,17 @@ export function syncProjectIntoYDoc(
       configMap.set('sourceProjectName', srcProjName);
     }
 
+    const activeFmt = strippedProject.activeFormat ?? null;
+    if (configMap.get('activeFormat') !== activeFmt) {
+      configMap.set('activeFormat', activeFmt);
+    }
+
     setConfigJsonIfChanged(configMap, 'templateConfigJson', strippedProject.templateConfig);
     setConfigJsonIfChanged(configMap, 'sidebarConfigJson', strippedProject.sidebarConfig);
     setConfigJsonIfChanged(configMap, 'journeyJson', strippedProject.journey);
     setConfigJsonIfChanged(configMap, 'writingGoalsJson', strippedProject.writingGoals);
     setConfigJsonIfChanged(configMap, 'generatedFromJson', strippedProject.generatedFrom);
+    setConfigJsonIfChanged(configMap, 'formatsJson', strippedProject.formats);
 
     const metaMap = ydoc.getMap<unknown>('meta');
     for (const [k, v] of Object.entries(strippedProject.metadata)) {
@@ -543,6 +599,13 @@ export function yDocToProject(
   const generatedFrom =
     safeJsonParse<SourceProjectOrigin | null>(configMap.get('generatedFromJson'), null) ??
     envelopeFields?.generatedFrom;
+  const formats =
+    safeJsonParse<ProjectFormatsMap | null>(configMap.get('formatsJson'), null) ??
+    envelopeFields?.formats;
+  const activeFormat =
+    typeof configMap.get('activeFormat') === 'string'
+      ? (configMap.get('activeFormat') as ProjectFormat)
+      : envelopeFields?.activeFormat;
 
   const institutionalTemplateSlug =
     typeof configMap.get('institutionalTemplateSlug') === 'string'
@@ -577,6 +640,8 @@ export function yDocToProject(
     ...(sourceProjectId ? { sourceProjectId } : {}),
     ...(sourceProjectName ? { sourceProjectName } : {}),
     ...(generatedFrom ? { generatedFrom } : {}),
+    ...(activeFormat ? { activeFormat } : {}),
+    ...(formats ? { formats } : {}),
     metadata: rawMeta,
     blocks,
     references,
