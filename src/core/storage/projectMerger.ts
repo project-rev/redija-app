@@ -242,6 +242,37 @@ function mergeProjectJourney(
   };
 }
 
+function mergeProjectFormats(
+  local?: DocumentProject['formats'],
+  remote?: DocumentProject['formats'],
+): DocumentProject['formats'] | undefined {
+  if (!local && !remote) return undefined;
+  const merged: NonNullable<DocumentProject['formats']> = {};
+  for (const key of ['defense', 'poster'] as const) {
+    const lv = local?.[key];
+    const rv = remote?.[key];
+    if (lv && rv) {
+      const mergedVariantBlocks = mergeBlocks(lv.blocks, rv.blocks);
+      const localTime = lv.updatedAt ? new Date(lv.updatedAt).getTime() : 0;
+      const remoteTime = rv.updatedAt ? new Date(rv.updatedAt).getTime() : 0;
+      merged[key] = {
+        blocks: mergedVariantBlocks,
+        templateConfig:
+          remoteTime > localTime
+            ? (rv.templateConfig ?? lv.templateConfig)
+            : (lv.templateConfig ?? rv.templateConfig),
+        updatedAt:
+          remoteTime > localTime ? (rv.updatedAt ?? lv.updatedAt) : (lv.updatedAt ?? rv.updatedAt),
+      };
+    } else if (lv) {
+      merged[key] = lv;
+    } else if (rv) {
+      merged[key] = rv;
+    }
+  }
+  return merged.defense || merged.poster ? merged : undefined;
+}
+
 /**
  * Executa a mesclagem automática completa entre o projeto local e a versão recebida do Google Drive.
  * Garante que nenhum conteúdo de nenhum usuário seja perdido ou apagado.
@@ -252,13 +283,15 @@ export function autoMergeProjects(local: DocumentProject, remote: DocumentProjec
   const mergedMeta = mergeMetadata(local.metadata, remote.metadata);
   const mergedJourney = mergeProjectJourney(local.journey, remote.journey);
   const mergedGoals = mergeWritingGoals(local.writingGoals, remote.writingGoals);
+  const mergedFormats = mergeProjectFormats(local.formats, remote.formats);
 
   const hasMergedRemoteChanges =
     mergedBlocks.length !== local.blocks.length ||
     mergedRefs.length !== local.references.length ||
     JSON.stringify(mergedBlocks) !== JSON.stringify(local.blocks) ||
     JSON.stringify(mergedJourney) !== JSON.stringify(local.journey) ||
-    JSON.stringify(mergedGoals) !== JSON.stringify(local.writingGoals);
+    JSON.stringify(mergedGoals) !== JSON.stringify(local.writingGoals) ||
+    JSON.stringify(mergedFormats) !== JSON.stringify(local.formats);
 
   const mergedPublicLink = (() => {
     if (local.publicLink === null) return null;
@@ -276,6 +309,7 @@ export function autoMergeProjects(local: DocumentProject, remote: DocumentProjec
     metadata: mergedMeta,
     blocks: mergedBlocks,
     references: mergedRefs,
+    ...(mergedFormats ? { formats: mergedFormats } : {}),
     templateConfig: local.templateConfig || remote.templateConfig,
     sidebarConfig: local.sidebarConfig || remote.sidebarConfig,
     ...(mergedJourney ? { journey: mergedJourney } : {}),
