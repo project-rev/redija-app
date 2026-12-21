@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, EditorContent, Extension } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import Collaboration from '@tiptap/extension-collaboration';
+import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration';
 import Underline from '@tiptap/extension-underline';
 import Superscript from '@tiptap/extension-superscript';
 import Subscript from '@tiptap/extension-subscript';
@@ -262,8 +262,9 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
           return false;
         },
       },
-      onUpdate: ({ editor: ed }) => {
+      onUpdate: ({ editor: ed, transaction }) => {
         if (readOnly) return;
+        if (collabFragment && isChangeOrigin(transaction)) return;
         const html = ed.getHTML();
         const normalized = html === '<p></p>' ? '' : html;
         const normalizedValue = initialValueRef.current === '<p></p>' ? '' : initialValueRef.current;
