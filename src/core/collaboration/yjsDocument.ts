@@ -16,6 +16,8 @@ import type {
   Block,
   DocumentMetadata,
   DocumentProject,
+  ProjectFormat,
+  ProjectFormatsMap,
   ProjectJourneyData,
   RedijaBackupFile,
   SidebarConfig,
@@ -30,6 +32,12 @@ export const LOCAL_YJS_ORIGIN = 'local-user';
 export const REMOTE_YJS_ORIGIN = 'remote-sync';
 const ASSET_REF_PREFIX = 'redija-asset:';
 const TIPTAP_FRAGMENT_PREFIX = 'tiptap:';
+/**
+ * Teto de segurança para `yjsStateBase64` (somente texto/metadados, pois imagens ficam em `assets`).
+ * Se um estado binário ultrapassar ~3 MB (4M chars Base64), reconstrói um `Y.Doc` enxuto a partir
+ * do snapshot legível para evitar estouro de memória (auto-compactação defensiva).
+ */
+const MAX_YJS_STATE_BASE64_CHARS = 4 * 1024 * 1024;
 
 let collabV2EnabledFlag = true;
 
@@ -121,37 +129,61 @@ export function extractProjectBinaryAssets(
     };
   }
 
-  const nextBlocks: Block[] = project.blocks.map((block) => {
-    if (!block.meta) return block;
-    let metaChanged = false;
-    const nextMeta = { ...block.meta };
+  const stripBlocks = (blocks: Block[]): Block[] =>
+    blocks.map((block) => {
+      if (!block.meta) return block;
+      let metaChanged = false;
+      const nextMeta = { ...block.meta };
 
-    if (isBinaryDataUrl(nextMeta.imageDataUrl)) {
-      nextMeta.imageDataUrl = storeAsset(nextMeta.imageDataUrl);
-      metaChanged = true;
-    }
-
-    if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
-      const mappedSubs: SubImageItem[] = nextMeta.subImages.map((sub) => {
-        if (isBinaryDataUrl(sub.dataUrl)) {
-          metaChanged = true;
-          return { ...sub, dataUrl: storeAsset(sub.dataUrl) };
-        }
-        return sub;
-      });
-      if (metaChanged) {
-        nextMeta.subImages = mappedSubs;
+      if (isBinaryDataUrl(nextMeta.imageDataUrl)) {
+        nextMeta.imageDataUrl = storeAsset(nextMeta.imageDataUrl);
+        metaChanged = true;
       }
-    }
 
-    return metaChanged ? { ...block, meta: nextMeta } : block;
-  });
+      if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
+        const mappedSubs: SubImageItem[] = nextMeta.subImages.map((sub) => {
+          if (isBinaryDataUrl(sub.dataUrl)) {
+            metaChanged = true;
+            return { ...sub, dataUrl: storeAsset(sub.dataUrl) };
+          }
+          return sub;
+        });
+        if (metaChanged) {
+          nextMeta.subImages = mappedSubs;
+        }
+      }
+
+      return metaChanged ? { ...block, meta: nextMeta } : block;
+    });
+
+  const nextBlocks: Block[] = stripBlocks(project.blocks);
+  const nextFormats: ProjectFormatsMap | undefined = project.formats
+    ? {
+        ...(project.formats.defense
+          ? {
+              defense: {
+                ...project.formats.defense,
+                blocks: stripBlocks(project.formats.defense.blocks),
+              },
+            }
+          : {}),
+        ...(project.formats.poster
+          ? {
+              poster: {
+                ...project.formats.poster,
+                blocks: stripBlocks(project.formats.poster.blocks),
+              },
+            }
+          : {}),
+      }
+    : undefined;
 
   return {
     strippedProject: {
       ...project,
       metadata: nextMetadata,
       blocks: nextBlocks,
+      ...(nextFormats ? { formats: nextFormats } : {}),
     },
     assets,
   };
@@ -178,33 +210,57 @@ export function rehydrateProjectBinaryAssets(
     };
   }
 
-  const nextBlocks = project.blocks.map((block) => {
-    if (!block.meta) return block;
-    let changed = false;
-    const nextMeta = { ...block.meta };
+  const hydrateBlocks = (blocks: Block[]): Block[] =>
+    blocks.map((block) => {
+      if (!block.meta) return block;
+      let changed = false;
+      const nextMeta = { ...block.meta };
 
-    if (isAssetReference(nextMeta.imageDataUrl)) {
-      nextMeta.imageDataUrl = resolveAsset(nextMeta.imageDataUrl);
-      changed = true;
-    }
+      if (isAssetReference(nextMeta.imageDataUrl)) {
+        nextMeta.imageDataUrl = resolveAsset(nextMeta.imageDataUrl);
+        changed = true;
+      }
 
-    if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
-      nextMeta.subImages = nextMeta.subImages.map((sub) => {
-        if (isAssetReference(sub.dataUrl)) {
-          changed = true;
-          return { ...sub, dataUrl: resolveAsset(sub.dataUrl) ?? sub.dataUrl };
-        }
-        return sub;
-      });
-    }
+      if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
+        nextMeta.subImages = nextMeta.subImages.map((sub) => {
+          if (isAssetReference(sub.dataUrl)) {
+            changed = true;
+            return { ...sub, dataUrl: resolveAsset(sub.dataUrl) ?? sub.dataUrl };
+          }
+          return sub;
+        });
+      }
 
-    return changed ? { ...block, meta: nextMeta } : block;
-  });
+      return changed ? { ...block, meta: nextMeta } : block;
+    });
+
+  const nextBlocks = hydrateBlocks(project.blocks);
+  const nextFormats: ProjectFormatsMap | undefined = project.formats
+    ? {
+        ...(project.formats.defense
+          ? {
+              defense: {
+                ...project.formats.defense,
+                blocks: hydrateBlocks(project.formats.defense.blocks),
+              },
+            }
+          : {}),
+        ...(project.formats.poster
+          ? {
+              poster: {
+                ...project.formats.poster,
+                blocks: hydrateBlocks(project.formats.poster.blocks),
+              },
+            }
+          : {}),
+      }
+    : undefined;
 
   return {
     ...project,
     metadata: nextMetadata,
     blocks: nextBlocks,
+    ...(nextFormats ? { formats: nextFormats } : {}),
   };
 }
 
@@ -331,11 +387,17 @@ export function syncProjectIntoYDoc(
       configMap.set('sourceProjectName', srcProjName);
     }
 
+    const activeFmt = strippedProject.activeFormat ?? null;
+    if (configMap.get('activeFormat') !== activeFmt) {
+      configMap.set('activeFormat', activeFmt);
+    }
+
     setConfigJsonIfChanged(configMap, 'templateConfigJson', strippedProject.templateConfig);
     setConfigJsonIfChanged(configMap, 'sidebarConfigJson', strippedProject.sidebarConfig);
     setConfigJsonIfChanged(configMap, 'journeyJson', strippedProject.journey);
     setConfigJsonIfChanged(configMap, 'writingGoalsJson', strippedProject.writingGoals);
     setConfigJsonIfChanged(configMap, 'generatedFromJson', strippedProject.generatedFrom);
+    setConfigJsonIfChanged(configMap, 'formatsJson', strippedProject.formats);
 
     const metaMap = ydoc.getMap<unknown>('meta');
     for (const [k, v] of Object.entries(strippedProject.metadata)) {
@@ -418,7 +480,10 @@ export function projectToYDoc(
   existingAssets: Record<string, string> = {},
 ): { ydoc: Y.Doc; assets: Record<string, string> } {
   const ydoc = new Y.Doc();
-  if (project.yjsStateBase64) {
+  if (
+    project.yjsStateBase64 &&
+    project.yjsStateBase64.length <= MAX_YJS_STATE_BASE64_CHARS
+  ) {
     try {
       const bytes = base64ToUint8(project.yjsStateBase64);
       if (bytes.byteLength > 0) {
@@ -534,6 +599,13 @@ export function yDocToProject(
   const generatedFrom =
     safeJsonParse<SourceProjectOrigin | null>(configMap.get('generatedFromJson'), null) ??
     envelopeFields?.generatedFrom;
+  const formats =
+    safeJsonParse<ProjectFormatsMap | null>(configMap.get('formatsJson'), null) ??
+    envelopeFields?.formats;
+  const activeFormat =
+    typeof configMap.get('activeFormat') === 'string'
+      ? (configMap.get('activeFormat') as ProjectFormat)
+      : envelopeFields?.activeFormat;
 
   const institutionalTemplateSlug =
     typeof configMap.get('institutionalTemplateSlug') === 'string'
@@ -568,6 +640,8 @@ export function yDocToProject(
     ...(sourceProjectId ? { sourceProjectId } : {}),
     ...(sourceProjectName ? { sourceProjectName } : {}),
     ...(generatedFrom ? { generatedFrom } : {}),
+    ...(activeFormat ? { activeFormat } : {}),
+    ...(formats ? { formats } : {}),
     metadata: rawMeta,
     blocks,
     references,
@@ -593,41 +667,47 @@ export function mergeCollaborativeProjects(
 ): { mergedProject: DocumentProject; yjsStateBase64: string; assets: Record<string, string> } {
   const localBuilt = projectToYDoc(localProject);
   const remoteBuilt = projectToYDoc(remoteProject, remoteAssets);
-
-  const mergedAssets: Record<string, string> = {
-    ...remoteBuilt.assets,
-    ...localBuilt.assets,
-  };
-
   const mergedDoc = new Y.Doc();
-  const localUpdate = Y.encodeStateAsUpdate(localBuilt.ydoc);
-  const remoteUpdate = Y.encodeStateAsUpdate(remoteBuilt.ydoc);
 
-  Y.applyUpdate(mergedDoc, remoteUpdate, REMOTE_YJS_ORIGIN);
-  Y.applyUpdate(mergedDoc, localUpdate, REMOTE_YJS_ORIGIN);
+  try {
+    const mergedAssets: Record<string, string> = {
+      ...remoteBuilt.assets,
+      ...localBuilt.assets,
+    };
 
-  const envelope: Partial<DocumentProject> = {
-    ...remoteProject,
-    ...localProject,
-    id: localProject.id || remoteProject.id,
-    driveFileId: localProject.driveFileId || remoteProject.driveFileId,
-    driveHeadRevisionId: remoteProject.driveHeadRevisionId || localProject.driveHeadRevisionId,
-    ownerEmail: localProject.ownerEmail || remoteProject.ownerEmail,
-    isSharedWithMe: localProject.isSharedWithMe ?? remoteProject.isSharedWithMe,
-    sharedBy: localProject.sharedBy ?? remoteProject.sharedBy,
-    canEdit: remoteProject.canEdit ?? localProject.canEdit ?? true,
-    updatedAt:
-      remoteProject.updatedAt > localProject.updatedAt
-        ? remoteProject.updatedAt
-        : localProject.updatedAt,
-  };
+    const localUpdate = Y.encodeStateAsUpdate(localBuilt.ydoc);
+    const remoteUpdate = Y.encodeStateAsUpdate(remoteBuilt.ydoc);
 
-  const mergedProject = yDocToProject(mergedDoc, mergedAssets, envelope);
-  return {
-    mergedProject,
-    yjsStateBase64: mergedProject.yjsStateBase64!,
-    assets: mergedAssets,
-  };
+    Y.applyUpdate(mergedDoc, remoteUpdate, REMOTE_YJS_ORIGIN);
+    Y.applyUpdate(mergedDoc, localUpdate, REMOTE_YJS_ORIGIN);
+
+    const envelope: Partial<DocumentProject> = {
+      ...remoteProject,
+      ...localProject,
+      id: localProject.id || remoteProject.id,
+      driveFileId: localProject.driveFileId || remoteProject.driveFileId,
+      driveHeadRevisionId: remoteProject.driveHeadRevisionId || localProject.driveHeadRevisionId,
+      ownerEmail: localProject.ownerEmail || remoteProject.ownerEmail,
+      isSharedWithMe: localProject.isSharedWithMe ?? remoteProject.isSharedWithMe,
+      sharedBy: localProject.sharedBy ?? remoteProject.sharedBy,
+      canEdit: remoteProject.canEdit ?? localProject.canEdit ?? true,
+      updatedAt:
+        remoteProject.updatedAt > localProject.updatedAt
+          ? remoteProject.updatedAt
+          : localProject.updatedAt,
+    };
+
+    const mergedProject = yDocToProject(mergedDoc, mergedAssets, envelope);
+    return {
+      mergedProject,
+      yjsStateBase64: mergedProject.yjsStateBase64!,
+      assets: mergedAssets,
+    };
+  } finally {
+    localBuilt.ydoc.destroy();
+    remoteBuilt.ydoc.destroy();
+    mergedDoc.destroy();
+  }
 }
 
 /**
@@ -648,22 +728,26 @@ export function serializeRedijaPayload(project: DocumentProject): string {
   }
 
   const { ydoc, assets } = projectToYDoc(cleanProject);
-  const yjsState = uint8ToBase64(Y.encodeStateAsUpdate(ydoc));
-  const snapshot: DocumentProject = {
-    ...cleanProject,
-    yjsStateBase64: yjsState,
-  };
+  try {
+    const yjsState = uint8ToBase64(Y.encodeStateAsUpdate(ydoc));
+    const snapshot: DocumentProject = {
+      ...cleanProject,
+      yjsStateBase64: yjsState,
+    };
 
-  const payload: RedijaBackupFile = {
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    yjsState,
-    assets,
-    snapshot,
-    project: snapshot,
-  };
+    const payload: RedijaBackupFile = {
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      yjsState,
+      assets,
+      snapshot,
+      project: snapshot,
+    };
 
-  return JSON.stringify(payload, null, 2);
+    return JSON.stringify(payload, null, 2);
+  } finally {
+    ydoc.destroy();
+  }
 }
 
 /**
@@ -694,10 +778,15 @@ export function parseRedijaPayload(
       ? (obj.assets as Record<string, string>)
       : {};
 
-  // Formato .redija v2 com estado binário Yjs
-  if (obj.version === 2 && typeof obj.yjsState === 'string' && obj.yjsState.trim().length > 0) {
+  // Formato .redija v2 com estado binário Yjs (dentro do teto saudável de memória)
+  if (
+    obj.version === 2 &&
+    typeof obj.yjsState === 'string' &&
+    obj.yjsState.trim().length > 0 &&
+    obj.yjsState.length <= MAX_YJS_STATE_BASE64_CHARS
+  ) {
+    const ydoc = new Y.Doc();
     try {
-      const ydoc = new Y.Doc();
       const bytes = base64ToUint8(obj.yjsState);
       Y.applyUpdate(ydoc, bytes, 'import-v2');
       const snapEnvelope =
@@ -719,7 +808,11 @@ export function parseRedijaPayload(
           updatedAt: new Date().toISOString(),
         };
         const rebuilt = projectToYDoc({ ...restored, yjsStateBase64: undefined }, rawAssets);
-        restored.yjsStateBase64 = uint8ToBase64(Y.encodeStateAsUpdate(rebuilt.ydoc));
+        try {
+          restored.yjsStateBase64 = uint8ToBase64(Y.encodeStateAsUpdate(rebuilt.ydoc));
+        } finally {
+          rebuilt.ydoc.destroy();
+        }
       }
       return { project: restored, assets: rawAssets };
     } catch {
@@ -727,6 +820,8 @@ export function parseRedijaPayload(
         'Não foi possível converter o estado colaborativo deste arquivo .redija. Seus dados originais foram preservados.',
         jsonString,
       );
+    } finally {
+      ydoc.destroy();
     }
   }
 
@@ -766,6 +861,10 @@ export function parseRedijaPayload(
   }
 
   const { ydoc, assets } = projectToYDoc(normalized);
-  const converted = yDocToProject(ydoc, assets, normalized);
-  return { project: converted, assets };
+  try {
+    const converted = yDocToProject(ydoc, assets, normalized);
+    return { project: converted, assets };
+  } finally {
+    ydoc.destroy();
+  }
 }
