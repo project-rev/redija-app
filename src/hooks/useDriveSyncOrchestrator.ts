@@ -247,52 +247,59 @@ export function useDriveSyncOrchestrator({
   ]);
 
   /**
-   * Garante que o projeto ativo esteja gravado no Google Drive antes de compartilhar.
+   * Garante que o projeto (ativo ou escolhido na Home) esteja gravado no Google Drive antes de compartilhar.
    */
-  const handleEnsureProjectSavedToDrive = useCallback(async (): Promise<string | null> => {
-    try {
-      let token = await getValidAccessToken(true);
-      if (!token) {
-        token = await login(false);
-      }
-      if (!token) return null;
+  const handleEnsureProjectSavedToDrive = useCallback(
+    async (targetProject: DocumentProject = project): Promise<string | null> => {
+      try {
+        let token = await getValidAccessToken(true);
+        if (!token) {
+          token = await login(false);
+        }
+        if (!token) return null;
 
-      const knownFileId = project.driveFileId || driveFileIdByProjectIdRef.current[project.id];
-      const projectToSync: DocumentProject = {
-        ...project,
-        driveFileId: knownFileId,
-      };
+        const knownFileId =
+          targetProject.driveFileId || driveFileIdByProjectIdRef.current[targetProject.id];
+        const projectToSync: DocumentProject = {
+          ...targetProject,
+          driveFileId: knownFileId,
+        };
 
-      setRawDriveSyncStatus('syncing');
-      const { fileId, modifiedTime } = await saveProjectToDrive(projectToSync, token);
-      driveFileIdByProjectIdRef.current[project.id] = fileId;
-      lastSyncedSignatureRef.current[project.id] = getProjectContentSignature(project);
+        setRawDriveSyncStatus('syncing');
+        const { fileId, modifiedTime } = await saveProjectToDrive(projectToSync, token);
+        driveFileIdByProjectIdRef.current[targetProject.id] = fileId;
+        lastSyncedSignatureRef.current[targetProject.id] =
+          getProjectContentSignature(targetProject);
 
-      setProject((prev) => ({
-        ...prev,
-        driveFileId: fileId,
-        driveSyncedAt: modifiedTime,
-        ownerEmail: prev.ownerEmail || user?.email,
-      }));
-
-      const currentInDb = await getProject(project.id);
-      if (currentInDb) {
-        await saveProject(
-          {
-            ...currentInDb,
-            driveFileId: fileId,
-            driveSyncedAt: modifiedTime,
-            ownerEmail: currentInDb.ownerEmail || user?.email,
-          },
-          false,
+        setProject((prev) =>
+          prev.id === targetProject.id
+            ? {
+                ...prev,
+                driveFileId: fileId,
+                driveSyncedAt: modifiedTime,
+                ownerEmail: prev.ownerEmail || user?.email,
+              }
+            : prev,
         );
-        const all = await listProjects(user?.email);
-        setProjects(all);
-      }
 
-      syncPdfCopyToDriveInBackground(projectToSync, token);
+        const currentInDb = await getProject(targetProject.id);
+        if (currentInDb) {
+          await saveProject(
+            {
+              ...currentInDb,
+              driveFileId: fileId,
+              driveSyncedAt: modifiedTime,
+              ownerEmail: currentInDb.ownerEmail || user?.email,
+            },
+            false,
+          );
+          const all = await listProjects(user?.email);
+          setProjects(all);
+        }
 
-      setRawDriveSyncStatus('synced');
+        syncPdfCopyToDriveInBackground(projectToSync, token);
+
+        setRawDriveSyncStatus('synced');
       return fileId;
     } catch (err) {
       console.error('Falha ao garantir salvamento no Drive:', err);

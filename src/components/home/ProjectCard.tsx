@@ -11,6 +11,7 @@ import {
   Presentation,
   RotateCcw,
   Settings2,
+  Share2,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ import { formatRelativeTime, templateBadge } from './homeUtils';
 
 export interface ProjectCardActions {
   onOpen: (project: DocumentProject) => void;
+  onShare?: (project: DocumentProject) => void;
   onDownloadPdf: (project: DocumentProject) => void;
   onDuplicate: (project: DocumentProject) => void;
   onGenerateDefenseSlides?: (project: DocumentProject) => void;
@@ -101,6 +103,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   view,
   isDownloading = false,
   onOpen,
+  onShare,
   onDownloadPdf,
   onDuplicate,
   onGenerateDefenseSlides,
@@ -140,6 +143,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     >
       {menu === 'all' && (
         <>
+          {onShare && (
+            <button type="button" onClick={run(onShare)} className={MENU_ITEM}>
+              <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+              <span>Compartilhar</span>
+            </button>
+          )}
           <button type="button" onClick={run(onDownloadPdf)} disabled={isDownloading} className={MENU_ITEM}>
             {isDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
             <span>Baixar PDF</span>
@@ -208,9 +217,20 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     </button>
   );
 
-  // Ações rápidas do mouse: Baixar PDF, Duplicar e Configurações
+  // Ações rápidas do mouse: Compartilhar, Baixar PDF, Duplicar e Configurações
   const quickActions = (
     <>
+      {onShare && (
+        <button
+          type="button"
+          onClick={run(onShare)}
+          className={OVERLAY_BUTTON}
+          title="Compartilhar"
+          aria-label={`Compartilhar ${project.name}`}
+        >
+          <Share2 className="w-4 h-4" />
+        </button>
+      )}
       <button
         type="button"
         onClick={run(onDownloadPdf)}
