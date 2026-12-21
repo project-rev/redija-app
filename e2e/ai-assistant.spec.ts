@@ -117,7 +117,7 @@ test.describe('Épico 10 — Assistente de Escrita Acadêmica com IA (BYOK & Mod
 
     const aiSection = page.getByTestId('ai-settings-section');
     await aiSection.getByRole('checkbox').check();
-    await aiSection.getByRole('button', { name: /Modo local \(experimental\)/i }).click();
+    await aiSection.getByRole('button', { name: /Modo local/i }).click();
     await aiSection.getByRole('button', { name: /Baixar modelo local/i }).click();
     await aiSection.getByRole('button', { name: /Confirmar download/i }).click();
 
