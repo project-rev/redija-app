@@ -158,6 +158,7 @@ test.describe('Épico 11 (RDJ-11) — Jornada do TCC, conquistas, sequência e p
     await editorA.click();
     await editorA.fill(generateWordsText(60));
 
+    await pageA.getByRole('button', { name: 'Menu da conta de Estudante Jornada' }).click();
     await expect(pageA.getByTestId('header-streak-counter')).toHaveText('1d');
     await expect.poll(() => drive.journeyState() !== null, { timeout: 15_000 }).toBe(true);
 
@@ -177,6 +178,7 @@ test.describe('Épico 11 (RDJ-11) — Jornada do TCC, conquistas, sequência e p
 
     const pageB = await ctxB.newPage();
     await pageB.goto('/');
+    await pageB.getByRole('button', { name: 'Menu da conta de Estudante Jornada' }).click();
     await expect(pageB.getByTestId('header-streak-counter')).toHaveText('1d', {
       timeout: 15_000,
     });
