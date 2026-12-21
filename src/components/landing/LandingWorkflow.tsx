@@ -27,9 +27,9 @@ export const LandingWorkflow: React.FC<LandingWorkflowProps> = ({ isDark }) => {
       number: '03',
       title: 'Exporte PDF Vetorial ou Código',
       description:
-        'Veja o PDF compilado em milissegundos via WebAssembly. Baixe o PDF final pronto para publicação ou leve o pacote completo (.zip com fontes .typ e .bib) sem qualquer bloqueio.',
+        'Veja o PDF compilado em tempo real no navegador. Baixe o PDF final pronto para publicação ou leve o pacote completo (.zip com fontes .typ e .bib).',
       icon: <CheckCircle2 className="w-6 h-6 text-blue-500" />,
-      detail: 'Conformidade e soberania no Google Drive (BYOS)',
+      detail: 'Salvo no seu Google Drive',
     },
   ];
 

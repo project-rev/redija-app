@@ -403,7 +403,7 @@ export const Header: React.FC<HeaderProps> = ({
           className={MENU_ITEM}
         >
           <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span>Assistente de Ajuda (Tirar dúvida)</span>
+          <span>Ajuda</span>
         </button>
       )}
       <a
@@ -429,7 +429,7 @@ export const Header: React.FC<HeaderProps> = ({
         className={MENU_ITEM}
       >
         <Bug className="w-4 h-4 text-slate-500" />
-        <span>Relatar problema ou sugestão</span>
+        <span>Relatar problema</span>
       </button>
       <a
         href={GITHUB_REPO_URL}
@@ -439,7 +439,7 @@ export const Header: React.FC<HeaderProps> = ({
         className={MENU_ITEM}
       >
         <GitHubIcon className="w-4 h-4 text-slate-500" />
-        <span>GitHub (Código Aberto)</span>
+        <span>GitHub</span>
       </a>
     </>
   );

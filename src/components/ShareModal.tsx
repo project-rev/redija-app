@@ -882,10 +882,7 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
           {/* Nota de Segurança */}
           <div className="flex items-start gap-2 p-3 rounded-lg bg-brand-50/60 text-brand-800 text-xs border border-brand-100">
             <ShieldCheck className="w-4 h-4 shrink-0 text-brand-700 mt-0.5" />
-            <span>
-              Seus arquivos ficam exclusivamente no seu Google Drive (BYOS). Nenhum dado passa por
-              servidores do RedijaApp.
-            </span>
+            <span>Os arquivos ficam salvos no seu Google Drive.</span>
           </div>
         </div>
       </div>

@@ -415,13 +415,11 @@ export const DictationAiSetupModal: React.FC<DictationAiSetupModalProps> = ({
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
             <p className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
               <ShieldAlert className="w-3.5 h-3.5 text-brand-700" />
-              Privacidade garantida:
+              Privacidade
             </p>
             <p>
-              Sua chave fica salva exclusivamente neste navegador — nunca vai para o arquivo{' '}
-              <code>.redija</code>, nem para o Google Drive, nem para servidores do RedijaApp. Na
-              formalização, somente o trecho ditado na última sessão é enviado ao provedor
-              escolhido.
+              Sua chave fica salva apenas neste navegador. Na formalização, somente o trecho ditado
+              é enviado ao provedor escolhido.
             </p>
           </div>
 

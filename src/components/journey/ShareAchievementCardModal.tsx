@@ -204,8 +204,7 @@ export const ShareAchievementCardModal: React.FC<ShareAchievementCardModalProps>
           <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Check className="w-3.5 h-3.5 text-brand-700 dark:text-brand-400 shrink-0" />
             <span>
-              Gerado 100% neste navegador ({dims.width}×{dims.height} px) com selo{' '}
-              <strong>Feito com Redija</strong>, sem envio a servidores.
+              Imagem PNG ({dims.width}×{dims.height} px)
             </span>
           </p>
         </div>

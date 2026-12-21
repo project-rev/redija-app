@@ -72,9 +72,7 @@ export const JourneyModal: React.FC<JourneyModalProps> = ({
               >
                 Minha Jornada
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {projectName} · Tudo privado neste dispositivo e no seu Drive
-              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{projectName}</p>
             </div>
           </div>
           <button
