@@ -63,15 +63,15 @@ export const LandingCtaBanner: React.FC<LandingCtaBannerProps> = ({
             <div className="pt-6 border-t border-white/15 flex flex-wrap items-center justify-center gap-6 text-xs text-slate-200">
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-brand-300" />
-                <span>100% Gratuito &amp; Aberto</span>
+                <span>Gratuito e aberto</span>
               </span>
               <span className="flex items-center gap-1.5">
                 <Lock className="w-4 h-4 text-brand-300" />
-                <span>Google Drive Pessoal (BYOS)</span>
+                <span>Salvo no seu Google Drive</span>
               </span>
               <span className="flex items-center gap-1.5">
                 <Zap className="w-4 h-4 text-brand-300" />
-                <span>WASM em tempo real</span>
+                <span>PDF em tempo real</span>
               </span>
             </div>
           </div>

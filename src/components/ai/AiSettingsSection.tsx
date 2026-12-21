@@ -166,11 +166,11 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-brand-700 dark:text-brand-400" />
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            Assistente de IA (Chave Própria ou Local)
+            Assistente de IA
           </h3>
         </div>
         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-brand-50 dark:bg-brand-950/40 text-brand-800 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
-          Opcional · BYOK
+          Opcional
         </span>
       </div>
 
@@ -181,10 +181,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({
           <div className="space-y-1">
             <p className="font-semibold">Privacidade e armazenamento da chave</p>
             <p className="leading-relaxed">
-              No modo nuvem, apenas o trecho selecionado (ou o texto necessário para sugerir o
-              resumo) é enviado diretamente do seu navegador para o provedor escolhido. Sua chave
-              fica salva <strong>apenas neste navegador (IndexedDB local)</strong> e nunca vai para
-              arquivos <code>.redija</code>, Google Drive ou servidores do RedijaApp.
+              No modo nuvem, apenas o trecho selecionado é enviado ao provedor escolhido. Sua chave
+              fica salva apenas neste navegador e não é sincronizada com o Google Drive.
             </p>
           </div>
         </div>
@@ -240,10 +238,10 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({
         >
           <p className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1">
             <Cpu className="w-3.5 h-3.5 text-brand-700 dark:text-brand-400" />
-            Modo local (experimental)
+            Modo local
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            {webGpuSupported ? 'Offline no navegador (WebGPU)' : 'WebGPU indisponível'}
+            {webGpuSupported ? 'Funciona offline neste navegador' : 'Indisponível neste navegador'}
           </p>
         </button>
       </div>

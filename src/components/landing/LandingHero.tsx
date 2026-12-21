@@ -193,7 +193,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 text-left">
                 <span className="flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-brand-500 shrink-0" />
-                  <span>100% Gratuito e Aberto</span>
+                  <span>Gratuito e aberto</span>
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Cloud className="w-3.5 h-3.5 text-teal-500 shrink-0" />
@@ -201,11 +201,11 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span>WASM em milissegundos</span>
+                  <span>PDF em tempo real</span>
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                  <span>Privacidade Local-First</span>
+                  <span>Funciona offline</span>
                 </span>
               </div>
             </div>

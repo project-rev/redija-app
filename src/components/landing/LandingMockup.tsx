@@ -422,13 +422,13 @@ emergiram como alternativas essenciais para garantir elasticidade e resiliência
               </span>
             <span className="hidden sm:flex items-center gap-1.5">
               <Cloud className="w-3.5 h-3.5 text-teal-500" />
-              <span>Google Drive Pessoal (BYOS)</span>
+              <span>Google Drive Pessoal</span>
             </span>
           </div>
 
           <div className="flex items-center gap-2">
             <span className="text-xs font-mono text-brand-500 font-semibold">
-              Fiel à interface do RedijaApp • 100% Client-Side
+              Interface do RedijaApp
             </span>
           </div>
         </div>
