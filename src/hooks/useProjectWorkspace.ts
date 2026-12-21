@@ -4,6 +4,7 @@ import {
   Block,
   DocumentMetadata,
   DocumentProject,
+  ProjectFormat,
   ProjectTemplateType,
   PublicReadingLink,
   SidebarConfig,
@@ -21,9 +22,16 @@ import { type TemplateCustomizerApplyPayload } from '@/components/TemplateCustom
 import { POPULAR_UNIVERSE_TEMPLATES } from '@/core/universe/universeResolver';
 import { createProjectFromTemplate } from '@/core/storage/projectTemplates';
 import {
-  generateDefenseSlidesProject,
-  generatePosterFromWorkProject,
-} from '@/core/transpiler/slideGenerator';
+  buildBlankDefenseVariant,
+  buildBlankPosterVariant,
+  buildDefenseVariantFromWork,
+  buildPosterVariantFromWork,
+  getActiveFormat,
+  getEffectiveProject,
+  supportsUnifiedFormats,
+  updateProjectBlocksForActiveFormat,
+  updateProjectTemplateConfigForActiveFormat,
+} from '@/core/formats/projectFormats';
 import {
   createProjectFromInstitutionalTemplate,
   getInstitutionalTemplateBySlug,
@@ -430,9 +438,24 @@ export function useProjectWorkspace({
       selectedTemplateType,
     }: TemplateCustomizerApplyPayload) => {
       setProject((prev) => {
+        const activeFormat = getActiveFormat(prev);
+        const currentEffective = getEffectiveProject(prev);
         const configChanged =
-          JSON.stringify(prev.templateConfig) !== JSON.stringify(templateConfig);
+          JSON.stringify(currentEffective.templateConfig) !== JSON.stringify(templateConfig);
         const metadataChanged = JSON.stringify(prev.metadata) !== JSON.stringify(nextMetadata);
+
+        if (activeFormat !== 'work') {
+          if (!configChanged && !metadataChanged) {
+            return prev;
+          }
+          recordHistorySnapshot(prev, true);
+          const withConfig = updateProjectTemplateConfigForActiveFormat(prev, templateConfig);
+          return {
+            ...withConfig,
+            metadata: nextMetadata,
+          };
+        }
+
         const nextTemplateType = resolveTemplateTypeOnCustomizerApply(
           prev.templateType,
           templateConfig,
@@ -459,7 +482,10 @@ export function useProjectWorkspace({
   const handleBlocksChange = useCallback(
     (blocks: Block[]) => {
       setProject((prev) => {
-        const classification = classifyBlocksChange(prev.blocks, blocks);
+        const activeFormat = getActiveFormat(prev);
+        const currentBlocks =
+          activeFormat === 'work' ? prev.blocks : (prev.formats?.[activeFormat]?.blocks ?? []);
+        const classification = classifyBlocksChange(currentBlocks, blocks);
         if (classification.kind === 'none') {
           return prev;
         }
@@ -468,8 +494,10 @@ export function useProjectWorkspace({
         if (classification.kind === 'structural') {
           const updatedBlocks = blocks.map((b) => (b.updatedAt ? b : { ...b, updatedAt: now }));
           recordHistorySnapshot(prev, true);
-          onBroadcastBlocksSync?.(updatedBlocks);
-          return { ...prev, blocks: updatedBlocks };
+          if (activeFormat === 'work') {
+            onBroadcastBlocksSync?.(updatedBlocks);
+          }
+          return updateProjectBlocksForActiveFormat(prev, updatedBlocks);
         }
 
         const modifiedBlock = classification.modifiedBlock;
@@ -477,10 +505,10 @@ export function useProjectWorkspace({
           b.id === modifiedBlock?.id ? { ...b, updatedAt: now } : b,
         );
         recordHistorySnapshot(prev, false);
-        if (modifiedBlock) {
+        if (activeFormat === 'work' && modifiedBlock) {
           onBroadcastBlockUpdate?.(modifiedBlock.id, modifiedBlock.content, modifiedBlock.meta);
         }
-        return { ...prev, blocks: updatedBlocks };
+        return updateProjectBlocksForActiveFormat(prev, updatedBlocks);
       });
     },
     [setProject, recordHistorySnapshot, onBroadcastBlocksSync, onBroadcastBlockUpdate],
@@ -700,36 +728,78 @@ export function useProjectWorkspace({
     [projects, activeOwner, setProject],
   );
 
-  const handleGenerateDefenseSlides = useCallback(
-    async (sourceProject: DocumentProject = project): Promise<DocumentProject> => {
-      const generated = generateDefenseSlidesProject(sourceProject, projects);
-      generated.ownerEmail = activeOwner;
-      await saveProject(generated, false);
+  const handleSwitchFormat = useCallback(
+    (format: ProjectFormat) => {
+      setProject((prev) => {
+        if (!supportsUnifiedFormats(prev)) return prev;
+        if (getActiveFormat(prev) === format) return prev;
+        return {
+          ...prev,
+          activeFormat: format,
+        };
+      });
+    },
+    [setProject],
+  );
+
+  const handleEnsureFormatVariant = useCallback(
+    async (
+      format: 'defense' | 'poster',
+      mode: 'from_work' | 'blank' = 'from_work',
+      targetProject: DocumentProject = project,
+      options?: { overwrite?: boolean },
+    ): Promise<DocumentProject> => {
+      if (!supportsUnifiedFormats(targetProject)) {
+        return targetProject;
+      }
+
+      const existingVariant = targetProject.formats?.[format];
+      const shouldGenerate = !existingVariant || options?.overwrite;
+      const variant = shouldGenerate
+        ? format === 'defense'
+          ? mode === 'blank'
+            ? buildBlankDefenseVariant()
+            : buildDefenseVariantFromWork(targetProject)
+          : mode === 'blank'
+            ? buildBlankPosterVariant()
+            : buildPosterVariantFromWork(targetProject)
+        : existingVariant;
+
+      const updated: DocumentProject = {
+        ...targetProject,
+        activeFormat: format,
+        formats: {
+          ...targetProject.formats,
+          [format]: variant,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (targetProject.id === project.id && shouldGenerate) {
+        recordHistorySnapshot(targetProject, true);
+      }
+
+      await saveProject(updated, false);
       const all = await listProjects(activeOwner);
       setProjects(all);
       skipNextAutoSaveRef.current = true;
-      clearHistory();
-      setProject(generated);
-      setActiveProjectId(generated.id, activeOwner);
-      return generated;
+      setProject(updated);
+      setActiveProjectId(updated.id, activeOwner);
+      return updated;
     },
-    [project, projects, activeOwner, clearHistory, setProject],
+    [project, activeOwner, recordHistorySnapshot, setProject],
+  );
+
+  const handleGenerateDefenseSlides = useCallback(
+    async (sourceProject: DocumentProject = project): Promise<DocumentProject> =>
+      handleEnsureFormatVariant('defense', 'from_work', sourceProject, { overwrite: false }),
+    [project, handleEnsureFormatVariant],
   );
 
   const handleGeneratePosterFromWork = useCallback(
-    async (sourceProject: DocumentProject = project): Promise<DocumentProject> => {
-      const generated = generatePosterFromWorkProject(sourceProject, projects);
-      generated.ownerEmail = activeOwner;
-      await saveProject(generated, false);
-      const all = await listProjects(activeOwner);
-      setProjects(all);
-      skipNextAutoSaveRef.current = true;
-      clearHistory();
-      setProject(generated);
-      setActiveProjectId(generated.id, activeOwner);
-      return generated;
-    },
-    [project, projects, activeOwner, clearHistory, setProject],
+    async (sourceProject: DocumentProject = project): Promise<DocumentProject> =>
+      handleEnsureFormatVariant('poster', 'from_work', sourceProject, { overwrite: false }),
+    [project, handleEnsureFormatVariant],
   );
 
   const isDriveLinked = Boolean(getDriveAccessToken) && activeOwner !== 'local';
@@ -992,6 +1062,8 @@ export function useProjectWorkspace({
     handleCreateInstitutionalProject,
     handleRenameProject,
     handleDuplicateProject,
+    handleSwitchFormat,
+    handleEnsureFormatVariant,
     handleGenerateDefenseSlides,
     handleGeneratePosterFromWork,
     handleUpdatePublicLink,

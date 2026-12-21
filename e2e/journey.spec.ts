@@ -23,6 +23,7 @@ test.describe('Épico 11 (RDJ-11) — Jornada do TCC, conquistas, sequência e p
 
     // 1. Cria um documento em branco novo e confere estado inicial de "Minha Jornada" (RDJ-11.4 Cenário 2)
     await createProject(page, 'TCC Jornada Privada', /Criar Em branco/i);
+    await page.getByRole('button', { name: 'Menu do perfil local' }).click();
     await page.getByTestId('header-journey-button').click();
 
     const journeyDialog = page.getByRole('dialog', { name: 'Minha Jornada' });
@@ -44,10 +45,10 @@ test.describe('Épico 11 (RDJ-11) — Jornada do TCC, conquistas, sequência e p
     await expect(page.getByText('Conquista desbloqueada: Mil palavras')).toBeVisible();
     // Foco continua no editor
     await expect(firstParagraph).toBeFocused();
-    // Contador de sequência passa para 1d (>= 50 palavras líquidas hoje)
-    await expect(page.getByTestId('header-streak-counter')).toHaveText('1d');
 
-    // 3. Abre Minha Jornada -> Compartilhar cartão 1:1 e 9:16 com privacidade do título (RDJ-11.3)
+    // 3. Abre Minha Jornada pelo menu do perfil -> confere contador de sequência 1d e compartilha cartão (RDJ-11.3)
+    await page.getByRole('button', { name: 'Menu do perfil local' }).click();
+    await expect(page.getByTestId('header-streak-counter')).toHaveText('1d');
     await page.getByTestId('header-journey-button').click();
     await expect(journeyDialog.getByTestId('journey-initial-empty-state')).toHaveCount(0);
     await expect(journeyDialog.getByTestId('journey-current-streak')).toContainText('1 dia');
@@ -120,6 +121,7 @@ test.describe('Épico 11 (RDJ-11) — Jornada do TCC, conquistas, sequência e p
     await settingsDialog.getByRole('button', { name: 'Fechar', exact: true }).click();
 
     await expect(page.getByText('Conquista desbloqueada: Primeira referência')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Menu do perfil local' }).click();
     await page.getByTestId('header-journey-button').click();
     await journeyDialog.getByRole('tab', { name: /Conquistas/i }).click();
     await expect(journeyDialog.getByTestId('achievement-unlocked-first_reference')).toBeVisible();

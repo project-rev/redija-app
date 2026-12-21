@@ -9,6 +9,7 @@ import {
   DocumentProject,
   PresentationAspectRatio,
   PresentationTheme,
+  ProjectFormat,
   ProjectTemplateType,
   ReferenceOrdering,
   SubImageItem,
@@ -26,13 +27,16 @@ import { copyVisualBlockToPresentation } from '@/core/transpiler/slideGenerator'
 import {
   ArrowUpRight,
   FileEdit,
+  FileText,
   Image as ImageIcon,
+  LayoutTemplate,
   Loader2,
   Mic,
   Minus,
   Palette,
   Plus,
   Presentation,
+  RefreshCw,
   Sparkles,
   Square,
   X,
@@ -74,6 +78,17 @@ interface EditorProps {
   presentationAspectRatio?: PresentationAspectRatio;
   sourceProject?: DocumentProject | null;
   sourceProjectName?: string;
+  /** Projeto suporta alternar entre Trabalho | Defesa | Pôster no mesmo projeto. */
+  supportsUnifiedFormats?: boolean;
+  activeFormat?: ProjectFormat;
+  hasDefenseVariant?: boolean;
+  hasPosterVariant?: boolean;
+  onSwitchFormat?: (format: ProjectFormat) => void;
+  onGenerateFormatVariant?: (
+    format: 'defense' | 'poster',
+    mode: 'from_work' | 'blank',
+    options?: { overwrite?: boolean },
+  ) => void;
   citationStyle?: 'uppercase' | 'titlecase';
   citationFormat?: CitationFormat;
   referenceOrdering?: ReferenceOrdering;
@@ -112,6 +127,12 @@ export const Editor: React.FC<EditorProps> = ({
   presentationAspectRatio = '16:9',
   sourceProject = null,
   sourceProjectName,
+  supportsUnifiedFormats = false,
+  activeFormat = 'work',
+  hasDefenseVariant = false,
+  hasPosterVariant = false,
+  onSwitchFormat,
+  onGenerateFormatVariant,
   citationStyle = 'titlecase',
   citationFormat,
   referenceOrdering = 'alphabetical',
@@ -142,6 +163,11 @@ export const Editor: React.FC<EditorProps> = ({
   const [isSourceFigurePickerOpen, setIsSourceFigurePickerOpen] = useState(false);
 
   const isPresentation = templateType === 'presentation';
+  const isPoster = templateType === 'poster';
+  const isVariantEmpty =
+    supportsUnifiedFormats &&
+    ((activeFormat === 'defense' && !hasDefenseVariant) ||
+      (activeFormat === 'poster' && !hasPosterVariant));
   const slideCount = useMemo(
     () => (isPresentation ? blocks.filter((b) => b.type === 'h1').length : 0),
     [isPresentation, blocks],
@@ -597,21 +623,104 @@ export const Editor: React.FC<EditorProps> = ({
     </div>
   );
 
+  const formatTabs: {
+    id: ProjectFormat;
+    label: string;
+    icon: React.ReactNode;
+    hasContent: boolean;
+  }[] = [
+    {
+      id: 'work',
+      label: 'Trabalho',
+      icon: <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+      hasContent: true,
+    },
+    {
+      id: 'defense',
+      label: 'Defesa',
+      icon: <Presentation className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+      hasContent: hasDefenseVariant,
+    },
+    {
+      id: 'poster',
+      label: 'Pôster',
+      icon: <LayoutTemplate className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+      hasContent: hasPosterVariant,
+    },
+  ];
+
+  const handleRegenerateFromWork = (targetFormat: 'defense' | 'poster') => {
+    if (!onGenerateFormatVariant || readOnly) return;
+    const label = targetFormat === 'defense' ? 'os slides de defesa' : 'o pôster A0';
+    const confirmed = window.confirm(
+      `Atualizar ${label} a partir do texto atual do Trabalho? As edições feitas manualmente neste formato serão substituídas (você pode desfazer com Ctrl+Z).`,
+    );
+    if (!confirmed) return;
+    onGenerateFormatVariant(targetFormat, 'from_work', { overwrite: true });
+  };
+
+  const formatSwitcher =
+    supportsUnifiedFormats && onSwitchFormat ? (
+      <div
+        role="tablist"
+        aria-label="Formato do projeto"
+        data-testid="editor-format-switcher"
+        className="inline-flex items-center gap-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-0.5 border border-slate-200/80 dark:border-slate-700"
+      >
+        {formatTabs.map((tab) => {
+          const isActive = activeFormat === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              data-testid={`format-tab-${tab.id}`}
+              onClick={() => onSwitchFormat(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                isActive
+                  ? 'bg-white dark:bg-slate-900 text-brand-800 dark:text-brand-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+              {tab.id !== 'work' && tab.hasContent && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-brand-600 dark:bg-brand-400 shrink-0"
+                  title={`${tab.label} criado neste projeto`}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+
   return (
     <section
       aria-label="Editor de texto"
       className="flex-1 min-w-0 h-full flex flex-col bg-surface"
     >
-      {/* Barra do painel: mesmo padrão do PDF, com ditado por voz e controles no canto superior direito */}
+      {/* Barra do painel: seletor de formato no topo da área do editor, ditado por voz e controles */}
       {!isCompact ? (
-        <div className="min-h-10 shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-1 flex items-center justify-between gap-2 text-xs text-slate-600">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <FileEdit className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
-            <span className="font-medium truncate">Texto</span>
-            <span className="text-slate-500 shrink-0">• {blocks.length} blocos</span>
+        <div className="min-h-10 shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div className="flex items-center gap-2 min-w-0">
+            {formatSwitcher ?? (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <FileEdit className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
+                <span className="font-medium truncate">Texto</span>
+              </div>
+            )}
+            {!isVariantEmpty && (
+              <span className="text-slate-500 shrink-0 hidden xl:inline">
+                • {blocks.length} blocos
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
-            {dictationControls}
+            {!isVariantEmpty && dictationControls}
             <PaneWindowControls
               label="Texto"
               isMaximized={isMaximized}
@@ -623,9 +732,12 @@ export const Editor: React.FC<EditorProps> = ({
           </div>
         </div>
       ) : (
-        (dictation.isSupported || dictation.isRecording || Boolean(dictation.lastSession)) && (
-          <div className="min-h-9 shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-1 flex items-center justify-end gap-2 text-xs">
-            {dictationControls}
+        (formatSwitcher ||
+          (!isVariantEmpty &&
+            (dictation.isSupported || dictation.isRecording || Boolean(dictation.lastSession)))) && (
+          <div className="min-h-10 shrink-0 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0 overflow-x-auto">{formatSwitcher}</div>
+            {!isVariantEmpty && dictationControls}
           </div>
         )
       )}
@@ -665,8 +777,62 @@ export const Editor: React.FC<EditorProps> = ({
             </div>
           )}
 
+          {/* Estado inicial quando Defesa ou Pôster ainda não foi criado neste projeto */}
+          {isVariantEmpty && (activeFormat === 'defense' || activeFormat === 'poster') && (
+            <div
+              data-testid={`empty-format-${activeFormat}`}
+              className="my-6 p-6 sm:p-8 rounded-2xl border border-brand-200/80 dark:border-brand-800/60 bg-gradient-to-br from-brand-50/60 to-white dark:from-brand-950/30 dark:to-slate-900 text-center space-y-4"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-brand-100 dark:bg-brand-900/60 text-brand-700 dark:text-brand-300 flex items-center justify-center mx-auto">
+                {activeFormat === 'defense' ? (
+                  <Presentation className="w-6 h-6" />
+                ) : (
+                  <LayoutTemplate className="w-6 h-6" />
+                )}
+              </div>
+              <div className="space-y-1.5 max-w-md mx-auto">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {activeFormat === 'defense'
+                    ? 'Slides de Defesa deste projeto'
+                    : 'Pôster Científico A0 deste projeto'}
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                  {activeFormat === 'defense'
+                    ? 'Gere uma apresentação 16:9 com capa, seções, figuras e referências sem criar um projeto separado. Título, autor, instituição e referências continuam sincronizados com o Trabalho.'
+                    : 'Gere um pôster científico A0 em 3 colunas com síntese das seções e principais figuras dentro deste mesmo projeto. Metadados e referências continuam sincronizados com o Trabalho.'}
+                </p>
+              </div>
+              {!readOnly && onGenerateFormatVariant && (
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    data-testid={`generate-${activeFormat}-from-work-button`}
+                    onClick={() => onGenerateFormatVariant(activeFormat, 'from_work')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold shadow-sm transition-colors"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {activeFormat === 'defense'
+                        ? 'Gerar slides a partir do trabalho'
+                        : 'Gerar pôster a partir do trabalho'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`generate-${activeFormat}-blank-button`}
+                    onClick={() => onGenerateFormatVariant(activeFormat, 'blank')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Começar em branco</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Barra Contextual de Apresentação de Defesa (RDJ-09.2, RDJ-09.3, RDJ-09.4, RDJ-09.5) */}
-          {isPresentation && (
+          {isPresentation && !isVariantEmpty && (
             <div className="mb-4 p-3 rounded-xl border border-brand-200 bg-brand-50/60 flex flex-col gap-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -674,7 +840,7 @@ export const Editor: React.FC<EditorProps> = ({
                     <Presentation className="w-3.5 h-3.5" />
                     <span>{slideCount} Slides (+ Capa)</span>
                   </span>
-                  {(sourceProjectName || sourceProject?.name) && (
+                  {!supportsUnifiedFormats && (sourceProjectName || sourceProject?.name) && (
                     <span
                       data-testid="generated-from-banner"
                       className="text-xs text-brand-900 truncate flex items-center gap-1"
@@ -750,6 +916,18 @@ export const Editor: React.FC<EditorProps> = ({
                     </button>
                   )}
 
+                  {supportsUnifiedFormats && !readOnly && onGenerateFormatVariant && (
+                    <button
+                      type="button"
+                      onClick={() => handleRegenerateFromWork('defense')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium transition-colors"
+                      title="Regerar os slides a partir do texto atual do Trabalho"
+                    >
+                      <RefreshCw className="w-3 h-3 text-brand-700" />
+                      <span>Atualizar do trabalho</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={addNewSlide}
@@ -767,8 +945,46 @@ export const Editor: React.FC<EditorProps> = ({
             </div>
           )}
 
-          {/* Banner de Origem para Pôster A0 gerado em 1 clique (RDJ-09.7) */}
-          {!isPresentation && (sourceProjectName || sourceProject?.name) && (
+          {/* Barra Contextual de Pôster A0 quando unificado ao projeto */}
+          {isPoster && supportsUnifiedFormats && !isVariantEmpty && (
+            <div className="mb-4 p-3 rounded-xl border border-brand-200 bg-brand-50/60 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-brand-700 text-white text-xs font-bold uppercase tracking-wide shrink-0">
+                  <LayoutTemplate className="w-3.5 h-3.5" />
+                  <span>Pôster A0</span>
+                </span>
+                <span className="text-xs text-brand-900">
+                  Vinculado ao Trabalho (título, autores, instituição e referências sincronizados)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {sourceProject && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSourceFigurePickerOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-brand-300 hover:bg-brand-100 text-brand-800 text-xs font-semibold transition-colors"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-brand-700" />
+                    <span>Inserir figura do trabalho</span>
+                  </button>
+                )}
+                {!readOnly && onGenerateFormatVariant && (
+                  <button
+                    type="button"
+                    onClick={() => handleRegenerateFromWork('poster')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium transition-colors"
+                    title="Regerar o pôster a partir do texto atual do Trabalho"
+                  >
+                    <RefreshCw className="w-3 h-3 text-brand-700" />
+                    <span>Atualizar do trabalho</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Banner de Origem para Pôster A0 gerado em 1 clique (projetos legados avulsos) */}
+          {!isPresentation && !supportsUnifiedFormats && (sourceProjectName || sourceProject?.name) && (
             <div
               data-testid="generated-from-banner"
               className="mb-3 px-3 py-2 rounded-xl border border-brand-200 bg-brand-50/50 text-xs text-brand-900 flex items-center justify-between gap-2"
@@ -892,29 +1108,31 @@ export const Editor: React.FC<EditorProps> = ({
           })}
 
           {/* Botão para adicionar bloco no final */}
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                addBlock(blocks[blocks.length - 1]?.id ?? '', isPresentation ? 'bullet' : 'paragraph')
-              }
-              className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isPresentation ? 'Adicionar tópico ao slide' : 'Adicionar parágrafo'}</span>
-            </button>
-
-            {isPresentation && (
+          {!isVariantEmpty && (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={addNewSlide}
-                className="flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-800 py-2 px-3 rounded-md bg-brand-50 hover:bg-brand-100 transition-colors"
+                onClick={() =>
+                  addBlock(blocks[blocks.length - 1]?.id ?? '', isPresentation ? 'bullet' : 'paragraph')
+                }
+                className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-brand-600 py-2 px-3 rounded-md hover:bg-slate-50 transition-colors"
               >
-                <Presentation className="w-3.5 h-3.5" />
-                <span>Adicionar Slide</span>
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isPresentation ? 'Adicionar tópico ao slide' : 'Adicionar parágrafo'}</span>
               </button>
-            )}
-          </div>
+
+              {isPresentation && (
+                <button
+                  type="button"
+                  onClick={addNewSlide}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-800 py-2 px-3 rounded-md bg-brand-50 hover:bg-brand-100 transition-colors"
+                >
+                  <Presentation className="w-3.5 h-3.5" />
+                  <span>Adicionar Slide</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

@@ -389,6 +389,19 @@ export interface PublicReadingLink {
   publishedContentSignature?: string;
 }
 
+export type ProjectFormat = 'work' | 'defense' | 'poster';
+
+export interface ProjectFormatVariant {
+  blocks: Block[];
+  templateConfig?: TemplateConfig;
+  updatedAt?: string;
+}
+
+export interface ProjectFormatsMap {
+  defense?: ProjectFormatVariant;
+  poster?: ProjectFormatVariant;
+}
+
 export interface DocumentProject {
   id: string;
   name: string;
@@ -404,12 +417,16 @@ export interface DocumentProject {
   metadata: DocumentMetadata;
   blocks: Block[];
   references: AcademicReference[];
+  /** Formato ativo no editor para projetos unificados ('work' | 'defense' | 'poster'). */
+  activeFormat?: ProjectFormat;
+  /** Formatos derivados vinculados ao mesmo projeto (slides de defesa e pôster A0). */
+  formats?: ProjectFormatsMap;
   updatedAt: string;
   deletedAt?: string | null;
   /** Ausente/`null` quando a lixeira local e o Drive estão de acordo. */
   driveTrashSync?: DriveTrashSyncState | null;
 
-  // Vínculo com o trabalho de origem (ex.: Slides de defesa ou Pôster gerados em 1 clique — RDJ-09)
+  // Vínculo legado com o trabalho de origem (projetos avulsos antigos)
   sourceProjectId?: string;
   sourceProjectName?: string;
   generatedFrom?: SourceProjectOrigin;
