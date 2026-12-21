@@ -133,7 +133,6 @@ export function useDriveSyncOrchestrator({
 
   const isDriveSyncingRef = useRef(false);
   const isListingDriveRef = useRef(false);
-  const lastDriveListAtRef = useRef(0);
   const driveFileIdByProjectIdRef = useRef<Record<string, string>>({});
   const lastSyncedSignatureRef = useRef<Record<string, string>>({});
   const activeProjectRef = useRef(project);
@@ -324,12 +323,7 @@ export function useDriveSyncOrchestrator({
     async (interactive = false) => {
       if (!isAuthenticated || !user) return;
       if (isListingDriveRef.current) return;
-      const now = Date.now();
-      if (!interactive && now - lastDriveListAtRef.current < 10_000) {
-        return;
-      }
       isListingDriveRef.current = true;
-      lastDriveListAtRef.current = now;
       setIsSyncingDrive(true);
       try {
         const token = await getValidAccessToken(interactive);
