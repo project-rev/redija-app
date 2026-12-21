@@ -30,6 +30,12 @@ export const LOCAL_YJS_ORIGIN = 'local-user';
 export const REMOTE_YJS_ORIGIN = 'remote-sync';
 const ASSET_REF_PREFIX = 'redija-asset:';
 const TIPTAP_FRAGMENT_PREFIX = 'tiptap:';
+/**
+ * Teto de segurança para `yjsStateBase64` (somente texto/metadados, pois imagens ficam em `assets`).
+ * Se um estado binário ultrapassar ~3 MB (4M chars Base64), reconstrói um `Y.Doc` enxuto a partir
+ * do snapshot legível para evitar estouro de memória (auto-compactação defensiva).
+ */
+const MAX_YJS_STATE_BASE64_CHARS = 4 * 1024 * 1024;
 
 let collabV2EnabledFlag = true;
 
@@ -418,7 +424,10 @@ export function projectToYDoc(
   existingAssets: Record<string, string> = {},
 ): { ydoc: Y.Doc; assets: Record<string, string> } {
   const ydoc = new Y.Doc();
-  if (project.yjsStateBase64) {
+  if (
+    project.yjsStateBase64 &&
+    project.yjsStateBase64.length <= MAX_YJS_STATE_BASE64_CHARS
+  ) {
     try {
       const bytes = base64ToUint8(project.yjsStateBase64);
       if (bytes.byteLength > 0) {
@@ -593,41 +602,47 @@ export function mergeCollaborativeProjects(
 ): { mergedProject: DocumentProject; yjsStateBase64: string; assets: Record<string, string> } {
   const localBuilt = projectToYDoc(localProject);
   const remoteBuilt = projectToYDoc(remoteProject, remoteAssets);
-
-  const mergedAssets: Record<string, string> = {
-    ...remoteBuilt.assets,
-    ...localBuilt.assets,
-  };
-
   const mergedDoc = new Y.Doc();
-  const localUpdate = Y.encodeStateAsUpdate(localBuilt.ydoc);
-  const remoteUpdate = Y.encodeStateAsUpdate(remoteBuilt.ydoc);
 
-  Y.applyUpdate(mergedDoc, remoteUpdate, REMOTE_YJS_ORIGIN);
-  Y.applyUpdate(mergedDoc, localUpdate, REMOTE_YJS_ORIGIN);
+  try {
+    const mergedAssets: Record<string, string> = {
+      ...remoteBuilt.assets,
+      ...localBuilt.assets,
+    };
 
-  const envelope: Partial<DocumentProject> = {
-    ...remoteProject,
-    ...localProject,
-    id: localProject.id || remoteProject.id,
-    driveFileId: localProject.driveFileId || remoteProject.driveFileId,
-    driveHeadRevisionId: remoteProject.driveHeadRevisionId || localProject.driveHeadRevisionId,
-    ownerEmail: localProject.ownerEmail || remoteProject.ownerEmail,
-    isSharedWithMe: localProject.isSharedWithMe ?? remoteProject.isSharedWithMe,
-    sharedBy: localProject.sharedBy ?? remoteProject.sharedBy,
-    canEdit: remoteProject.canEdit ?? localProject.canEdit ?? true,
-    updatedAt:
-      remoteProject.updatedAt > localProject.updatedAt
-        ? remoteProject.updatedAt
-        : localProject.updatedAt,
-  };
+    const localUpdate = Y.encodeStateAsUpdate(localBuilt.ydoc);
+    const remoteUpdate = Y.encodeStateAsUpdate(remoteBuilt.ydoc);
 
-  const mergedProject = yDocToProject(mergedDoc, mergedAssets, envelope);
-  return {
-    mergedProject,
-    yjsStateBase64: mergedProject.yjsStateBase64!,
-    assets: mergedAssets,
-  };
+    Y.applyUpdate(mergedDoc, remoteUpdate, REMOTE_YJS_ORIGIN);
+    Y.applyUpdate(mergedDoc, localUpdate, REMOTE_YJS_ORIGIN);
+
+    const envelope: Partial<DocumentProject> = {
+      ...remoteProject,
+      ...localProject,
+      id: localProject.id || remoteProject.id,
+      driveFileId: localProject.driveFileId || remoteProject.driveFileId,
+      driveHeadRevisionId: remoteProject.driveHeadRevisionId || localProject.driveHeadRevisionId,
+      ownerEmail: localProject.ownerEmail || remoteProject.ownerEmail,
+      isSharedWithMe: localProject.isSharedWithMe ?? remoteProject.isSharedWithMe,
+      sharedBy: localProject.sharedBy ?? remoteProject.sharedBy,
+      canEdit: remoteProject.canEdit ?? localProject.canEdit ?? true,
+      updatedAt:
+        remoteProject.updatedAt > localProject.updatedAt
+          ? remoteProject.updatedAt
+          : localProject.updatedAt,
+    };
+
+    const mergedProject = yDocToProject(mergedDoc, mergedAssets, envelope);
+    return {
+      mergedProject,
+      yjsStateBase64: mergedProject.yjsStateBase64!,
+      assets: mergedAssets,
+    };
+  } finally {
+    localBuilt.ydoc.destroy();
+    remoteBuilt.ydoc.destroy();
+    mergedDoc.destroy();
+  }
 }
 
 /**
@@ -648,22 +663,26 @@ export function serializeRedijaPayload(project: DocumentProject): string {
   }
 
   const { ydoc, assets } = projectToYDoc(cleanProject);
-  const yjsState = uint8ToBase64(Y.encodeStateAsUpdate(ydoc));
-  const snapshot: DocumentProject = {
-    ...cleanProject,
-    yjsStateBase64: yjsState,
-  };
+  try {
+    const yjsState = uint8ToBase64(Y.encodeStateAsUpdate(ydoc));
+    const snapshot: DocumentProject = {
+      ...cleanProject,
+      yjsStateBase64: yjsState,
+    };
 
-  const payload: RedijaBackupFile = {
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    yjsState,
-    assets,
-    snapshot,
-    project: snapshot,
-  };
+    const payload: RedijaBackupFile = {
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      yjsState,
+      assets,
+      snapshot,
+      project: snapshot,
+    };
 
-  return JSON.stringify(payload, null, 2);
+    return JSON.stringify(payload, null, 2);
+  } finally {
+    ydoc.destroy();
+  }
 }
 
 /**
@@ -694,10 +713,15 @@ export function parseRedijaPayload(
       ? (obj.assets as Record<string, string>)
       : {};
 
-  // Formato .redija v2 com estado binário Yjs
-  if (obj.version === 2 && typeof obj.yjsState === 'string' && obj.yjsState.trim().length > 0) {
+  // Formato .redija v2 com estado binário Yjs (dentro do teto saudável de memória)
+  if (
+    obj.version === 2 &&
+    typeof obj.yjsState === 'string' &&
+    obj.yjsState.trim().length > 0 &&
+    obj.yjsState.length <= MAX_YJS_STATE_BASE64_CHARS
+  ) {
+    const ydoc = new Y.Doc();
     try {
-      const ydoc = new Y.Doc();
       const bytes = base64ToUint8(obj.yjsState);
       Y.applyUpdate(ydoc, bytes, 'import-v2');
       const snapEnvelope =
@@ -719,7 +743,11 @@ export function parseRedijaPayload(
           updatedAt: new Date().toISOString(),
         };
         const rebuilt = projectToYDoc({ ...restored, yjsStateBase64: undefined }, rawAssets);
-        restored.yjsStateBase64 = uint8ToBase64(Y.encodeStateAsUpdate(rebuilt.ydoc));
+        try {
+          restored.yjsStateBase64 = uint8ToBase64(Y.encodeStateAsUpdate(rebuilt.ydoc));
+        } finally {
+          rebuilt.ydoc.destroy();
+        }
       }
       return { project: restored, assets: rawAssets };
     } catch {
@@ -727,6 +755,8 @@ export function parseRedijaPayload(
         'Não foi possível converter o estado colaborativo deste arquivo .redija. Seus dados originais foram preservados.',
         jsonString,
       );
+    } finally {
+      ydoc.destroy();
     }
   }
 
@@ -766,6 +796,10 @@ export function parseRedijaPayload(
   }
 
   const { ydoc, assets } = projectToYDoc(normalized);
-  const converted = yDocToProject(ydoc, assets, normalized);
-  return { project: converted, assets };
+  try {
+    const converted = yDocToProject(ydoc, assets, normalized);
+    return { project: converted, assets };
+  } finally {
+    ydoc.destroy();
+  }
 }

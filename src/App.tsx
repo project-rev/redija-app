@@ -215,13 +215,6 @@ export const App: React.FC = () => {
     broadcastYjsStateRef.current = broadcastYjsState;
   }, [broadcastYjsState]);
 
-  const broadcastCurrentYjsSnapshot = useCallback(() => {
-    const state = getEncodedYjsState();
-    if (state) {
-      broadcastYjsState(state.update, state.assets);
-    }
-  }, [getEncodedYjsState, broadcastYjsState]);
-
   // Sem trabalhos, a própria Home mostra o estado vazio (não há modal para abrir)
   const handleEmptyWorkspace = useCallback(() => { }, []);
   const handleProjectImported = useCallback(
@@ -273,8 +266,6 @@ export const App: React.FC = () => {
     isSessionActive,
     recordHistorySnapshot,
     clearHistory,
-    onBroadcastBlocksSync: broadcastCurrentYjsSnapshot,
-    onBroadcastBlockUpdate: broadcastCurrentYjsSnapshot,
     onEmptyWorkspace: handleEmptyWorkspace,
     onProjectImported: handleProjectImported,
     onReferenceUpdated: clearEditingReference,
