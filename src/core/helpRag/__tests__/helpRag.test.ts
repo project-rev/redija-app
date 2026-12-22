@@ -39,6 +39,12 @@ describe('helpKnowledgeBase (RDJ-14.1)', () => {
       offlineHits.some((h) => h.chunk.id === 'faq-offline-pwa' || h.chunk.id === 'pwa-offline'),
     ).toBe(true);
 
+    const disconnectedHits = searchHelpKnowledge('como usar desconectado');
+    expect(disconnectedHits.length).toBeGreaterThan(0);
+    expect(
+      disconnectedHits.some((h) => h.chunk.id === 'faq-offline-pwa' || h.chunk.id === 'pwa-offline'),
+    ).toBe(true);
+
     const wordHits = searchHelpKnowledge('como importar arquivo word docx');
     expect(wordHits.length).toBeGreaterThan(0);
     expect(wordHits[0].chunk.id).toBe('importadores');
@@ -197,6 +203,7 @@ describe('helpRagClient (RDJ-14.2)', () => {
     expect(mockFetch).not.toHaveBeenCalled();
     expect(res.mode).toBe('ai-local');
     expect(res.canEnableAi).toBe(false);
+    expect(res.fallbackNotice).toContain('extrativo');
     expect(res.sources.length).toBeGreaterThan(0);
   });
 
@@ -210,5 +217,6 @@ describe('helpRagClient (RDJ-14.2)', () => {
     expect(res.mode).toBe('local-search');
     expect(res.sources).toEqual([]);
     expect(res.answer).toContain('Não encontrei');
+    expect(res.answer).toContain('Relatar problema');
   });
 });
