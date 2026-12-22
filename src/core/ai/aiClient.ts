@@ -145,12 +145,13 @@ function mapHttpErrorMessage(status: number, rawBody: string): string {
   return `Erro ao consultar o provedor de IA (HTTP ${status}). Tente novamente em instantes.`;
 }
 
-async function callProviderPrompt(
+export async function callProviderPrompt(
   settings: AiSettingsRecord,
   systemPrompt: string,
   userPrompt: string,
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = AI_REQUEST_TIMEOUT_MS,
+  temperature: number = 0.3,
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -170,7 +171,7 @@ async function callProviderPrompt(
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: { temperature: 0.3 },
+          generationConfig: { temperature },
         }),
       });
       if (!res.ok) {
@@ -205,7 +206,7 @@ async function callProviderPrompt(
         signal: controller.signal,
         body: JSON.stringify({
           model,
-          temperature: 0.3,
+          temperature,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },

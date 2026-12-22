@@ -97,13 +97,24 @@ export async function removeLocalModel(): Promise<void> {
  * Garante funcionamento 100% sem internet (zero chamadas `fetch` externas).
  */
 export async function runLocalOfflineInference(params: {
-  task: 'academic' | 'cohesion' | 'summarize' | 'abstract' | 'keywords' | 'english_abstract';
+  task:
+    | 'academic'
+    | 'cohesion'
+    | 'summarize'
+    | 'abstract'
+    | 'keywords'
+    | 'english_abstract'
+    | 'help_rag';
   inputText: string;
   minWords?: number;
   maxWords?: number;
 }): Promise<string> {
   const clean = params.inputText.trim();
   if (!clean) return '';
+
+  if (params.task === 'help_rag') {
+    return clean;
+  }
 
   if (params.task === 'keywords') {
     const words = clean
