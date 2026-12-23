@@ -65,12 +65,6 @@ export interface WorkerRenderPagesRequest {
   artifactId?: number;
   pixelPerPt?: number;
   backgroundColor?: string;
-  /** Índices específicos a rasterizar (em ordem de prioridade). Omitido = todas as páginas. */
-  pageIndices?: number[];
-}
-
-export interface WorkerCancelRenderRequest {
-  type: 'cancel-render';
 }
 
 export interface WorkerGetPagesInfoRequest {
@@ -83,7 +77,6 @@ export interface WorkerGetPagesInfoRequest {
 export type WorkerRequest =
   | WorkerCompileRequest
   | WorkerRenderPagesRequest
-  | WorkerCancelRenderRequest
   | WorkerGetPagesInfoRequest;
 
 export interface WorkerCompileResponse {
@@ -134,23 +127,16 @@ const workerAccessModel = createTypstMemoryAccessModel();
 const workerPackageRegistry = new WorkerPackageRegistry(workerAccessModel);
 const binaryAssetCache = new Map<string, Uint8Array>();
 const compileQueue = createSerializedCompileQueue();
-const MAX_RETAINED_VECTOR_ARTIFACTS = 4;
-const compiledVectorArtifacts = new Map<number, Uint8Array>();
-
-function storeCompiledVectorArtifact(artifactId: number, bytes: Uint8Array): void {
-  if (compiledVectorArtifacts.has(artifactId)) {
-    compiledVectorArtifacts.delete(artifactId);
-  } else if (compiledVectorArtifacts.size >= MAX_RETAINED_VECTOR_ARTIFACTS) {
-    const oldest = compiledVectorArtifacts.keys().next().value;
-    if (oldest !== undefined) compiledVectorArtifacts.delete(oldest);
-  }
-  compiledVectorArtifacts.set(artifactId, bytes);
-}
+let lastCompiledVectorArtifact: { artifactId: number; bytes: Uint8Array } | null = null;
 
 function resolveVectorArtifact(artifact?: Uint8Array, artifactId?: number): Uint8Array | null {
   if (artifact) return artifact;
-  if (typeof artifactId === 'number') {
-    return compiledVectorArtifacts.get(artifactId) ?? null;
+  if (
+    typeof artifactId === 'number' &&
+    lastCompiledVectorArtifact &&
+    lastCompiledVectorArtifact.artifactId === artifactId
+  ) {
+    return lastCompiledVectorArtifact.bytes;
   }
   return null;
 }
@@ -435,7 +421,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           // Se for compilação vetorial com sucesso, já extrai os metadados de página no próprio worker
           if (type === 'compile-vector' && artifact) {
             if (keepArtifactInWorker) {
-              storeCompiledVectorArtifact(id, artifact);
+              lastCompiledVectorArtifact = { artifactId: id, bytes: artifact };
             }
             try {
               const renderer = await getRenderer();
@@ -524,20 +510,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     return;
   }
 
-  if (data.type === 'cancel-render') {
-    latestRenderRequestId = 0;
-    return;
-  }
-
   if (data.type === 'render-pages') {
-    const {
-      id,
-      artifact,
-      artifactId,
-      pixelPerPt = 2.5,
-      backgroundColor = '#ffffff',
-      pageIndices,
-    } = data;
+    const { id, artifact, artifactId, pixelPerPt = 2.5, backgroundColor = '#ffffff' } = data;
     latestRenderRequestId = id;
 
     void (async () => {
@@ -562,14 +536,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           },
           async (session: RenderSession) => {
             const pagesInfo = session.retrievePagesInfo();
-            const indicesToRender =
-              Array.isArray(pageIndices) && pageIndices.length > 0
-                ? pageIndices.filter((idx) => idx >= 0 && idx < pagesInfo.length)
-                : Array.from({ length: pagesInfo.length }, (_, idx) => idx);
 
-            for (const i of indicesToRender) {
-              // Se uma solicitação de renderização mais recente chegou ou foi cancelada, interrompe
-              if (latestRenderRequestId !== id) {
+            for (let i = 0; i < pagesInfo.length; i++) {
+              // Se uma solicitação de renderização mais recente chegou, interrompe o trabalho obsoleto
+              if (latestRenderRequestId > id) {
                 return;
               }
 
@@ -592,7 +562,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
                     },
                   });
 
-                  if (latestRenderRequestId !== id) {
+                  if (latestRenderRequestId > id) {
                     return;
                   }
 

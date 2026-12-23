@@ -346,20 +346,6 @@ export async function compileToPdf(
  * via OffscreenCanvas, transferindo ImageBitmaps para a thread principal sem
  * travar o loop de renderização do React.
  */
-/**
- * Interrompe imediatamente qualquer sessão de rasterização em andamento no Worker
- * (ex.: ao desmontar o PdfPreview, alternar para "Código Typst" ou iniciar nova compilação).
- */
-export function cancelActiveRender(): void {
-  if (activeRenderSession) {
-    if (activeRenderSession.timeoutId) clearTimeout(activeRenderSession.timeoutId);
-    activeRenderSession = null;
-  }
-  if (workerInstance) {
-    workerInstance.postMessage({ type: 'cancel-render' });
-  }
-}
-
 export async function renderVectorToCanvases(
   artifactOrId: Uint8Array | number,
   getCanvasForPage: (
@@ -369,7 +355,6 @@ export async function renderVectorToCanvases(
   ) => HTMLCanvasElement | null,
   pixelPerPt = 2.5,
   backgroundColor = '#ffffff',
-  pageIndices?: number[],
 ): Promise<PageDimension[]> {
   const worker = getWorker();
   const id = ++requestCounter;
@@ -396,22 +381,8 @@ export async function renderVectorToCanvases(
 
     const payload =
       typeof artifactOrId === 'number'
-        ? {
-            id,
-            type: 'render-pages',
-            artifactId: artifactOrId,
-            pixelPerPt,
-            backgroundColor,
-            ...(pageIndices ? { pageIndices } : {}),
-          }
-        : {
-            id,
-            type: 'render-pages',
-            artifact: artifactOrId,
-            pixelPerPt,
-            backgroundColor,
-            ...(pageIndices ? { pageIndices } : {}),
-          };
+        ? { id, type: 'render-pages', artifactId: artifactOrId, pixelPerPt, backgroundColor }
+        : { id, type: 'render-pages', artifact: artifactOrId, pixelPerPt, backgroundColor };
     worker.postMessage(payload);
   });
 }

@@ -9,16 +9,11 @@ import { getTemplateCapabilities } from '@/core/templates/templateCapabilities';
 import { resolveProjectUniverseAssets } from '@/core/universe/universeResolver';
 import { exportToBibtex, getOrderedReferences } from '@/core/transpiler/abntLinter';
 import {
-  cancelActiveRender,
   compileToVector,
   getVectorPagesInfo,
   renderVectorToCanvases,
   type PageDimension,
 } from '@/core/typst/typstClient';
-import {
-  computeAdaptivePixelPerPt,
-  computeVisibleRenderWindow,
-} from '@/core/typst/previewViewportHelpers';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { FriendlyDiagnostic } from '@/core/typst/diagnostics';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
@@ -124,11 +119,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   const [nightPaper, setNightPaper] = useState<boolean>(false);
 
   const [artifactId, setArtifactId] = useState<number | null>(null);
-  const [visiblePages, setVisiblePages] = useState<Set<number>>(() => new Set([0]));
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const pageContainerRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
-  const renderedPageKeysRef = useRef<Map<number, string>>(new Map());
   const latestCompileId = useRef(0);
   const universeAssetsCacheRef = useRef<
     Map<string, { extraFiles?: Record<string, string>; packageArchives?: Record<string, Uint8Array> }>
@@ -251,105 +242,18 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     return () => clearTimeout(timer);
   }, [project, capabilities.effectiveType]);
 
-  const basePageWidthPx = isFullWidth || isCompact
-    ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)
-    : Math.max(260, widthPx - 64);
-  const scaledWidthPx = Math.round((basePageWidthPx * zoom) / 100);
-  const debouncedScaledWidthPx = useDebouncedValue(scaledWidthPx, 150);
-  const devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  const renderPixelPerPt = useMemo(
-    () => computeAdaptivePixelPerPt(pages[0], debouncedScaledWidthPx, devicePixelRatio),
-    [pages, debouncedScaledWidthPx, devicePixelRatio],
-  );
-
-  const { mountedIndices, priorityOrder } = useMemo(
-    () => computeVisibleRenderWindow(pages.length, visiblePages, 3),
-    [pages.length, visiblePages],
-  );
-
-  // Cancela rasterização apenas ao desmontar o preview ou alternar para "Código Typst"
+  // Renderiza os canvases sempre que o artefato no Worker ou a lista de páginas mudar
   useEffect(() => {
-    if (showCode) {
-      cancelActiveRender();
-    }
-    return () => {
-      cancelActiveRender();
-    };
-  }, [showCode]);
-
-  // Observa quais páginas estão visíveis no container de scroll para virtualizar canvases e VRAM
-  useEffect(() => {
-    if (showCode || !isInitialized || pages.length === 0 || typeof IntersectionObserver === 'undefined') {
-      return;
-    }
-    const root = scrollContainerRef.current;
-    if (!root) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        setVisiblePages((prev) => {
-          let changed = false;
-          const next = new Set(prev);
-          for (const entry of entries) {
-            const rawIdx = (entry.target as HTMLElement).dataset.pageIndex;
-            const idx = rawIdx !== undefined ? Number.parseInt(rawIdx, 10) : Number.NaN;
-            if (!Number.isInteger(idx)) continue;
-            if (entry.isIntersecting) {
-              if (!next.has(idx)) {
-                next.add(idx);
-                changed = true;
-              }
-            } else if (next.has(idx)) {
-              next.delete(idx);
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
-      },
-      {
-        root,
-        rootMargin: '800px 0px',
-        threshold: 0.01,
-      },
-    );
-
-    for (const el of pageContainerRefs.current.values()) {
-      observer.observe(el);
-    }
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [pages.length, showCode, isInitialized]);
-
-  // Renderiza sob demanda apenas as páginas visíveis + overscan que ainda não foram pintadas nesta versão/escala.
-  // Não chama cancelActiveRender() no cleanup de priorityOrder para não abortar a página visível durante o scroll.
-  useEffect(() => {
-    if (artifactId === null || pages.length === 0 || showCode) {
-      return;
-    }
-
-    const renderKey = `${artifactId}:${renderPixelPerPt}`;
-    const missingIndices = priorityOrder.filter(
-      (idx) => renderedPageKeysRef.current.get(idx) !== renderKey,
-    );
-    if (missingIndices.length === 0) return;
+    if (artifactId === null || pages.length === 0 || showCode) return;
 
     let cancelled = false;
     renderVectorToCanvases(
       artifactId,
       (pageIndex) => {
         if (cancelled) return null;
-        const canvas = canvasRefs.current.get(pageIndex) ?? null;
-        if (canvas) {
-          renderedPageKeysRef.current.set(pageIndex, renderKey);
-        }
-        return canvas;
+        return canvasRefs.current.get(pageIndex) ?? null;
       },
-      renderPixelPerPt,
-      '#ffffff',
-      missingIndices,
+      2.5,
     ).catch((err) => {
       if (!cancelled) {
         setRuntimeError(err instanceof Error ? err.message : String(err));
@@ -359,7 +263,12 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     return () => {
       cancelled = true;
     };
-  }, [artifactId, pages.length, showCode, renderPixelPerPt, priorityOrder]);
+  }, [artifactId, pages, showCode]);
+
+  const basePageWidthPx = isFullWidth || isCompact
+    ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)
+    : Math.max(260, widthPx - 64);
+  const scaledWidthPx = Math.round((basePageWidthPx * zoom) / 100);
 
   return (
     <aside
@@ -610,10 +519,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
       )}
 
       {/* Conteúdo: Código ou Páginas A4 Reais Renderizadas pelo Typst */}
-      <div
-        ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto p-6 pb-16 flex flex-col items-center gap-6"
-      >
+      <div className="flex-1 overflow-y-auto p-6 pb-16 flex flex-col items-center gap-6">
         {showCode ? (
           <div className="w-full flex flex-col gap-3 max-w-4xl">
             {/* Banner Informativo sobre Liberdade e Portabilidade */}
@@ -717,21 +623,9 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
           pages.map((page, index) => {
             const aspectRatio = page.height / page.width;
             const pageHeightPx = Math.round(scaledWidthPx * aspectRatio);
-            const shouldMountCanvas = mountedIndices.has(index);
 
             return (
-              <div
-                key={index}
-                data-page-index={index}
-                ref={(el) => {
-                  if (el) {
-                    pageContainerRefs.current.set(index, el);
-                  } else {
-                    pageContainerRefs.current.delete(index);
-                  }
-                }}
-                className="flex flex-col items-center gap-1.5"
-              >
+              <div key={index} className="flex flex-col items-center gap-1.5">
                 <div
                   className={`bg-white rounded-sm shadow-md border border-slate-200 overflow-hidden transition-colors ${
                     nightPaper ? 'pdf-paper-night' : ''
@@ -741,24 +635,16 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
                     height: `${pageHeightPx}px`,
                   }}
                 >
-                  {shouldMountCanvas ? (
-                    <canvas
-                      ref={(el) => {
-                        if (el) {
-                          canvasRefs.current.set(index, el);
-                        } else {
-                          const prev = canvasRefs.current.get(index);
-                          if (prev) {
-                            prev.width = 0;
-                            prev.height = 0;
-                          }
-                          canvasRefs.current.delete(index);
-                          renderedPageKeysRef.current.delete(index);
-                        }
-                      }}
-                      className="w-full h-full block"
-                    />
-                  ) : null}
+                  <canvas
+                    ref={(el) => {
+                      if (el) {
+                        canvasRefs.current.set(index, el);
+                      } else {
+                        canvasRefs.current.delete(index);
+                      }
+                    }}
+                    className="w-full h-full block"
+                  />
                 </div>
                 <div className="flex items-center gap-1 text-xs text-slate-600">
                   <FileText className="w-3 h-3" aria-hidden="true" />
