@@ -52,7 +52,7 @@ function getModeBadgeInfo(
     return { label: 'Busca local', isAi: false };
   }
   if (settings.provider === 'local') {
-    return { label: 'IA local', isAi: true };
+    return { label: 'Modo local (extrativo)', isAi: false };
   }
   if (!isOnline) {
     return { label: 'Busca local (offline)', isAi: false };
@@ -73,7 +73,7 @@ function getAnswerModeLabel(mode: HelpAnswerMode): string {
     case 'ai-openai':
       return 'IA · OpenAI';
     case 'ai-local':
-      return 'IA local';
+      return 'Modo local (extrativo)';
     default:
       return 'Busca local';
   }
@@ -293,7 +293,7 @@ export const HelpAssistantModal: React.FC<HelpAssistantModalProps> = ({
                           data-testid="help-answer-mode-tag"
                           className="inline-flex items-center gap-1"
                         >
-                          {msg.mode === 'local-search' ? (
+                          {msg.mode === 'local-search' || msg.mode === 'ai-local' ? (
                             <Search className="w-3 h-3 text-brand-600 dark:text-brand-400" />
                           ) : (
                             <Sparkles className="w-3 h-3 text-brand-600 dark:text-brand-400" />

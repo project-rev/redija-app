@@ -4,12 +4,13 @@
 // Reaproveita a infraestrutura do Épico 10 (BYOK Gemini/OpenAI ou Modo Local WebGPU)
 // e oferece fallback imediato via busca local BM25 quando não há IA configurada.
 
+import { callProviderPrompt } from '@/core/ai/aiClient';
 import {
-  getActiveApiKey,
   isAiReadyToUse,
   loadAiSettings,
   type AiSettingsRecord,
 } from '@/core/ai/aiSettingsStore';
+import { runLocalOfflineInference } from '@/core/ai/localWebGpuEngine';
 import {
   searchHelpKnowledge,
   type HelpKnowledgeChunk,
@@ -65,79 +66,6 @@ function formatDeterministicAnswer(hits: HelpSearchHit[]): string {
   return keyBullets ? `${intro}\n\n${keyBullets}` : intro;
 }
 
-async function generateWithCloudProvider(
-  settings: AiSettingsRecord,
-  userPrompt: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), HELP_RAG_TIMEOUT_MS);
-
-  try {
-    if (settings.provider === 'gemini') {
-      const apiKey = getActiveApiKey(settings);
-      const model = settings.geminiModel || 'gemini-2.5-flash';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: HELP_SYSTEM_PROMPT }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: { temperature: 0.2 },
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const out = json.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text ?? '')
-        .join('')
-        .trim();
-      if (!out) throw new Error('Resposta vazia do Gemini');
-      return out;
-    }
-
-    if (settings.provider === 'openai') {
-      const apiKey = getActiveApiKey(settings);
-      const model = settings.openaiModel || 'gpt-4o-mini';
-      const res = await fetchImpl('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          messages: [
-            { role: 'system', content: HELP_SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const out = json.choices?.[0]?.message?.content?.trim();
-      if (!out) throw new Error('Resposta vazia da OpenAI');
-      return out;
-    }
-
-    throw new Error('Provedor inválido');
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * Responde dúvidas de uso do RedijaApp usando RAG 100% client-side:
  * 1. Retrieval local BM25 sobre toda a documentação + FAQ.
@@ -170,7 +98,7 @@ export async function answerHelpQuestion(
   if (hits.length === 0) {
     return {
       answer:
-        'Não encontrei essa informação na documentação do RedijaApp. Tente reformular a pergunta com termos como "citação", "PDF", "Word", "Google Drive", "offline", "ditado" ou consulte a documentação completa.',
+        'Não encontrei essa informação na documentação do RedijaApp. Tente reformular a pergunta com termos como "citação", "PDF", "Word", "Google Drive", "offline", "ditado", consulte a documentação completa ou clique em "Relatar problema" para enviar uma sugestão.',
       mode: 'local-search',
       sources: [],
       canEnableAi: !aiConfigured,
@@ -189,17 +117,29 @@ export async function answerHelpQuestion(
     };
   }
 
-  // Modo Local WebGPU (funciona inclusive 100% offline)
+  // Modo Local WebGPU (funciona inclusive 100% offline — fallback extrativo enquanto WebLLM não é integrado)
   if (settings.provider === 'local') {
     const combinedSummary = hits
       .slice(0, 2)
-      .map((h) => `${h.chunk.title}: ${h.chunk.summary}\n${h.chunk.bullets.slice(0, 2).map((b) => `• ${b}`).join('\n')}`)
+      .map(
+        (h) =>
+          `${h.chunk.title}: ${h.chunk.summary}\n${h.chunk.bullets
+            .slice(0, 2)
+            .map((b) => `• ${b}`)
+            .join('\n')}`,
+      )
       .join('\n\n');
+    const answer = await runLocalOfflineInference({
+      task: 'help_rag',
+      inputText: combinedSummary,
+    });
     return {
-      answer: combinedSummary,
+      answer,
       mode: 'ai-local',
       sources,
       canEnableAi: false,
+      fallbackNotice:
+        'Modo local em fallback extrativo — exibindo os trechos mais relevantes da documentação enquanto o modelo WebLLM não é integrado.',
     };
   }
 
@@ -218,7 +158,14 @@ export async function answerHelpQuestion(
   // Provedor nuvem BYOK (Gemini / OpenAI) com contexto RAG dos top-4 chunks
   try {
     const prompt = buildContextPrompt(cleanQuestion, hits);
-    const generated = await generateWithCloudProvider(settings, prompt, fetchImpl);
+    const generated = await callProviderPrompt(
+      settings,
+      HELP_SYSTEM_PROMPT,
+      prompt,
+      fetchImpl,
+      HELP_RAG_TIMEOUT_MS,
+      0.2,
+    );
     return {
       answer: generated,
       mode: settings.provider === 'gemini' ? 'ai-gemini' : 'ai-openai',
