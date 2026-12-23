@@ -55,8 +55,8 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
     );
     onUpdateMeta(block.id, {
       subImages: nextSubImages,
-      imageDataUrl: nextSubImages[0]?.dataUrl,
-      imageMime: nextSubImages[0]?.mime,
+      imageDataUrl: undefined,
+      imageMime: undefined,
     });
   };
 

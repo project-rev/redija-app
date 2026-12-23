@@ -8,7 +8,15 @@ import { validateProjectQuota } from './imageQuota';
 import { normalizeProject } from './schemaNormalizer';
 import { clearEmergencySnapshots, saveEmergencySnapshot } from './emergencyBackup';
 import { addDriveTombstone } from './driveTrash';
-import { parseRedijaPayload, serializeRedijaPayload } from '@/core/collaboration/yjsDocument';
+import {
+  base64ToUint8,
+  collectProjectAssetReferences,
+  extractProjectBinaryAssets,
+  parseRedijaPayload,
+  rehydrateProjectBinaryAssets,
+  serializeRedijaPayload,
+  uint8ToBase64,
+} from '@/core/collaboration/yjsDocument';
 
 const ACTIVE_PROJECT_KEY = 'redija:activeProjectId';
 export const TRASH_RETENTION_DAYS = 30;
@@ -95,6 +103,84 @@ export interface CachedInstitutionLogo {
   updatedAt: string;
 }
 
+/**
+ * Binário de imagem endereçado por hash (`redija-asset:<hash>`), armazenado como `Blob`
+ * nativo no IndexedDB (Dexie v8) para evitar reescrever dezenas de MB de Base64 a cada auto-save.
+ */
+export interface StoredProjectAsset {
+  hash: string;
+  blob: Blob;
+  mime: string;
+  byteSize: number;
+  updatedAt: string;
+}
+
+const MAX_ASSET_DATA_URL_CACHE = 128;
+const assetDataUrlCache = new Map<string, string>();
+
+function cacheAssetDataUrl(hash: string, dataUrl: string): void {
+  if (assetDataUrlCache.has(hash)) {
+    assetDataUrlCache.delete(hash);
+  } else if (assetDataUrlCache.size >= MAX_ASSET_DATA_URL_CACHE) {
+    const oldest = assetDataUrlCache.keys().next().value;
+    if (oldest !== undefined) {
+      assetDataUrlCache.delete(oldest);
+    }
+  }
+  assetDataUrlCache.set(hash, dataUrl);
+}
+
+export function clearAssetDataUrlCacheForTests(): void {
+  assetDataUrlCache.clear();
+}
+
+function dataUrlToBlob(dataUrl: string): { blob: Blob; mime: string; byteSize: number } {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) {
+    const encoded = new TextEncoder().encode(dataUrl);
+    return {
+      blob: new Blob([encoded], { type: 'application/octet-stream' }),
+      mime: 'application/octet-stream',
+      byteSize: encoded.byteLength,
+    };
+  }
+  const header = dataUrl.slice(0, commaIdx);
+  const payload = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = /^data:([^;,]+)/i.exec(header);
+  const mime = mimeMatch?.[1] || 'application/octet-stream';
+
+  if (/;base64$/i.test(header)) {
+    const bytes = new Uint8Array(base64ToUint8(payload));
+    return {
+      blob: new Blob([bytes], { type: mime }),
+      mime,
+      byteSize: bytes.byteLength,
+    };
+  }
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(payload);
+  } catch {
+    decoded = payload;
+  }
+  const bytes = new TextEncoder().encode(decoded);
+  return {
+    blob: new Blob([bytes], { type: mime }),
+    mime,
+    byteSize: bytes.byteLength,
+  };
+}
+
+async function blobToDataUrl(blob: Blob, fallbackMime?: string): Promise<string> {
+  const buffer =
+    typeof blob.arrayBuffer === 'function'
+      ? await blob.arrayBuffer()
+      : await new Response(blob).arrayBuffer();
+  const mime = blob.type || fallbackMime || 'application/octet-stream';
+  return `data:${mime};base64,${uint8ToBase64(new Uint8Array(buffer))}`;
+}
+
 export class RedijaDatabase extends Dexie {
   projects!: Table<DocumentProject, string>;
   universePackages!: Table<CachedUniversePackage, string>;
@@ -102,6 +188,7 @@ export class RedijaDatabase extends Dexie {
   institutionLogos!: Table<CachedInstitutionLogo, string>;
   library!: Table<StoredLibraryReference, string>;
   libraryFolders!: Table<StoredLibraryFolder, string>;
+  projectAssets!: Table<StoredProjectAsset, string>;
 
   constructor() {
     super('RedijaAppDB');
@@ -137,10 +224,101 @@ export class RedijaDatabase extends Dexie {
       library: 'id, ownerEmail, folderId, updatedAt',
       libraryFolders: 'id, ownerEmail, updatedAt',
     });
+    this.version(8).stores({
+      projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
+      universePackages: 'id, name, version, downloadedAt',
+      customTemplates: 'id, ownerEmail, packageId',
+      institutionLogos: 'institutionKey, updatedAt',
+      library: 'id, ownerEmail, folderId, updatedAt',
+      libraryFolders: 'id, ownerEmail, updatedAt',
+      projectAssets: 'hash, updatedAt',
+    });
   }
 }
 
 export const db = new RedijaDatabase();
+
+/**
+ * Extrai imagens `data:...` do projeto para a tabela dedicada `projectAssets` (`Blob`)
+ * gravando apenas novos hashes e devolvendo um projeto enxuto com ponteiros `redija-asset:<hash>`.
+ */
+async function persistProjectAssets(project: DocumentProject): Promise<DocumentProject> {
+  const { strippedProject, assets } = extractProjectBinaryAssets(project);
+  const entries = Object.entries(assets);
+  if (entries.length === 0) {
+    return strippedProject;
+  }
+
+  for (const [hash, dataUrl] of entries) {
+    cacheAssetDataUrl(hash, dataUrl);
+  }
+
+  const keys = entries.map(([hash]) => hash);
+  const existing = await db.projectAssets.bulkGet(keys);
+  const nowIso = new Date().toISOString();
+  const toInsert: StoredProjectAsset[] = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    if (existing[i]) continue;
+    const [hash, dataUrl] = entries[i];
+    const { blob, mime, byteSize } = dataUrlToBlob(dataUrl);
+    toInsert.push({
+      hash,
+      blob,
+      mime,
+      byteSize,
+      updatedAt: nowIso,
+    });
+  }
+
+  if (toInsert.length > 0) {
+    await db.projectAssets.bulkPut(toInsert);
+  }
+
+  return strippedProject;
+}
+
+/**
+ * Rehidrata ponteiros `redija-asset:<hash>` de um projeto a partir do cache em memória
+ * ou da tabela `projectAssets` (`Blob`) no IndexedDB.
+ */
+export async function hydrateProjectAssets(project: DocumentProject): Promise<DocumentProject> {
+  const refs = collectProjectAssetReferences(project);
+  if (refs.length === 0) {
+    return project;
+  }
+
+  const resolvedAssets: Record<string, string> = {};
+  const missingRefs: string[] = [];
+
+  for (const ref of refs) {
+    const cached = assetDataUrlCache.get(ref);
+    if (cached) {
+      resolvedAssets[ref] = cached;
+    } else {
+      missingRefs.push(ref);
+    }
+  }
+
+  if (missingRefs.length > 0) {
+    const rows = await db.projectAssets.bulkGet(missingRefs);
+    await Promise.all(
+      rows.map(async (row, idx) => {
+        if (!row) return;
+        const hash = missingRefs[idx];
+        const dataUrl = await blobToDataUrl(row.blob, row.mime);
+        cacheAssetDataUrl(hash, dataUrl);
+        resolvedAssets[hash] = dataUrl;
+      }),
+    );
+  }
+
+  if (Object.keys(resolvedAssets).length === 0) {
+    return project;
+  }
+
+  return rehydrateProjectBinaryAssets(project, resolvedAssets);
+}
 
 /**
  * Solicita persistência permanente de dados ao navegador (blindagem contra despejo automático por falta de disco).
@@ -247,15 +425,17 @@ export async function purgeExpiredTrash(): Promise<number> {
 }
 
 /**
- * Obtém um projeto pelo seu ID.
+ * Obtém um projeto pelo seu ID, já rehidratado com os binários da tabela `projectAssets`.
  */
 export async function getProject(id: string): Promise<DocumentProject | undefined> {
   const p = await db.projects.get(id);
-  return p ? normalizeProject(p) : undefined;
+  return p ? hydrateProjectAssets(normalizeProject(p)) : undefined;
 }
 
 /**
  * Salva (cria ou atualiza) um projeto no IndexedDB, atualizando o campo `updatedAt`.
+ * Imagens em Base64 são gravadas uma única vez na tabela `projectAssets` (`Blob`),
+ * mantendo o registro em `db.projects` leve durante a digitação.
  * Também salva um snapshot de emergência prévio no localStorage para blindagem total
  * (pode ser omitido no auto-save contínuo de digitação via `skipEmergencySnapshot`).
  */
@@ -272,7 +452,8 @@ export async function saveProject(
     ...project,
     updatedAt: touchTimestamp ? new Date().toISOString() : project.updatedAt,
   };
-  await db.projects.put(updated);
+  const strippedForDb = await persistProjectAssets(updated);
+  await db.projects.put(strippedForDb);
   if (useEmergencySnapshot) {
     clearEmergencySnapshots(project.id);
   }
@@ -286,15 +467,16 @@ export async function duplicateProject(id: string): Promise<DocumentProject | un
   const original = await db.projects.get(id);
   if (!original) return undefined;
 
+  const strippedOriginal = await persistProjectAssets(normalizeProject(original));
   const nowIso = new Date().toISOString();
   const clone: DocumentProject = {
-    ...structuredClone(original),
+    ...structuredClone(strippedOriginal),
     id: crypto.randomUUID(),
-    name: `${original.name} (Cópia)`,
+    name: `${strippedOriginal.name} (Cópia)`,
     updatedAt: nowIso,
     journey: {
       createdAt: nowIso,
-      baselineReferenceIds: original.references.map((r) => r.id),
+      baselineReferenceIds: strippedOriginal.references.map((r) => r.id),
       unlockedAchievements: {},
       pdfExports: [],
     },
@@ -302,7 +484,7 @@ export async function duplicateProject(id: string): Promise<DocumentProject | un
   delete clone.publicLink;
 
   await db.projects.put(clone);
-  return clone;
+  return hydrateProjectAssets(clone);
 }
 
 /**
@@ -350,7 +532,7 @@ export async function restoreProjectFromTrash(
     updatedAt: new Date().toISOString(),
   };
   await db.projects.put(restored);
-  return restored;
+  return hydrateProjectAssets(normalizeProject(restored));
 }
 
 /**
@@ -399,7 +581,8 @@ export async function loadInitialActiveProject(ownerEmail?: string | null): Prom
   }
 
   const found = activeId ? all.find((p) => p.id === activeId) : undefined;
-  const activeProject = found ?? (all.length > 0 ? all[0] : null);
+  const activeCandidate = found ?? (all.length > 0 ? all[0] : null);
+  const activeProject = activeCandidate ? await hydrateProjectAssets(activeCandidate) : null;
 
   if (activeProject) {
     setActiveProjectId(activeProject.id, ownerEmail);

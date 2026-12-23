@@ -63,6 +63,7 @@ import {
   setActiveProjectId,
   serializeBackup,
 } from '@/core/storage/db';
+import { collectProjectAssetReferences } from '@/core/collaboration/yjsDocument';
 import { resolveRestoredProjectName } from '@/core/storage/driveTrash';
 import { pushTrashStateToDrive, purgeProjectFromDrive } from '@/core/storage/driveTrashSync';
 import { revokeProjectReadingLink } from '@/core/storage/publicReadingLink';
@@ -594,12 +595,23 @@ export function useProjectWorkspace({
     [setProject, recordHistorySnapshot],
   );
 
+  const selectProjectRequestIdRef = useRef(0);
+
   const handleSelectProject = useCallback(
     (selected: DocumentProject) => {
+      const requestId = ++selectProjectRequestIdRef.current;
       skipNextAutoSaveRef.current = true;
       clearHistory();
-      setProject(selected);
       setActiveProjectId(selected.id, activeOwner);
+      if (collectProjectAssetReferences(selected).length > 0) {
+        void getProject(selected.id).then((hydrated) => {
+          if (selectProjectRequestIdRef.current !== requestId) return;
+          skipNextAutoSaveRef.current = true;
+          setProject(hydrated ?? selected);
+        });
+        return;
+      }
+      setProject(selected);
     },
     [clearHistory, setProject, activeOwner],
   );
@@ -842,9 +854,10 @@ export function useProjectWorkspace({
     setTrashedProjects(trashed);
     if (trashed.some((p) => p.id === project.id)) {
       if (all.length > 0) {
+        const nextActive = (await getProject(all[0].id)) ?? all[0];
         skipNextAutoSaveRef.current = true;
-        setProject(all[0]);
-        setActiveProjectId(all[0].id, activeOwner);
+        setProject(nextActive);
+        setActiveProjectId(nextActive.id, activeOwner);
       } else {
         onEmptyWorkspace();
       }
@@ -901,9 +914,10 @@ export function useProjectWorkspace({
       setTrashedProjects(trashed);
       if (all.length > 0) {
         if (id === project.id) {
+          const nextActive = (await getProject(all[0].id)) ?? all[0];
           skipNextAutoSaveRef.current = true;
-          setProject(all[0]);
-          setActiveProjectId(all[0].id, activeOwner);
+          setProject(nextActive);
+          setActiveProjectId(nextActive.id, activeOwner);
         }
       } else {
         onEmptyWorkspace();
@@ -986,10 +1000,14 @@ export function useProjectWorkspace({
     [activeOwner, isDriveLinked, getDriveAccessToken],
   );
 
-  const handleExportBackup = useCallback((targetProject: DocumentProject) => {
-    const json = serializeBackup(targetProject);
+  const handleExportBackup = useCallback(async (targetProject: DocumentProject) => {
+    const hydrated =
+      collectProjectAssetReferences(targetProject).length > 0
+        ? ((await getProject(targetProject.id)) ?? targetProject)
+        : targetProject;
+    const json = serializeBackup(hydrated);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    triggerBlobDownload(blob, `${targetProject.name.toLowerCase().replace(/\s+/g, '_')}.redija`);
+    triggerBlobDownload(blob, `${hydrated.name.toLowerCase().replace(/\s+/g, '_')}.redija`);
   }, []);
 
   const handleImportBackup = useCallback(
