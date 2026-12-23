@@ -486,8 +486,8 @@ export const Editor = React.memo<EditorProps>(({
 
           updateBlockMeta(blockId, {
             subImages: nextImages,
-            imageDataUrl: nextImages[0]?.dataUrl,
-            imageMime: nextImages[0]?.mime,
+            imageDataUrl: undefined,
+            imageMime: undefined,
           });
         })
         .catch(() => {
@@ -516,8 +516,8 @@ export const Editor = React.memo<EditorProps>(({
       setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
       updateBlockMeta(blockId, {
         subImages: nextImages.length > 0 ? nextImages : undefined,
-        imageDataUrl: nextImages[0]?.dataUrl,
-        imageMime: nextImages[0]?.mime,
+        imageDataUrl: undefined,
+        imageMime: undefined,
       });
     },
     [updateBlockMeta],

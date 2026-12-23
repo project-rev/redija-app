@@ -30,7 +30,7 @@ import { normalizeProject } from '@/core/storage/schemaNormalizer';
 
 export const LOCAL_YJS_ORIGIN = 'local-user';
 export const REMOTE_YJS_ORIGIN = 'remote-sync';
-const ASSET_REF_PREFIX = 'redija-asset:';
+export const ASSET_REF_PREFIX = 'redija-asset:';
 const TIPTAP_FRAGMENT_PREFIX = 'tiptap:';
 /**
  * Teto de segurança para `yjsStateBase64` (somente texto/metadados, pois imagens ficam em `assets`).
@@ -110,8 +110,42 @@ function isBinaryDataUrl(val?: string): val is string {
   return Boolean(val && val.startsWith('data:'));
 }
 
-function isAssetReference(val?: string): val is string {
+export function isAssetReference(val?: string): val is string {
   return Boolean(val && val.startsWith(ASSET_REF_PREFIX));
+}
+
+/**
+ * Coleta todas as referências `redija-asset:<hash>` únicas presentes no projeto
+ * (brasão institucional, blocos principais e variantes de formato).
+ */
+export function collectProjectAssetReferences(project: DocumentProject): string[] {
+  const refs = new Set<string>();
+  const addIfRef = (val?: string) => {
+    if (isAssetReference(val)) {
+      refs.add(val);
+    }
+  };
+
+  addIfRef(project.metadata?.institutionLogoDataUrl);
+
+  const scanBlocks = (blocks?: Block[]) => {
+    if (!blocks) return;
+    for (const block of blocks) {
+      if (!block.meta) continue;
+      addIfRef(block.meta.imageDataUrl);
+      if (Array.isArray(block.meta.subImages)) {
+        for (const sub of block.meta.subImages) {
+          addIfRef(sub.dataUrl);
+        }
+      }
+    }
+  };
+
+  scanBlocks(project.blocks);
+  scanBlocks(project.formats?.defense?.blocks);
+  scanBlocks(project.formats?.poster?.blocks);
+
+  return Array.from(refs);
 }
 
 /**
@@ -810,11 +844,12 @@ export function serializeRedijaPayload(project: DocumentProject): string {
     return JSON.stringify(v1, null, 2);
   }
 
-  const { ydoc, assets } = projectToYDoc(cleanProject);
+  const { strippedProject, assets } = extractProjectBinaryAssets(cleanProject);
+  const { ydoc } = projectToYDoc(strippedProject, assets);
   try {
     const yjsState = uint8ToBase64(Y.encodeStateAsUpdate(ydoc));
     const snapshot: DocumentProject = {
-      ...cleanProject,
+      ...strippedProject,
       yjsStateBase64: yjsState,
     };
 
@@ -827,7 +862,7 @@ export function serializeRedijaPayload(project: DocumentProject): string {
       project: snapshot,
     };
 
-    return JSON.stringify(payload, null, 2);
+    return JSON.stringify(payload);
   } finally {
     ydoc.destroy();
   }
@@ -908,11 +943,13 @@ export function parseRedijaPayload(
     }
   }
 
-  // Formato legado .redija v1 (ou objeto de projeto direto): converte transparentemente para v2
+  // Formato legado .redija v1 (ou fallback de v2 com yjsState acima do teto): converte transparentemente
   const candidate =
     'project' in obj && obj.project && typeof obj.project === 'object'
       ? (obj.project as Record<string, unknown>)
-      : obj;
+      : 'snapshot' in obj && obj.snapshot && typeof obj.snapshot === 'object'
+        ? (obj.snapshot as Record<string, unknown>)
+        : obj;
 
   if (
     typeof candidate.name !== 'string' ||
@@ -928,6 +965,9 @@ export function parseRedijaPayload(
   }
 
   let normalized = normalizeProject(candidate);
+  if (Object.keys(rawAssets).length > 0) {
+    normalized = rehydrateProjectBinaryAssets(normalized, rawAssets);
+  }
   if (options.assignNewId) {
     normalized = {
       ...normalized,
@@ -940,10 +980,10 @@ export function parseRedijaPayload(
   }
 
   if (!isCollabV2Enabled()) {
-    return { project: normalized, assets: {} };
+    return { project: normalized, assets: rawAssets };
   }
 
-  const { ydoc, assets } = projectToYDoc(normalized);
+  const { ydoc, assets } = projectToYDoc(normalized, rawAssets);
   try {
     const converted = yDocToProject(ydoc, assets, normalized);
     return { project: converted, assets };

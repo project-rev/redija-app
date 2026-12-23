@@ -2,7 +2,11 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { DocumentProject } from '@/types/document';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
 import { compileProjectToPdf } from '@/core/typst/projectCompiler';
-import { mergeCollaborativeProjects } from '@/core/collaboration/yjsDocument';
+import {
+  collectProjectAssetReferences,
+  extractProjectBinaryAssets,
+  mergeCollaborativeProjects,
+} from '@/core/collaboration/yjsDocument';
 import {
   deleteProject,
   getProject,
@@ -46,19 +50,23 @@ import {
   saveProjectToDrive,
 } from '@/core/storage/googleDriveService';
 
+/** Atraso de inatividade (ms) antes de recompilar e enviar a cópia PDF para o Google Drive. */
+export const PDF_DRIVE_SYNC_IDLE_MS = 90_000;
+
 export function getProjectContentSignature(p: DocumentProject): string {
+  const { strippedProject } = extractProjectBinaryAssets(p);
   return JSON.stringify({
-    name: p.name,
-    templateType: p.templateType,
-    metadata: p.metadata,
-    blocks: p.blocks,
-    references: p.references,
-    activeFormat: p.activeFormat ?? null,
-    formats: p.formats ?? null,
-    templateConfig: p.templateConfig,
-    sidebarConfig: p.sidebarConfig,
-    publicLink: p.publicLink ?? null,
-    journey: p.journey,
+    name: strippedProject.name,
+    templateType: strippedProject.templateType,
+    metadata: strippedProject.metadata,
+    blocks: strippedProject.blocks,
+    references: strippedProject.references,
+    activeFormat: strippedProject.activeFormat ?? null,
+    formats: strippedProject.formats ?? null,
+    templateConfig: strippedProject.templateConfig,
+    sidebarConfig: strippedProject.sidebarConfig,
+    publicLink: strippedProject.publicLink ?? null,
+    journey: strippedProject.journey,
   });
 }
 
@@ -136,7 +144,10 @@ export function useDriveSyncOrchestrator({
   const isDriveSyncingRef = useRef(false);
   const isListingDriveRef = useRef(false);
   const driveFileIdByProjectIdRef = useRef<Record<string, string>>({});
+  const driveHeadRevisionByProjectIdRef = useRef<Record<string, string>>({});
   const lastSyncedSignatureRef = useRef<Record<string, string>>({});
+  const lastPdfSyncedSignatureRef = useRef<Record<string, string>>({});
+  const pdfSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeProjectRef = useRef(project);
   const onTrashStateChangedRef = useRef(onTrashStateChanged);
   const onSharedAccessRevokedRef = useRef(onSharedAccessRevoked);
@@ -152,6 +163,50 @@ export function useDriveSyncOrchestrator({
   useEffect(() => {
     onSharedAccessRevokedRef.current = onSharedAccessRevoked;
   }, [onSharedAccessRevoked]);
+
+  // Cancela timer pendente de envio de PDF ao deslogar ou desmontar
+  useEffect(() => {
+    if (!isAuthenticated || !user) {
+      if (pdfSyncTimerRef.current) {
+        clearTimeout(pdfSyncTimerRef.current);
+        pdfSyncTimerRef.current = null;
+      }
+    }
+    return () => {
+      if (pdfSyncTimerRef.current) {
+        clearTimeout(pdfSyncTimerRef.current);
+        pdfSyncTimerRef.current = null;
+      }
+    };
+  }, [isAuthenticated, user]);
+
+  const schedulePdfCopySyncOnIdle = useCallback(
+    (projectId: string, signature: string) => {
+      if (pdfSyncTimerRef.current) {
+        clearTimeout(pdfSyncTimerRef.current);
+      }
+      pdfSyncTimerRef.current = setTimeout(async () => {
+        pdfSyncTimerRef.current = null;
+        if (lastPdfSyncedSignatureRef.current[projectId] === signature) return;
+        const latest =
+          activeProjectRef.current.id === projectId
+            ? activeProjectRef.current
+            : await getProject(projectId);
+        if (!latest || latest.deletedAt || latest.isSharedWithMe || latest.canEdit === false) return;
+        const token = await getValidAccessToken();
+        if (!token) return;
+        lastPdfSyncedSignatureRef.current[projectId] = signature;
+        syncPdfCopyToDriveInBackground(
+          {
+            ...latest,
+            driveFileId: latest.driveFileId || driveFileIdByProjectIdRef.current[projectId],
+          },
+          token,
+        );
+      }, PDF_DRIVE_SYNC_IDLE_MS);
+    },
+    [getValidAccessToken],
+  );
 
   // Sincronização em segundo plano com o Google Drive (Debounce de 3.5 segundos)
   useEffect(() => {
@@ -196,9 +251,12 @@ export function useDriveSyncOrchestrator({
           return;
         }
 
+        const knownHeadRevisionId =
+          project.driveHeadRevisionId || driveHeadRevisionByProjectIdRef.current[project.id];
         const projectToSync: DocumentProject = {
           ...project,
           driveFileId: knownFileId,
+          ...(knownHeadRevisionId ? { driveHeadRevisionId: knownHeadRevisionId } : {}),
           // Preserva o dono real quando é compartilhado comigo (RDJ-03.9 / RDJ-03.10)
           ownerEmail: project.isSharedWithMe ? project.ownerEmail || user.email : user.email,
         };
@@ -208,41 +266,53 @@ export function useDriveSyncOrchestrator({
           token,
         );
         const finalProject = mergedProject ?? projectToSync;
+        const finalSignature = getProjectContentSignature(finalProject);
+        const fileIdChanged = project.driveFileId !== fileId;
         driveFileIdByProjectIdRef.current[project.id] = fileId;
-        lastSyncedSignatureRef.current[project.id] = getProjectContentSignature(finalProject);
+        if (headRevisionId) {
+          driveHeadRevisionByProjectIdRef.current[project.id] = headRevisionId;
+        }
+        lastSyncedSignatureRef.current[project.id] = finalSignature;
         setRawDriveSyncStatus('synced');
 
-        setProject((prev) => {
-          if (prev.id !== project.id) return prev;
-          return {
-            ...(mergedProject ?? prev),
-            driveFileId: fileId,
-            driveSyncedAt: modifiedTime,
-            ...(headRevisionId ? { driveHeadRevisionId: headRevisionId } : {}),
-            ownerEmail: prev.isSharedWithMe ? prev.ownerEmail || user.email : user.email,
-          };
-        });
+        // Só dispara re-render do estado raiz quando houve merge remoto real ou vínculo inédito de driveFileId.
+        if (mergedProject || fileIdChanged) {
+          setProject((prev) => {
+            if (prev.id !== project.id) return prev;
+            return {
+              ...(mergedProject ?? prev),
+              driveFileId: fileId,
+              driveSyncedAt: modifiedTime,
+              ...(headRevisionId ? { driveHeadRevisionId: headRevisionId } : {}),
+              ownerEmail: prev.isSharedWithMe ? prev.ownerEmail || user.email : user.email,
+            };
+          });
+        }
 
         const currentInDb = await getProject(project.id);
         if (currentInDb) {
+          const nextOwnerEmail = currentInDb.isSharedWithMe
+            ? currentInDb.ownerEmail || user.email
+            : user.email;
           await saveProject(
             {
               ...(mergedProject ?? currentInDb),
               driveFileId: fileId,
               driveSyncedAt: modifiedTime,
               ...(headRevisionId ? { driveHeadRevisionId: headRevisionId } : {}),
-              ownerEmail: currentInDb.isSharedWithMe
-                ? currentInDb.ownerEmail || user.email
-                : user.email,
+              ownerEmail: nextOwnerEmail,
             },
             false,
+            { skipEmergencySnapshot: true },
           );
-          const all = await listProjects(user.email);
-          setProjects(all);
+          if (mergedProject || fileIdChanged) {
+            const all = await listProjects(user.email);
+            setProjects(all);
+          }
         }
 
         if (!finalProject.isSharedWithMe) {
-          syncPdfCopyToDriveInBackground(finalProject, token);
+          schedulePdfCopySyncOnIdle(project.id, finalSignature);
         }
       } catch (err) {
         console.warn('Erro ao sincronizar com Google Drive:', err);
@@ -262,6 +332,7 @@ export function useDriveSyncOrchestrator({
     getValidAccessToken,
     setProject,
     setProjects,
+    schedulePdfCopySyncOnIdle,
   ]);
 
   /**
@@ -276,18 +347,23 @@ export function useDriveSyncOrchestrator({
         }
         if (!token) return null;
 
+        const hydratedTarget =
+          collectProjectAssetReferences(targetProject).length > 0
+            ? ((await getProject(targetProject.id)) ?? targetProject)
+            : targetProject;
         const knownFileId =
-          targetProject.driveFileId || driveFileIdByProjectIdRef.current[targetProject.id];
+          hydratedTarget.driveFileId || driveFileIdByProjectIdRef.current[hydratedTarget.id];
         const projectToSync: DocumentProject = {
-          ...targetProject,
+          ...hydratedTarget,
           driveFileId: knownFileId,
         };
 
         setRawDriveSyncStatus('syncing');
         const { fileId, modifiedTime } = await saveProjectToDrive(projectToSync, token);
-        driveFileIdByProjectIdRef.current[targetProject.id] = fileId;
-        lastSyncedSignatureRef.current[targetProject.id] =
-          getProjectContentSignature(targetProject);
+        const syncedSignature = getProjectContentSignature(projectToSync);
+        driveFileIdByProjectIdRef.current[hydratedTarget.id] = fileId;
+        lastSyncedSignatureRef.current[hydratedTarget.id] = syncedSignature;
+        lastPdfSyncedSignatureRef.current[hydratedTarget.id] = syncedSignature;
 
         setProject((prev) =>
           prev.id === targetProject.id
@@ -469,7 +545,8 @@ export function useDriveSyncOrchestrator({
                   remoteLoaded.driveHeadRevisionId = summary.headRevisionId;
                 }
                 // RDJ-03.5: junção idempotente via Yjs CRDT (`Y.applyUpdate`)
-                const { mergedProject } = mergeCollaborativeProjects(existsLocally, remoteLoaded);
+                const hydratedLocal = (await getProject(existsLocally.id)) ?? existsLocally;
+                const { mergedProject } = mergeCollaborativeProjects(hydratedLocal, remoteLoaded);
                 await saveProject(mergedProject, false);
                 hasNewOrUpdated = true;
               } catch (err) {
@@ -549,7 +626,8 @@ export function useDriveSyncOrchestrator({
           const currentActive = activeProjectRef.current;
           const activeUpdated = all.find((p) => p.id === currentActive.id);
           if (activeUpdated && activeUpdated.driveFileId !== currentActive.driveFileId) {
-            setProject(activeUpdated);
+            const hydratedActive = (await getProject(activeUpdated.id)) ?? activeUpdated;
+            setProject(hydratedActive);
           }
         }
         if (revokedProjects.length > 0) {

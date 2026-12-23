@@ -126,6 +126,10 @@ describe('RDJ-03 — Modelo Colaborativo Yjs (.redija v2)', () => {
     expect(parsedRaw.yjsState.length).toBeGreaterThan(10);
     expect(Object.keys(parsedRaw.assets).length).toBe(1);
     expect(Object.values(parsedRaw.assets)[0]).toBe(tinyPng);
+    // O Base64 da imagem deve aparecer uma única vez em todo o JSON (somente em `assets`)
+    expect(json.split(tinyPng).length - 1).toBe(1);
+    // Payload compactado (sem indentação multi-linha)
+    expect(json.includes('\n  ')).toBe(false);
 
     const { project: restored } = parseRedijaPayload(json, { assignNewId: false });
     expect(restored.id).toBe(project.id);
@@ -134,6 +138,15 @@ describe('RDJ-03 — Modelo Colaborativo Yjs (.redija v2)', () => {
     expect(restored.writingGoals?.targetValue).toBe(10000);
     expect(restored.metadata.institutionLogoDataUrl).toBe(tinyPng);
     expect(restored.blocks.find((b) => b.id === 'img-1')?.meta?.imageDataUrl).toBe(tinyPng);
+
+    // Fallback (v2 sem yjsState válido / acima do teto): ainda rehidrata `assets` a partir do snapshot
+    const fallbackPayload = JSON.parse(json) as Record<string, unknown>;
+    delete fallbackPayload.yjsState;
+    const { project: fallbackRestored } = parseRedijaPayload(JSON.stringify(fallbackPayload), {
+      assignNewId: false,
+    });
+    expect(fallbackRestored.metadata.institutionLogoDataUrl).toBe(tinyPng);
+    expect(fallbackRestored.blocks.find((b) => b.id === 'img-1')?.meta?.imageDataUrl).toBe(tinyPng);
   });
 
   it('converte arquivo legado .redija v1 transparentemente para v2 e lança CollabConversionError com backup bruto em JSON inválido', () => {

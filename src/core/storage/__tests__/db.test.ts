@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   db,
+  clearAssetDataUrlCacheForTests,
+  getProject,
   listProjects,
   listTrashedProjects,
   saveProject,
@@ -26,6 +28,8 @@ import {
 describe('Persistência IndexedDB (Dexie) e Backup .redija', () => {
   beforeEach(async () => {
     await db.projects.clear();
+    await db.projectAssets.clear();
+    clearAssetDataUrlCacheForTests();
   });
 
   it('retorna lista vazia quando o banco está vazio sem criar projetos automáticos', async () => {
@@ -165,5 +169,68 @@ describe('Persistência IndexedDB (Dexie) e Backup .redija', () => {
     const colleagueSession = await loadInitialActiveProject('colega@gmail.com');
     expect(colleagueSession.allProjects).toHaveLength(1);
     expect(colleagueSession.activeProject?.name).toBe('Artigo do Colega');
+  });
+
+  it('armazena imagens como Blob na tabela projectAssets (Dexie v8) e rehidrata transparentemente', async () => {
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const proj = createProjectFromTemplate('artigo', 'Artigo com Figuras');
+    proj.metadata.institutionLogoDataUrl = tinyPng;
+    proj.blocks = [
+      ...proj.blocks,
+      {
+        id: 'fig-blob-1',
+        type: 'image',
+        content: '',
+        meta: {
+          caption: 'Figura 1',
+          subImages: [{ id: 's1', dataUrl: tinyPng, mime: 'image/png', label: '' }],
+        },
+      },
+    ];
+
+    await saveProject(proj, false);
+
+    // A tabela `projects` guarda apenas ponteiros leves `redija-asset:<hash>`
+    const rawInDb = await db.projects.get(proj.id);
+    expect(rawInDb?.metadata.institutionLogoDataUrl).toMatch(/^redija-asset:/);
+    expect(rawInDb?.blocks.find((b) => b.id === 'fig-blob-1')?.meta?.subImages?.[0]?.dataUrl).toMatch(
+      /^redija-asset:/,
+    );
+
+    // A tabela `projectAssets` guarda exatamente 1 Blob deduplicado
+    const assets = await db.projectAssets.toArray();
+    expect(assets).toHaveLength(1);
+    expect(assets[0].blob).toBeInstanceOf(Blob);
+    expect(assets[0].mime).toBe('image/png');
+
+    // Novo save apenas de texto não duplica o Blob
+    await saveProject({ ...proj, name: 'Artigo com Figuras (Rev 2)' }, false, {
+      skipEmergencySnapshot: true,
+    });
+    expect(await db.projectAssets.count()).toBe(1);
+
+    // Limpa o cache em memória para testar leitura real do Blob no IndexedDB
+    clearAssetDataUrlCacheForTests();
+
+    // `listProjects` permanece leve (sem hidratar projetos fechados)
+    const listed = await listProjects();
+    expect(listed[0].metadata.institutionLogoDataUrl).toMatch(/^redija-asset:/);
+
+    // `getProject`, `loadInitialActiveProject` e `duplicateProject` hidratam transparentemente
+    const hydrated = await getProject(proj.id);
+    expect(hydrated?.metadata.institutionLogoDataUrl).toBe(tinyPng);
+    expect(hydrated?.blocks.find((b) => b.id === 'fig-blob-1')?.meta?.subImages?.[0]?.dataUrl).toBe(
+      tinyPng,
+    );
+
+    clearAssetDataUrlCacheForTests();
+    const initial = await loadInitialActiveProject();
+    expect(initial.activeProject?.metadata.institutionLogoDataUrl).toBe(tinyPng);
+
+    clearAssetDataUrlCacheForTests();
+    const copy = await duplicateProject(proj.id);
+    expect(copy?.metadata.institutionLogoDataUrl).toBe(tinyPng);
+    expect(await db.projectAssets.count()).toBe(1);
   });
 });
