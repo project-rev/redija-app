@@ -21,7 +21,7 @@ interface ImageBlockItemProps {
   onClearImage: (blockId: string) => void;
 }
 
-export const ImageBlockItem: React.FC<ImageBlockItemProps> = ({
+export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
   block,
   totalProjectImageBytes,
   imageError,
@@ -357,4 +357,5 @@ export const ImageBlockItem: React.FC<ImageBlockItemProps> = ({
       </div>
     </div>
   );
-};
+});
+ImageBlockItem.displayName = 'ImageBlockItem';

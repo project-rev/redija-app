@@ -150,58 +150,78 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     popoverOpenRef.current = showCitationPicker || showLinkInput || showMathInput || showAiMenu;
   }, [showCitationPicker, showLinkInput, showMathInput, showAiMenu]);
 
-  // Extensão para interceptar Enter, Backspace em vazio e '/' no início
-  const KeyboardShortcuts = Extension.create({
-    name: 'redijaShortcuts',
-    addKeyboardShortcuts() {
-      return {
-        Enter: ({ editor: ed }) => {
-          if (popoverOpenRef.current) return false;
-          const { from } = ed.state.selection;
-          const lookbehind = ed.state.doc.textBetween(Math.max(0, from - 10), from, '\n');
-          if (/\/ditar$/i.test(lookbehind) && onTriggerDictation) {
-            ed.chain()
-              .focus()
-              .deleteRange({ from: from - 6, to: from })
-              .run();
-            onTriggerDictation();
-            return true;
-          }
-          if (onEnter) {
-            onEnter();
-            return true;
-          }
-          return false;
+  const onChangeRef = useRef(onChange);
+  const onEnterRef = useRef(onEnter);
+  const onBackspaceEmptyRef = useRef(onBackspaceEmpty);
+  const onSlashCommandRef = useRef(onSlashCommand);
+  const onTriggerDictationRef = useRef(onTriggerDictation);
+  const readOnlyRef = useRef(readOnly);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    onEnterRef.current = onEnter;
+    onBackspaceEmptyRef.current = onBackspaceEmpty;
+    onSlashCommandRef.current = onSlashCommand;
+    onTriggerDictationRef.current = onTriggerDictation;
+    readOnlyRef.current = readOnly;
+  }, [onChange, onEnter, onBackspaceEmpty, onSlashCommand, onTriggerDictation, readOnly]);
+
+  // Extensão memorizada para interceptar Enter, Backspace em vazio e '/' no início
+  const KeyboardShortcuts = useMemo(
+    () =>
+      Extension.create({
+        name: 'redijaShortcuts',
+        addKeyboardShortcuts() {
+          return {
+            Enter: ({ editor: ed }) => {
+              if (popoverOpenRef.current) return false;
+              const { from } = ed.state.selection;
+              const lookbehind = ed.state.doc.textBetween(Math.max(0, from - 10), from, '\n');
+              if (/\/ditar$/i.test(lookbehind) && onTriggerDictationRef.current) {
+                ed.chain()
+                  .focus()
+                  .deleteRange({ from: from - 6, to: from })
+                  .run();
+                onTriggerDictationRef.current();
+                return true;
+              }
+              if (onEnterRef.current) {
+                onEnterRef.current();
+                return true;
+              }
+              return false;
+            },
+            Backspace: ({ editor: ed }) => {
+              if (ed.state.doc.content.size <= 2 && onBackspaceEmptyRef.current) {
+                onBackspaceEmptyRef.current();
+                return true;
+              }
+              const plain = stripHtmlTags(ed.getHTML());
+              if (
+                !plain &&
+                ed.state.doc.childCount <= 1 &&
+                ed.state.doc.firstChild?.childCount === 0 &&
+                onBackspaceEmptyRef.current
+              ) {
+                onBackspaceEmptyRef.current();
+                return true;
+              }
+              return false;
+            },
+            Escape: () => {
+              if (popoverOpenRef.current) {
+                setShowCitationPicker(false);
+                setShowLinkInput(false);
+                setShowMathInput(false);
+                return true;
+              }
+              return false;
+            },
+          };
         },
-        Backspace: ({ editor: ed }) => {
-          if (ed.state.doc.content.size <= 2 && onBackspaceEmpty) {
-            onBackspaceEmpty();
-            return true;
-          }
-          const plain = stripHtmlTags(ed.getHTML());
-          if (
-            !plain &&
-            ed.state.doc.childCount <= 1 &&
-            ed.state.doc.firstChild?.childCount === 0 &&
-            onBackspaceEmpty
-          ) {
-            onBackspaceEmpty();
-            return true;
-          }
-          return false;
-        },
-        Escape: () => {
-          if (popoverOpenRef.current) {
-            setShowCitationPicker(false);
-            setShowLinkInput(false);
-            setShowMathInput(false);
-            return true;
-          }
-          return false;
-        },
-      };
-    },
-  });
+      }),
+    [],
+  );
 
   const collabFragment = useMemo(
     () => (ydoc && blockId ? getBlockXmlFragment(ydoc, blockId) : null),
@@ -250,9 +270,9 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
           class: `focus:outline-none min-h-[1.5rem] ${className}`,
         },
         handleTextInput: (view, _from, _to, text) => {
-          if (readOnly) return true;
-          if (text === '/' && view.state.doc.textContent.trim() === '' && onSlashCommand) {
-            onSlashCommand();
+          if (readOnlyRef.current) return true;
+          if (text === '/' && view.state.doc.textContent.trim() === '' && onSlashCommandRef.current) {
+            onSlashCommandRef.current();
             return true;
           }
           if (text === '@') {
@@ -263,7 +283,7 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
         },
       },
       onUpdate: ({ editor: ed, transaction }) => {
-        if (readOnly) return;
+        if (readOnlyRef.current) return;
         if (collabFragment && isChangeOrigin(transaction)) return;
         const html = ed.getHTML();
         const normalized = html === '<p></p>' ? '' : html;
@@ -280,10 +300,10 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
           return;
         }
 
-        onChange(normalized);
+        onChangeRef.current(normalized);
       },
       onSelectionUpdate: ({ editor: ed }) => {
-        if (readOnly) {
+        if (readOnlyRef.current) {
           setHasSelection(false);
           return;
         }

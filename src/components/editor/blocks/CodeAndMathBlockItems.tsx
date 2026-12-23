@@ -28,7 +28,7 @@ interface CodeAndMathBlockItemsProps {
   onUpdateMeta: (id: string, meta: NonNullable<Block['meta']>) => void;
 }
 
-export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
+export const CodeAndMathBlockItems = React.memo<CodeAndMathBlockItemsProps>(({
   block,
   autoFocus,
   onUpdateContent,
@@ -158,4 +158,5 @@ export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
       <div className="flex-1 border-t border-dashed border-slate-300" />
     </div>
   );
-};
+});
+CodeAndMathBlockItems.displayName = 'CodeAndMathBlockItems';

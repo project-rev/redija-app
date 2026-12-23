@@ -27,7 +27,7 @@ const HEADING_CLASSES: Record<'h1' | 'h2' | 'h3' | 'h4' | 'h5', string> = {
   h5: 'font-normal text-sm text-slate-800',
 };
 
-export const HeadingBlockItem: React.FC<HeadingBlockItemProps> = ({
+export const HeadingBlockItem = React.memo<HeadingBlockItemProps>(({
   block,
   sectionNumber,
   isPresentation = false,
@@ -98,4 +98,5 @@ export const HeadingBlockItem: React.FC<HeadingBlockItemProps> = ({
       />
     </div>
   );
-};
+});
+HeadingBlockItem.displayName = 'HeadingBlockItem';

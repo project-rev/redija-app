@@ -18,7 +18,7 @@ interface BlockControlsGutterProps {
   onDragEnd: () => void;
 }
 
-export const BlockControlsGutter: React.FC<BlockControlsGutterProps> = ({
+export const BlockControlsGutter = React.memo<BlockControlsGutterProps>(({
   blockId,
   isMenuOpen,
   isCompact = false,
@@ -180,4 +180,5 @@ export const BlockControlsGutter: React.FC<BlockControlsGutterProps> = ({
       </div>
     </div>
   );
-};
+});
+BlockControlsGutter.displayName = 'BlockControlsGutter';

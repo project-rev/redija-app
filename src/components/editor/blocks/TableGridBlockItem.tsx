@@ -7,7 +7,7 @@ interface TableGridBlockItemProps {
   onUpdateMeta: (id: string, meta: NonNullable<Block['meta']>) => void;
 }
 
-export const TableGridBlockItem: React.FC<TableGridBlockItemProps> = ({ block, onUpdateMeta }) => {
+export const TableGridBlockItem = React.memo<TableGridBlockItemProps>(({ block, onUpdateMeta }) => {
   const headers = block.meta?.headers ?? ['Coluna 1', 'Coluna 2'];
   const rows = block.meta?.rows ?? [['', '']];
 
@@ -113,4 +113,5 @@ export const TableGridBlockItem: React.FC<TableGridBlockItemProps> = ({ block, o
       />
     </div>
   );
-};
+});
+TableGridBlockItem.displayName = 'TableGridBlockItem';

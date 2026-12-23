@@ -110,7 +110,7 @@ const ICON_BUTTON =
 const MENU_ITEM =
   'w-full flex items-center gap-2 px-3.5 py-2 touch-target text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors text-left';
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header = React.memo<HeaderProps>(({
   projectName,
   projectsCount,
   saveStatus,
@@ -863,4 +863,5 @@ export const Header: React.FC<HeaderProps> = ({
       )}
     </header>
   );
-};
+});
+Header.displayName = 'Header';

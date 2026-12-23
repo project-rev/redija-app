@@ -60,7 +60,7 @@ interface PdfPreviewProps {
   onCompiledPagesChange?: (pageCount: number) => void;
 }
 
-export const PdfPreview: React.FC<PdfPreviewProps> = ({
+export const PdfPreview = React.memo<PdfPreviewProps>(({
   widthPx = 500,
   isFullWidth = false,
   isCompact = false,
@@ -611,7 +611,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
             return (
               <div key={index} className="flex flex-col items-center gap-1.5">
                 <div
-                  className={`bg-white rounded-sm shadow-md border border-slate-200 overflow-hidden transition-all ${
+                  className={`bg-white rounded-sm shadow-md border border-slate-200 overflow-hidden transition-colors ${
                     nightPaper ? 'pdf-paper-night' : ''
                   }`}
                   style={{
@@ -643,4 +643,5 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
       </div>
     </aside>
   );
-};
+});
+PdfPreview.displayName = 'PdfPreview';
