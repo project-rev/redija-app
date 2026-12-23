@@ -65,6 +65,12 @@ export interface WorkerRenderPagesRequest {
   artifactId?: number;
   pixelPerPt?: number;
   backgroundColor?: string;
+  /** Índices específicos a rasterizar (em ordem de prioridade). Omitido = todas as páginas. */
+  pageIndices?: number[];
+}
+
+export interface WorkerCancelRenderRequest {
+  type: 'cancel-render';
 }
 
 export interface WorkerGetPagesInfoRequest {
@@ -77,6 +83,7 @@ export interface WorkerGetPagesInfoRequest {
 export type WorkerRequest =
   | WorkerCompileRequest
   | WorkerRenderPagesRequest
+  | WorkerCancelRenderRequest
   | WorkerGetPagesInfoRequest;
 
 export interface WorkerCompileResponse {
@@ -510,8 +517,20 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     return;
   }
 
+  if (data.type === 'cancel-render') {
+    latestRenderRequestId += 1;
+    return;
+  }
+
   if (data.type === 'render-pages') {
-    const { id, artifact, artifactId, pixelPerPt = 2.5, backgroundColor = '#ffffff' } = data;
+    const {
+      id,
+      artifact,
+      artifactId,
+      pixelPerPt = 2.5,
+      backgroundColor = '#ffffff',
+      pageIndices,
+    } = data;
     latestRenderRequestId = id;
 
     void (async () => {
@@ -536,9 +555,13 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           },
           async (session: RenderSession) => {
             const pagesInfo = session.retrievePagesInfo();
+            const indicesToRender =
+              Array.isArray(pageIndices) && pageIndices.length > 0
+                ? pageIndices.filter((idx) => idx >= 0 && idx < pagesInfo.length)
+                : Array.from({ length: pagesInfo.length }, (_, idx) => idx);
 
-            for (let i = 0; i < pagesInfo.length; i++) {
-              // Se uma solicitação de renderização mais recente chegou, interrompe o trabalho obsoleto
+            for (const i of indicesToRender) {
+              // Se uma solicitação de renderização mais recente chegou ou foi cancelada, interrompe
               if (latestRenderRequestId > id) {
                 return;
               }
