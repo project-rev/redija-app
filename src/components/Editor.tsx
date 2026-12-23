@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import {
   AcademicReference,
@@ -60,14 +60,8 @@ import {
   reorderBlocks,
   shouldSkipContentUpdate,
 } from './editor/blockHelpers';
-import { BlockControlsGutter } from './editor/BlockControlsGutter';
-import { SlashCommandMenu } from './editor/SlashCommandMenu';
 import { SourceFigurePickerModal } from './editor/SourceFigurePickerModal';
-import { HeadingBlockItem } from './editor/blocks/HeadingBlockItem';
-import { RichTextBlockItems } from './editor/blocks/RichTextBlockItems';
-import { CodeAndMathBlockItems } from './editor/blocks/CodeAndMathBlockItems';
-import { ImageBlockItem } from './editor/blocks/ImageBlockItem';
-import { TableGridBlockItem } from './editor/blocks/TableGridBlockItem';
+import { EditorBlockRow } from './editor/EditorBlockRow';
 
 interface EditorProps {
   blocks: Block[];
@@ -118,7 +112,7 @@ interface EditorProps {
   isMaximized?: boolean;
 }
 
-export const Editor: React.FC<EditorProps> = ({
+export const Editor = React.memo<EditorProps>(({
   blocks,
   metadata,
   references,
@@ -175,31 +169,77 @@ export const Editor: React.FC<EditorProps> = ({
   const dictation = useVoiceDictation();
   const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
 
+  const refIndexMapBlocks = referenceOrdering === 'citation_order' ? blocks : undefined;
   const refIndexMap = useMemo(
-    () => getReferenceIndexMap(references, referenceOrdering, blocks),
-    [references, referenceOrdering, blocks],
+    () => getReferenceIndexMap(references, referenceOrdering, refIndexMapBlocks),
+    [references, referenceOrdering, refIndexMapBlocks],
   );
-  const totalProjectImageBytes = calculateProjectImageBytes(blocks, metadata);
+  const hasAnyImageBlock = useMemo(() => blocks.some((b) => b.type === 'image'), [blocks]);
+  const totalProjectImageBytes = useMemo(
+    () => (hasAnyImageBlock ? calculateProjectImageBytes(blocks, metadata) : 0),
+    [hasAnyImageBlock, blocks, metadata],
+  );
   const sectionNumbers = useMemo(() => computeSectionNumbers(blocks), [blocks]);
+  const collabByBlockId = useMemo(() => {
+    const map = new Map<string, CollaboratorPresence>();
+    for (const collab of activeCollaborators) {
+      if (collab.activeBlockId) map.set(collab.activeBlockId, collab);
+    }
+    return map;
+  }, [activeCollaborators]);
 
-  const updateBlockContent = (id: string, content: string) => {
-    if (readOnly) return;
-    const current = blocks.find((b) => b.id === id);
+  // Refs para manter callbacks de bloco referencialmente estáveis e permitir React.memo efetivo
+  const blocksRef = useRef(blocks);
+  const metadataRef = useRef(metadata);
+  const readOnlyRef = useRef(readOnly);
+  const isPresentationRef = useRef(isPresentation);
+  const onChangeBlocksRef = useRef(onChangeBlocks);
+  const onFocusBlockRef = useRef(onFocusBlock);
+  const draggedBlockIdRef = useRef(draggedBlockId);
+  const dictationRequestRef = useRef(dictation.requestStartDictation);
+
+  useEffect(() => {
+    blocksRef.current = blocks;
+    metadataRef.current = metadata;
+    readOnlyRef.current = readOnly;
+    isPresentationRef.current = isPresentation;
+    onChangeBlocksRef.current = onChangeBlocks;
+    onFocusBlockRef.current = onFocusBlock;
+    draggedBlockIdRef.current = draggedBlockId;
+    dictationRequestRef.current = dictation.requestStartDictation;
+  }, [
+    blocks,
+    metadata,
+    readOnly,
+    isPresentation,
+    onChangeBlocks,
+    onFocusBlock,
+    draggedBlockId,
+    dictation.requestStartDictation,
+  ]);
+
+  const updateBlockContent = useCallback((id: string, content: string) => {
+    if (readOnlyRef.current) return;
+    const currentBlocks = blocksRef.current;
+    const current = currentBlocks.find((b) => b.id === id);
     if (!current || shouldSkipContentUpdate(current.content, content)) return;
-    onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, content } : b)));
-  };
+    onChangeBlocksRef.current(currentBlocks.map((b) => (b.id === id ? { ...b, content } : b)));
+  }, []);
 
-  const updateBlockMeta = (id: string, meta: NonNullable<Block['meta']>) => {
-    if (readOnly) return;
-    const current = blocks.find((b) => b.id === id);
+  const updateBlockMeta = useCallback((id: string, meta: NonNullable<Block['meta']>) => {
+    if (readOnlyRef.current) return;
+    const currentBlocks = blocksRef.current;
+    const current = currentBlocks.find((b) => b.id === id);
     if (current && JSON.stringify(current.meta) === JSON.stringify({ ...current.meta, ...meta })) {
       return;
     }
-    onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, meta: { ...b.meta, ...meta } } : b)));
-  };
+    onChangeBlocksRef.current(
+      currentBlocks.map((b) => (b.id === id ? { ...b, meta: { ...b.meta, ...meta } } : b)),
+    );
+  }, []);
 
-  const addBlock = (afterId: string, type: BlockType = 'paragraph') => {
-    if (readOnly) return;
+  const addBlock = useCallback((afterId: string, type: BlockType = 'paragraph') => {
+    if (readOnlyRef.current) return;
     const newId = crypto.randomUUID();
     const newBlock: Block = {
       id: newId,
@@ -208,18 +248,33 @@ export const Editor: React.FC<EditorProps> = ({
       meta: createDefaultMetaForType(type),
     };
 
-    const index = blocks.findIndex((b) => b.id === afterId);
+    const currentBlocks = blocksRef.current;
+    const index = currentBlocks.findIndex((b) => b.id === afterId);
     if (index === -1) {
-      onChangeBlocks([...blocks, newBlock]);
+      onChangeBlocksRef.current([...currentBlocks, newBlock]);
     } else {
-      const next = [...blocks];
+      const next = [...currentBlocks];
       next.splice(index + 1, 0, newBlock);
-      onChangeBlocks(next);
+      onChangeBlocksRef.current(next);
     }
     setActiveMenuBlockId(null);
     setMenuSearch('');
     setFocusedBlockId(newId);
-  };
+  }, []);
+
+  const addParagraphBelow = useCallback(
+    (afterId: string) => {
+      addBlock(afterId, isPresentationRef.current ? 'bullet' : 'paragraph');
+    },
+    [addBlock],
+  );
+
+  const addBelowDefault = useCallback(
+    (afterId: string) => {
+      addBlock(afterId);
+    },
+    [addBlock],
+  );
 
   const addNewSlide = () => {
     const titleId = crypto.randomUUID();
@@ -255,26 +310,28 @@ export const Editor: React.FC<EditorProps> = ({
     setFocusedBlockId(result.clonedBlock.id);
   };
 
-  const removeBlock = (id: string) => {
-    if (blocks.length <= 1) return;
-    const index = blocks.findIndex((b) => b.id === id);
-    const next = blocks.filter((b) => b.id !== id);
-    onChangeBlocks(next);
+  const removeBlock = useCallback((id: string) => {
+    const currentBlocks = blocksRef.current;
+    if (currentBlocks.length <= 1) return;
+    const index = currentBlocks.findIndex((b) => b.id === id);
+    const next = currentBlocks.filter((b) => b.id !== id);
+    onChangeBlocksRef.current(next);
     if (index > 0) {
       setFocusedBlockId(next[index - 1].id);
     }
-  };
+  }, []);
 
   /** Move um bloco uma posição para cima (-1) ou para baixo (+1), mantendo o foco nele. */
-  const moveBlock = (id: string, direction: -1 | 1) => {
-    const index = blocks.findIndex((b) => b.id === id);
+  const moveBlock = useCallback((id: string, direction: -1 | 1) => {
+    const currentBlocks = blocksRef.current;
+    const index = currentBlocks.findIndex((b) => b.id === id);
     const target = index + direction;
-    if (index < 0 || target < 0 || target >= blocks.length) return;
-    const next = [...blocks];
+    if (index < 0 || target < 0 || target >= currentBlocks.length) return;
+    const next = [...currentBlocks];
     [next[index], next[target]] = [next[target], next[index]];
-    onChangeBlocks(next);
+    onChangeBlocksRef.current(next);
     setActiveMenuBlockId(null);
-    setMoveAnnouncement(`Bloco movido para a posição ${target + 1} de ${blocks.length}.`);
+    setMoveAnnouncement(`Bloco movido para a posição ${target + 1} de ${currentBlocks.length}.`);
     requestAnimationFrame(() => {
       const row = document.querySelector<HTMLElement>(`[data-block-id="${id}"]`);
       if (!row) return;
@@ -287,11 +344,14 @@ export const Editor: React.FC<EditorProps> = ({
           ?.focus();
       }
     });
-  };
+  }, []);
 
-  const changeBlockType = (id: string, type: BlockType) => {
-    onChangeBlocks(
-      blocks.map((b) =>
+  const moveBlockUp = useCallback((id: string) => moveBlock(id, -1), [moveBlock]);
+  const moveBlockDown = useCallback((id: string) => moveBlock(id, 1), [moveBlock]);
+
+  const changeBlockType = useCallback((id: string, type: BlockType) => {
+    onChangeBlocksRef.current(
+      blocksRef.current.map((b) =>
         b.id === id
           ? {
             ...b,
@@ -304,246 +364,228 @@ export const Editor: React.FC<EditorProps> = ({
     setActiveMenuBlockId(null);
     setMenuSearch('');
     setFocusedBlockId(id);
-  };
+  }, []);
 
-  const handleSelectSlashOption = (id: string, type: SlashCommandType) => {
-    setActiveMenuBlockId(null);
-    setMenuSearch('');
-    if (type === 'action_ai') {
-      void loadAiSettings().then((settings) => {
-        if (!isAiReadyToUse(settings)) {
-          setIsAiOnboardingOpen(true);
-        } else {
-          toast.info(
-            'Selecione um trecho do texto (até 3.000 caracteres) e clique em "IA" na barra flutuante para reescrever.',
-          );
-        }
-      });
-      return;
-    }
-    if (type === 'action_cite') {
-      onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)));
-      setCitationTriggerByBlock((prev) => ({
-        ...prev,
-        [id]: (prev[id] ?? 0) + 1,
-      }));
-      setFocusedBlockId(id);
-      return;
-    }
-    if (type === 'action_dictate') {
-      onChangeBlocks(blocks.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)));
-      setFocusedBlockId(id);
-      dictation.requestStartDictation(id);
-      return;
-    }
-    changeBlockType(id, type);
-  };
-
-  const handleUploadImages = (blockId: string, files: File[], replaceIndex?: number) => {
-    const targetBlock = blocks.find((b) => b.id === blockId);
-    const existingImages = targetBlock ? getBlockImages(targetBlock) : [];
-    const isReplacingSingle =
-      typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < existingImages.length;
-
-    const filesToProcess = isReplacingSingle
-      ? files.slice(0, 1)
-      : files.slice(0, Math.max(0, MAX_IMAGES_PER_BLOCK - existingImages.length));
-
-    if (filesToProcess.length === 0) {
-      setImageErrorByBlock((prev) => ({
-        ...prev,
-        [blockId]: `Cada bloco de Figura comporta até ${MAX_IMAGES_PER_BLOCK} imagens juntas.`,
-      }));
-      return;
-    }
-
-    const projectBytesWithoutThisBlock = calculateProjectImageBytes(blocks, metadata, blockId);
-    const keptExistingBytes = existingImages.reduce((acc, item, idx) => {
-      if (isReplacingSingle && idx === replaceIndex) return acc;
-      return acc + getDataUrlByteSize(item.dataUrl);
-    }, 0);
-
-    const check = validateMultipleImageUploadsForProject(
-      filesToProcess,
-      projectBytesWithoutThisBlock + keptExistingBytes,
-      isReplacingSingle ? existingImages.length - 1 : existingImages.length,
-    );
-
-    if (!check.valid) {
-      setImageErrorByBlock((prev) => ({
-        ...prev,
-        [blockId]: check.error || 'Imagem excede o limite do projeto.',
-      }));
-      return;
-    }
-
-    setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
-
-    Promise.all(
-      filesToProcess.map(
-        (file) =>
-          new Promise<SubImageItem>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              if (typeof reader.result === 'string') {
-                resolve({
-                  id: crypto.randomUUID(),
-                  dataUrl: reader.result,
-                  mime: file.type,
-                  label: '',
-                });
-              } else {
-                reject(new Error('Falha ao ler imagem'));
-              }
-            };
-            reader.onerror = () => reject(new Error('Falha ao ler imagem'));
-            reader.readAsDataURL(file);
-          }),
-      ),
-    )
-      .then((loadedItems) => {
-        let nextImages: SubImageItem[];
-        if (isReplacingSingle && replaceIndex !== undefined) {
-          nextImages = existingImages.map((item, idx) =>
-            idx === replaceIndex ? { ...loadedItems[0], id: item.id, label: item.label } : item,
-          );
-        } else {
-          nextImages = [...existingImages, ...loadedItems].slice(0, MAX_IMAGES_PER_BLOCK);
-        }
-
-        updateBlockMeta(blockId, {
-          subImages: nextImages,
-          imageDataUrl: nextImages[0]?.dataUrl,
-          imageMime: nextImages[0]?.mime,
+  const handleSelectSlashOption = useCallback(
+    (id: string, type: SlashCommandType) => {
+      setActiveMenuBlockId(null);
+      setMenuSearch('');
+      if (type === 'action_ai') {
+        void loadAiSettings().then((settings) => {
+          if (!isAiReadyToUse(settings)) {
+            setIsAiOnboardingOpen(true);
+          } else {
+            toast.info(
+              'Selecione um trecho do texto (até 3.000 caracteres) e clique em "IA" na barra flutuante para reescrever.',
+            );
+          }
         });
-      })
-      .catch(() => {
+        return;
+      }
+      if (type === 'action_cite') {
+        onChangeBlocksRef.current(
+          blocksRef.current.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)),
+        );
+        setCitationTriggerByBlock((prev) => ({
+          ...prev,
+          [id]: (prev[id] ?? 0) + 1,
+        }));
+        setFocusedBlockId(id);
+        return;
+      }
+      if (type === 'action_dictate') {
+        onChangeBlocksRef.current(
+          blocksRef.current.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)),
+        );
+        setFocusedBlockId(id);
+        dictationRequestRef.current(id);
+        return;
+      }
+      changeBlockType(id, type);
+    },
+    [changeBlockType],
+  );
+
+  const handleUploadImages = useCallback(
+    (blockId: string, files: File[], replaceIndex?: number) => {
+      const currentBlocks = blocksRef.current;
+      const targetBlock = currentBlocks.find((b) => b.id === blockId);
+      const existingImages = targetBlock ? getBlockImages(targetBlock) : [];
+      const isReplacingSingle =
+        typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < existingImages.length;
+
+      const filesToProcess = isReplacingSingle
+        ? files.slice(0, 1)
+        : files.slice(0, Math.max(0, MAX_IMAGES_PER_BLOCK - existingImages.length));
+
+      if (filesToProcess.length === 0) {
         setImageErrorByBlock((prev) => ({
           ...prev,
-          [blockId]: 'Não foi possível carregar uma das imagens selecionadas.',
+          [blockId]: `Cada bloco de Figura comporta até ${MAX_IMAGES_PER_BLOCK} imagens juntas.`,
         }));
+        return;
+      }
+
+      const projectBytesWithoutThisBlock = calculateProjectImageBytes(
+        currentBlocks,
+        metadataRef.current,
+        blockId,
+      );
+      const keptExistingBytes = existingImages.reduce((acc, item, idx) => {
+        if (isReplacingSingle && idx === replaceIndex) return acc;
+        return acc + getDataUrlByteSize(item.dataUrl);
+      }, 0);
+
+      const check = validateMultipleImageUploadsForProject(
+        filesToProcess,
+        projectBytesWithoutThisBlock + keptExistingBytes,
+        isReplacingSingle ? existingImages.length - 1 : existingImages.length,
+      );
+
+      if (!check.valid) {
+        setImageErrorByBlock((prev) => ({
+          ...prev,
+          [blockId]: check.error || 'Imagem excede o limite do projeto.',
+        }));
+        return;
+      }
+
+      setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
+
+      Promise.all(
+        filesToProcess.map(
+          (file) =>
+            new Promise<SubImageItem>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                if (typeof reader.result === 'string') {
+                  resolve({
+                    id: crypto.randomUUID(),
+                    dataUrl: reader.result,
+                    mime: file.type,
+                    label: '',
+                  });
+                } else {
+                  reject(new Error('Falha ao ler imagem'));
+                }
+              };
+              reader.onerror = () => reject(new Error('Falha ao ler imagem'));
+              reader.readAsDataURL(file);
+            }),
+        ),
+      )
+        .then((loadedItems) => {
+          let nextImages: SubImageItem[];
+          if (isReplacingSingle && replaceIndex !== undefined) {
+            nextImages = existingImages.map((item, idx) =>
+              idx === replaceIndex ? { ...loadedItems[0], id: item.id, label: item.label } : item,
+            );
+          } else {
+            nextImages = [...existingImages, ...loadedItems].slice(0, MAX_IMAGES_PER_BLOCK);
+          }
+
+          updateBlockMeta(blockId, {
+            subImages: nextImages,
+            imageDataUrl: nextImages[0]?.dataUrl,
+            imageMime: nextImages[0]?.mime,
+          });
+        })
+        .catch(() => {
+          setImageErrorByBlock((prev) => ({
+            ...prev,
+            [blockId]: 'Não foi possível carregar uma das imagens selecionadas.',
+          }));
+        });
+    },
+    [updateBlockMeta],
+  );
+
+  const handleImageUpload = useCallback(
+    (blockId: string, file: File) => {
+      handleUploadImages(blockId, [file]);
+    },
+    [handleUploadImages],
+  );
+
+  const handleRemoveSubImage = useCallback(
+    (blockId: string, removeIndex: number) => {
+      const targetBlock = blocksRef.current.find((b) => b.id === blockId);
+      if (!targetBlock) return;
+      const existingImages = getBlockImages(targetBlock);
+      const nextImages = existingImages.filter((_, idx) => idx !== removeIndex);
+      setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
+      updateBlockMeta(blockId, {
+        subImages: nextImages.length > 0 ? nextImages : undefined,
+        imageDataUrl: nextImages[0]?.dataUrl,
+        imageMime: nextImages[0]?.mime,
       });
-  };
+    },
+    [updateBlockMeta],
+  );
 
-  const handleImageUpload = (blockId: string, file: File) => {
-    handleUploadImages(blockId, [file]);
-  };
+  const handleClearImage = useCallback(
+    (blockId: string) => {
+      setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
+      updateBlockMeta(blockId, {
+        subImages: undefined,
+        imageDataUrl: undefined,
+        imageMime: undefined,
+      });
+    },
+    [updateBlockMeta],
+  );
 
-  const handleRemoveSubImage = (blockId: string, removeIndex: number) => {
-    const targetBlock = blocks.find((b) => b.id === blockId);
-    if (!targetBlock) return;
-    const existingImages = getBlockImages(targetBlock);
-    const nextImages = existingImages.filter((_, idx) => idx !== removeIndex);
-    setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
-    updateBlockMeta(blockId, {
-      subImages: nextImages.length > 0 ? nextImages : undefined,
-      imageDataUrl: nextImages[0]?.dataUrl,
-      imageMime: nextImages[0]?.mime,
-    });
-  };
+  const handleFocusRow = useCallback((blockId: string) => {
+    setFocusedBlockId(blockId);
+    onFocusBlockRef.current?.(blockId);
+  }, []);
 
-  const handleClearImage = (blockId: string) => {
-    setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
-    updateBlockMeta(blockId, {
-      subImages: undefined,
-      imageDataUrl: undefined,
-      imageMime: undefined,
-    });
-  };
+  const handleToggleMenu = useCallback((id: string) => {
+    setActiveMenuBlockId((prev) => (prev === id ? null : id));
+    setMenuSearch('');
+  }, []);
 
-  const renderBlockContent = (block: Block) => {
-    const autoFocus = focusedBlockId === block.id;
+  const handleOpenSlashMenu = useCallback((id: string) => {
+    setActiveMenuBlockId(id);
+    setMenuSearch('');
+  }, []);
 
-    if (
-      block.type === 'h1' ||
-      block.type === 'h2' ||
-      block.type === 'h3' ||
-      block.type === 'h4' ||
-      block.type === 'h5' ||
-      block.type === 'unnumbered_heading'
-    ) {
-      return (
-        <HeadingBlockItem
-          block={block}
-          sectionNumber={sectionNumbers[block.id]}
-          isPresentation={isPresentation}
-          autoFocus={autoFocus}
-          onUpdateContent={updateBlockContent}
-          onAddParagraphBelow={(afterId) =>
-            addBlock(afterId, isPresentation ? 'bullet' : 'paragraph')
-          }
-          onRemoveBlock={removeBlock}
-        />
-      );
-    }
+  const handleCloseMenu = useCallback(() => {
+    setActiveMenuBlockId(null);
+  }, []);
 
-    if (
-      block.type === 'paragraph' ||
-      block.type === 'bullet' ||
-      block.type === 'numbered' ||
-      block.type === 'quote_long' ||
-      block.type === 'footnote'
-    ) {
-      return (
-        <RichTextBlockItems
-          block={block}
-          ydoc={collabYDoc}
-          readOnly={readOnly}
-          references={references}
-          refIndexMap={refIndexMap}
-          citationStyle={citationStyle}
-          citationFormat={citationFormat}
-          autoFocus={autoFocus}
-          openCitationTrigger={citationTriggerByBlock[block.id] ?? 0}
-          interimDictationText={
-            dictation.isRecording && dictation.recordingBlockId === block.id
-              ? dictation.interimText
-              : ''
-          }
-          onTriggerDictation={(targetId) => dictation.requestStartDictation(targetId)}
-          onOpenNewReferenceModal={onOpenReferenceModal}
-          onUpdateContent={updateBlockContent}
-          onUpdateMeta={updateBlockMeta}
-          onAddBlock={addBlock}
-          onRemoveBlock={removeBlock}
-          onChangeBlockType={changeBlockType}
-          onOpenSlashMenu={(id) => {
-            setActiveMenuBlockId(id);
-            setMenuSearch('');
-          }}
-        />
-      );
-    }
+  const handleTriggerDictation = useCallback((targetId: string) => {
+    dictationRequestRef.current(targetId);
+  }, []);
 
-    if (block.type === 'image') {
-      return (
-        <ImageBlockItem
-          block={block}
-          totalProjectImageBytes={totalProjectImageBytes}
-          imageError={imageErrorByBlock[block.id]}
-          isBlockReorderDragging={Boolean(draggedBlockId)}
-          onUpdateMeta={updateBlockMeta}
-          onUploadImage={handleImageUpload}
-          onUploadImages={handleUploadImages}
-          onRemoveSubImage={handleRemoveSubImage}
-          onClearImage={handleClearImage}
-        />
-      );
-    }
+  const handleDragStart = useCallback((id: string) => {
+    setDraggedBlockId(id);
+  }, []);
 
-    if (block.type === 'table' || block.type === 'box') {
-      return <TableGridBlockItem block={block} onUpdateMeta={updateBlockMeta} />;
-    }
+  const handleDragEnd = useCallback(() => {
+    setDraggedBlockId(null);
+    setDragOverBlockId(null);
+  }, []);
 
-    return (
-      <CodeAndMathBlockItems
-        block={block}
-        autoFocus={autoFocus}
-        onUpdateContent={updateBlockContent}
-        onUpdateMeta={updateBlockMeta}
-      />
-    );
-  };
+  const handleDragOverBlock = useCallback((blockId: string, e: React.DragEvent<HTMLDivElement>) => {
+    const dragged = draggedBlockIdRef.current;
+    if (!dragged || dragged === blockId) return;
+    e.preventDefault();
+    setDragOverBlockId((prev) => (prev === blockId ? prev : blockId));
+  }, []);
+
+  const handleDragLeaveBlock = useCallback((blockId: string) => {
+    setDragOverBlockId((prev) => (prev === blockId ? null : prev));
+  }, []);
+
+  const handleDropOnBlock = useCallback((blockId: string, e: React.DragEvent<HTMLDivElement>) => {
+    const dragged = draggedBlockIdRef.current;
+    if (!dragged) return;
+    e.preventDefault();
+    onChangeBlocksRef.current(reorderBlocks(blocksRef.current, dragged, blockId));
+    setDraggedBlockId(null);
+    setDragOverBlockId(null);
+  }, []);
 
   const dictationControls = (
     <div className="flex items-center gap-1.5 flex-wrap">
@@ -752,7 +794,7 @@ export const Editor: React.FC<EditorProps> = ({
         <div
           className={`w-full ${
             isFullWidth || isCompact ? 'max-w-5xl' : 'max-w-2xl'
-          } space-y-2 sm:space-y-3 pb-28 transition-all duration-200`}
+          } space-y-2 sm:space-y-3 pb-28`}
         >
           {/* Banner de Modo Somente Leitura (RDJ-03.11) */}
           {readOnly && (
@@ -1008,104 +1050,67 @@ export const Editor: React.FC<EditorProps> = ({
             </div>
           )}
 
-          {blocks.map((block, blockIndex) => {
-            const activeCollab = activeCollaborators.find((c) => c.activeBlockId === block.id);
-            return (
-              <div
-                key={block.id}
-                data-block-id={block.id}
-                onFocus={() => {
-                  setFocusedBlockId(block.id);
-                  onFocusBlock?.(block.id);
-                }}
-                onKeyDown={(e) => {
-                  // Alternativa ao arrastar: Ctrl/Cmd + Shift + ↑/↓ move o bloco
-                  if (
-                    (e.ctrlKey || e.metaKey) &&
-                    e.shiftKey &&
-                    (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-                  ) {
-                    e.preventDefault();
-                    moveBlock(block.id, e.key === 'ArrowUp' ? -1 : 1);
-                  }
-                }}
-                onDragOver={(e) => {
-                  if (!draggedBlockId || draggedBlockId === block.id) return;
-                  e.preventDefault();
-                  setDragOverBlockId(block.id);
-                }}
-                onDragLeave={() => {
-                  if (dragOverBlockId === block.id) setDragOverBlockId(null);
-                }}
-                onDrop={(e) => {
-                  if (!draggedBlockId) return;
-                  e.preventDefault();
-                  onChangeBlocks(reorderBlocks(blocks, draggedBlockId, block.id));
-                  setDraggedBlockId(null);
-                  setDragOverBlockId(null);
-                }}
-                className={`group relative rounded-lg transition-all hover:bg-slate-50/80 dark:hover:bg-slate-900/50 ${
-                  isCompact
-                    ? 'flex flex-col px-1 py-1.5'
-                    : 'flex items-start gap-2.5 -ml-24 pl-24 pr-3 py-1.5'
-                } ${draggedBlockId === block.id ? 'opacity-40' : ''} ${
-                  dragOverBlockId === block.id ? 'border-t-2 border-brand-500 bg-brand-50/30' : ''
-                } ${activeCollab ? 'ring-1 ring-brand-400/80 bg-brand-50/15' : ''}`}
-              >
-                {/* Badge Flutuante do Colaborador Ativo no Bloco */}
-                {activeCollab && (
-                  <div
-                    className="absolute -top-2.5 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-100 text-brand-800 border border-brand-300 shadow-xs animate-in fade-in zoom-in-95 duration-150"
-                    title={`${activeCollab.name} (${activeCollab.email}) está editando este bloco`}
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />
-                    <span>{activeCollab.name.split(' ')[0]} está aqui</span>
-                  </div>
-                )}
-
-                <BlockControlsGutter
-                  blockId={block.id}
-                  isMenuOpen={activeMenuBlockId === block.id}
-                  isCompact={isCompact}
-                  isActive={focusedBlockId === block.id || activeMenuBlockId === block.id}
-                  canDelete={blocks.length > 1}
-                  canMoveUp={blockIndex > 0}
-                  canMoveDown={blockIndex < blocks.length - 1}
-                  onMoveUp={(id) => moveBlock(id, -1)}
-                  onMoveDown={(id) => moveBlock(id, 1)}
-                  onAddBelow={(id) => addBlock(id)}
-                  onToggleMenu={(id) => {
-                    setActiveMenuBlockId(activeMenuBlockId === id ? null : id);
-                    setMenuSearch('');
-                  }}
-                  onRemove={removeBlock}
-                  onDragStart={(id) => setDraggedBlockId(id)}
-                  onDragEnd={() => {
-                    setDraggedBlockId(null);
-                    setDragOverBlockId(null);
-                  }}
-                />
-
-                {activeMenuBlockId === block.id && (
-                  <SlashCommandMenu
-                    blockId={block.id}
-                    searchQuery={menuSearch}
-                    templateType={templateType}
-                    onChangeSearch={setMenuSearch}
-                    onClose={() => setActiveMenuBlockId(null)}
-                    onSelect={handleSelectSlashOption}
-                    onMoveUp={blockIndex > 0 ? () => moveBlock(block.id, -1) : undefined}
-                    onMoveDown={
-                      blockIndex < blocks.length - 1 ? () => moveBlock(block.id, 1) : undefined
-                    }
-                  />
-                )}
-
-                {/* Conteúdo do bloco */}
-                <div className="flex-1 min-w-0 w-full">{renderBlockContent(block)}</div>
-              </div>
-            );
-          })}
+          {blocks.map((block, blockIndex) => (
+            <EditorBlockRow
+              key={block.id}
+              block={block}
+              sectionNumber={sectionNumbers[block.id]}
+              isPresentation={isPresentation}
+              isCompact={isCompact}
+              isFocused={focusedBlockId === block.id}
+              isMenuOpen={activeMenuBlockId === block.id}
+              menuSearch={activeMenuBlockId === block.id ? menuSearch : ''}
+              templateType={templateType}
+              canDelete={blocks.length > 1}
+              canMoveUp={blockIndex > 0}
+              canMoveDown={blockIndex < blocks.length - 1}
+              isDragged={draggedBlockId === block.id}
+              isDragOver={dragOverBlockId === block.id}
+              isAnyBlockDragging={Boolean(draggedBlockId)}
+              activeCollab={collabByBlockId.get(block.id)}
+              collabYDoc={collabYDoc}
+              readOnly={readOnly}
+              references={references}
+              refIndexMap={refIndexMap}
+              citationStyle={citationStyle}
+              citationFormat={citationFormat}
+              openCitationTrigger={citationTriggerByBlock[block.id] ?? 0}
+              interimDictationText={
+                dictation.isRecording && dictation.recordingBlockId === block.id
+                  ? dictation.interimText
+                  : ''
+              }
+              totalProjectImageBytes={totalProjectImageBytes}
+              imageError={imageErrorByBlock[block.id]}
+              onFocusRow={handleFocusRow}
+              onMoveBlock={moveBlock}
+              onMoveUp={moveBlockUp}
+              onMoveDown={moveBlockDown}
+              onAddBelow={addBelowDefault}
+              onAddParagraphBelow={addParagraphBelow}
+              onAddBlock={addBlock}
+              onToggleMenu={handleToggleMenu}
+              onOpenSlashMenu={handleOpenSlashMenu}
+              onChangeMenuSearch={setMenuSearch}
+              onCloseMenu={handleCloseMenu}
+              onSelectSlashOption={handleSelectSlashOption}
+              onRemoveBlock={removeBlock}
+              onChangeBlockType={changeBlockType}
+              onUpdateContent={updateBlockContent}
+              onUpdateMeta={updateBlockMeta}
+              onUploadImage={handleImageUpload}
+              onUploadImages={handleUploadImages}
+              onRemoveSubImage={handleRemoveSubImage}
+              onClearImage={handleClearImage}
+              onTriggerDictation={handleTriggerDictation}
+              onOpenReferenceModal={onOpenReferenceModal}
+              onDragStart={handleDragStart}
+              onDragEnd={handleDragEnd}
+              onDragOverBlock={handleDragOverBlock}
+              onDragLeaveBlock={handleDragLeaveBlock}
+              onDropOnBlock={handleDropOnBlock}
+            />
+          ))}
 
           {/* Botão para adicionar bloco no final */}
           {!isVariantEmpty && (
@@ -1174,4 +1179,5 @@ export const Editor: React.FC<EditorProps> = ({
       />
     </section>
   );
-};
+});
+Editor.displayName = 'Editor';

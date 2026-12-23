@@ -65,9 +65,10 @@ export const SidebarReferencesSection: React.FC<SidebarReferencesSectionProps> =
   const citationFormat = resolveCitationFormat(project.templateConfig);
   const referenceOrdering = project.templateConfig?.referenceOrdering ?? 'alphabetical';
 
+  const refIndexMapBlocks = referenceOrdering === 'citation_order' ? project.blocks : undefined;
   const refIndexMap = useMemo(
-    () => getReferenceIndexMap(references, referenceOrdering, project.blocks),
-    [references, referenceOrdering, project.blocks],
+    () => getReferenceIndexMap(references, referenceOrdering, refIndexMapBlocks),
+    [references, referenceOrdering, refIndexMapBlocks],
   );
 
   const filteredReferences = useMemo(

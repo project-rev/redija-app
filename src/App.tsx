@@ -707,6 +707,65 @@ export const App: React.FC = () => {
     [isCompact, selectPane, showEditor, toggleEditor, showSidebar, toggleSidebar],
   );
 
+  const handleOpenTemplateCustomizer = useCallback(() => setIsCustomizerOpen(true), []);
+  const handleOpenReadinessCheck = useCallback(() => setIsReadinessCheckOpen(true), []);
+  const handleOpenBugReportModal = useCallback(() => setIsBugReportOpen(true), []);
+  const handleOpenBetaNoticeModal = useCallback(() => setIsBetaNoticeOpen(true), []);
+  const handleOpenWelcomeOverview = useCallback(() => {
+    setWelcomeInitialTab('overview');
+    setIsWelcomeModalOpen(true);
+  }, []);
+  const handleOpenAbntGuide = useCallback(() => {
+    setWelcomeInitialTab('abnt');
+    setIsWelcomeModalOpen(true);
+  }, []);
+  const handleOpenGuide = useCallback((mode: ContextualGuideMode) => {
+    setWelcomeInitialTab(mode);
+    setIsWelcomeModalOpen(true);
+  }, []);
+  const handleOpenHelpAssistant = useCallback(() => setIsHelpAssistantOpen(true), []);
+  const handleOpenGoalsModal = useCallback(() => setIsGoalsModalOpen(true), []);
+  const handleOpenAccountSettings = useCallback(() => setIsAccountSettingsOpen(true), []);
+  const handleOpenJourneyModal = useCallback(() => setIsJourneyModalOpen(true), [setIsJourneyModalOpen]);
+  const handleOpenShareCurrentProject = useCallback(() => setShareTargetId(project.id), [project.id]);
+  const handleOpenReferenceFormModal = useCallback(() => {
+    setEditingReference(null);
+    setReferenceModalTab('form');
+    setIsModalOpen(true);
+  }, []);
+  const handleOpenReferenceLibraryModal = useCallback(() => {
+    setEditingReference(null);
+    setReferenceModalTab('library');
+    setIsModalOpen(true);
+  }, []);
+  const handleEditReference = useCallback((ref: AcademicReference) => {
+    setEditingReference(ref);
+    setReferenceModalTab('form');
+    setIsModalOpen(true);
+  }, []);
+  const handleFocusSidebarPane = useCallback(() => focusPane('sidebar'), [focusPane]);
+  const handleFocusEditorPane = useCallback(() => focusPane('editor'), [focusPane]);
+  const handleFocusPreviewPane = useCallback(() => focusPane('preview'), [focusPane]);
+  const handleToggleShowCode = useCallback(() => setShowCode((prev) => !prev), []);
+  const handleMakeEditableCopy = useCallback(() => {
+    void handleDuplicateProject(project.id).then((duplicated) => {
+      if (duplicated) {
+        openProjectRoute(duplicated.id);
+        toast.success(`Cópia editável "${duplicated.name}" criada.`);
+      }
+    });
+  }, [handleDuplicateProject, project.id, openProjectRoute]);
+  const handleGenerateVariantFromEditor = useCallback(
+    (format: 'defense' | 'poster', mode: 'from_work' | 'blank', options?: { overwrite?: boolean }) => {
+      void handleGenerateFormatVariantFromEditor(format, mode, options);
+    },
+    [handleGenerateFormatVariantFromEditor],
+  );
+  const unlockedAchievementsCount = useMemo(
+    () => achievements.filter((a) => a.unlocked).length,
+    [achievements],
+  );
+
   const handleResizerKeyDown = (pane: 'sidebar' | 'preview') => (e: React.KeyboardEvent) => {
     const step = e.shiftKey ? 64 : 16;
     // Divisor da sidebar: seta para a direita alarga; divisor do PDF: seta para a esquerda alarga.
@@ -843,17 +902,14 @@ export const App: React.FC = () => {
         hasProject={projects.length > 0}
         view={isEditorView ? 'editor' : 'home'}
         onGoHome={goHome}
-        onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
-        onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+        onOpenTemplateCustomizer={handleOpenTemplateCustomizer}
+        onOpenReadinessCheck={handleOpenReadinessCheck}
         readinessScore={readinessReport.scoreResult}
-        onOpenBugReportModal={() => setIsBugReportOpen(true)}
-        onOpenBetaNoticeModal={() => setIsBetaNoticeOpen(true)}
-        onOpenWelcomeModal={() => {
-          setWelcomeInitialTab('overview');
-          setIsWelcomeModalOpen(true);
-        }}
-        onOpenFullDocs={() => handleOpenFullDocs()}
-        onOpenHelpAssistant={() => setIsHelpAssistantOpen(true)}
+        onOpenBugReportModal={handleOpenBugReportModal}
+        onOpenBetaNoticeModal={handleOpenBetaNoticeModal}
+        onOpenWelcomeModal={handleOpenWelcomeOverview}
+        onOpenFullDocs={handleOpenFullDocs}
+        onOpenHelpAssistant={handleOpenHelpAssistant}
         onDownloadPdf={handleDownloadPdf}
         isExportingPdf={isExportingPdf}
         onDownloadDocx={handleDownloadDocx}
@@ -871,14 +927,14 @@ export const App: React.FC = () => {
         onLogout={handleLogout}
         isGuestMode={isGuestMode}
         onExitGuestMode={handleExitGuestMode}
-        onOpenShareModal={() => setShareTargetId(project.id)}
-        onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
+        onOpenShareModal={handleOpenShareCurrentProject}
+        onOpenGoalsModal={handleOpenGoalsModal}
         goalStatus={goalStatus}
-        onOpenAccountSettings={() => setIsAccountSettingsOpen(true)}
+        onOpenAccountSettings={handleOpenAccountSettings}
         showLoginButton={!showBackupNotice}
         gamificationEnabled={gamificationEnabled}
         currentStreak={streakStats.currentStreak}
-        onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
+        onOpenJourneyModal={handleOpenJourneyModal}
       />
 
       {!isEditorView ? (
@@ -945,53 +1001,35 @@ export const App: React.FC = () => {
               fallbackMessage="Ocorreu um erro ao renderizar os metadados ou referências. Seus dados continuam salvos no navegador."
             >
               <Sidebar
-                project={effectiveProject}
+                project={debouncedEffectiveProject}
                 metadata={project.metadata}
                 onChangeMetadata={handleMetadataChange}
                 onChangeSidebarConfig={handleChangeSidebarConfig}
                 references={project.references}
                 activeOwner={activeOwner}
-                onOpenReferenceModal={() => {
-                  setEditingReference(null);
-                  setReferenceModalTab('form');
-                  setIsModalOpen(true);
-                }}
-                onOpenLibraryModal={() => {
-                  setEditingReference(null);
-                  setReferenceModalTab('library');
-                  setIsModalOpen(true);
-                }}
-                onEditReference={(ref) => {
-                  setEditingReference(ref);
-                  setReferenceModalTab('form');
-                  setIsModalOpen(true);
-                }}
+                onOpenReferenceModal={handleOpenReferenceFormModal}
+                onOpenLibraryModal={handleOpenReferenceLibraryModal}
+                onEditReference={handleEditReference}
                 onUpdateReference={handleUpdateReference}
                 onRemoveReference={handleRemoveReference}
-                onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
-                onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
-                onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+                onOpenTemplateCustomizer={handleOpenTemplateCustomizer}
+                onOpenGoalsModal={handleOpenGoalsModal}
+                onOpenReadinessCheck={handleOpenReadinessCheck}
                 lintReport={debouncedLintReport}
                 readinessReport={readinessReport}
-                onOpenAbntGuide={() => {
-                  setWelcomeInitialTab('abnt');
-                  setIsWelcomeModalOpen(true);
-                }}
-                onOpenGuide={(mode) => {
-                  setWelcomeInitialTab(mode);
-                  setIsWelcomeModalOpen(true);
-                }}
+                onOpenAbntGuide={handleOpenAbntGuide}
+                onOpenGuide={handleOpenGuide}
                 onMinimize={isCompact || (!showEditor && !showPreview) ? undefined : toggleSidebar}
-                onMaximize={isCompact ? undefined : () => focusPane('sidebar')}
+                onMaximize={isCompact ? undefined : handleFocusSidebarPane}
                 onRestoreLayout={restoreAllPanes}
                 isMaximized={!isCompact && !showEditor && !showPreview}
                 isCompact={isCompact}
                 widthPx={isCompact || (!showEditor && !showPreview) ? undefined : sidebarWidth}
                 gamificationEnabled={gamificationEnabled}
                 streakStats={streakStats}
-                unlockedAchievementsCount={achievements.filter((a) => a.unlocked).length}
+                unlockedAchievementsCount={unlockedAchievementsCount}
                 totalAchievementsCount={achievements.length}
-                onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
+                onOpenJourneyModal={handleOpenJourneyModal}
                 readOnly={isReadOnly}
               />
             </ErrorBoundary>
@@ -1052,9 +1090,7 @@ export const App: React.FC = () => {
                 hasDefenseVariant={hasDefenseVariant}
                 hasPosterVariant={hasPosterVariant}
                 onSwitchFormat={handleSwitchFormat}
-                onGenerateFormatVariant={(format, mode, options) =>
-                  void handleGenerateFormatVariantFromEditor(format, mode, options)
-                }
+                onGenerateFormatVariant={handleGenerateVariantFromEditor}
                 citationStyle={
                   effectiveProject.templateConfig?.citationStyle ??
                   DEFAULT_TEMPLATE_CONFIG.citationStyle
@@ -1066,25 +1102,14 @@ export const App: React.FC = () => {
                 activeCollaborators={activeCollaborators}
                 collabYDoc={activeFormat === 'work' ? activeYDoc : null}
                 readOnly={isReadOnly}
-                onMakeCopy={() => {
-                  void handleDuplicateProject(project.id).then((duplicated) => {
-                    if (duplicated) {
-                      openProjectRoute(duplicated.id);
-                      toast.success(`Cópia editável "${duplicated.name}" criada.`);
-                    }
-                  });
-                }}
-                onOpenReferenceModal={() => {
-                  setEditingReference(null);
-                  setReferenceModalTab('form');
-                  setIsModalOpen(true);
-                }}
+                onMakeCopy={handleMakeEditableCopy}
+                onOpenReferenceModal={handleOpenReferenceFormModal}
                 onChangeBlocks={handleBlocksChange}
                 onChangePresentationSettings={handleChangePresentationSettings}
-                onOpenSourceProject={(src) => openProject(src)}
+                onOpenSourceProject={openProject}
                 onFocusBlock={broadcastCursor}
                 onMinimize={isCompact || (!showSidebar && !showPreview) ? undefined : toggleEditor}
-                onMaximize={isCompact ? undefined : () => focusPane('editor')}
+                onMaximize={isCompact ? undefined : handleFocusEditorPane}
                 onRestoreLayout={restoreAllPanes}
                 isMaximized={!isCompact && !showSidebar && !showPreview}
               />
@@ -1126,7 +1151,7 @@ export const App: React.FC = () => {
               <PdfPreview
                 project={effectiveProject}
                 showCode={showCode}
-                onToggleCode={() => setShowCode(!showCode)}
+                onToggleCode={handleToggleShowCode}
                 onDownloadPdf={handleDownloadPdf}
                 isExportingPdf={isExportingPdf}
                 onDownloadDocx={handleDownloadDocx}
@@ -1139,7 +1164,7 @@ export const App: React.FC = () => {
                 isFullWidth={isCompact || !showEditor}
                 isCompact={isCompact}
                 onMinimize={isCompact || (!showSidebar && !showEditor) ? undefined : togglePreview}
-                onMaximize={isCompact ? undefined : () => focusPane('preview')}
+                onMaximize={isCompact ? undefined : handleFocusPreviewPane}
                 onRestoreLayout={restoreAllPanes}
                 isMaximized={!isCompact && !showSidebar && !showEditor}
               />

@@ -70,7 +70,7 @@ interface SidebarProps {
   readOnly?: boolean;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar = React.memo<SidebarProps>(({
   widthPx,
   isCompact = false,
   project,
@@ -326,4 +326,5 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
     </>
   );
-};
+});
+Sidebar.displayName = 'Sidebar';

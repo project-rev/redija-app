@@ -347,6 +347,12 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   background: #64748b;
 }
 
+/* Contenção de layout/paint para blocos inativos fora do viewport em documentos longos */
+.rdj-offscreen-block {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
 /* Filtro de Papel Noturno opcional para as folhas A4 do PDF */
 .pdf-paper-night {
   filter: invert(0.88) hue-rotate(180deg) contrast(0.95);

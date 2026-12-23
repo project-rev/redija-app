@@ -25,7 +25,7 @@ interface RichTextBlockItemsProps {
   onOpenSlashMenu: (id: string) => void;
 }
 
-export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
+export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
   block,
   ydoc = null,
   readOnly = false,
@@ -210,4 +210,5 @@ export const RichTextBlockItems: React.FC<RichTextBlockItemsProps> = ({
       </div>
     </div>
   );
-};
+});
+RichTextBlockItems.displayName = 'RichTextBlockItems';
