@@ -7,6 +7,7 @@ import {
 } from '@/core/transpiler/typstGenerator';
 import { getTemplateCapabilities } from '@/core/templates/templateCapabilities';
 import { resolveProjectUniverseAssets } from '@/core/universe/universeResolver';
+import { ensurePresentationSlidesPackageReady } from '@/core/typst/projectCompiler';
 import { exportToBibtex, getOrderedReferences } from '@/core/transpiler/abntLinter';
 import {
   compileToVector,
@@ -56,6 +57,7 @@ interface PdfPreviewProps {
   onExportProjectZip?: () => void;
   onExportTypst?: () => void;
   isExportingProject?: boolean;
+  onCompiledPagesChange?: (pageCount: number) => void;
 }
 
 export const PdfPreview: React.FC<PdfPreviewProps> = ({
@@ -76,7 +78,12 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
   onExportProjectZip,
   onExportTypst,
   isExportingProject = false,
+  onCompiledPagesChange,
 }) => {
+  const onCompiledPagesChangeRef = useRef(onCompiledPagesChange);
+  useEffect(() => {
+    onCompiledPagesChangeRef.current = onCompiledPagesChange;
+  }, [onCompiledPagesChange]);
   const [copied, setCopied] = useState(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -163,6 +170,9 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
       try {
         let extraFiles: Record<string, string> | undefined = undefined;
         let packageArchives: Record<string, Uint8Array> | undefined = undefined;
+        if (capabilities.effectiveType === 'presentation') {
+          await ensurePresentationSlidesPackageReady();
+        }
         if (capabilities.effectiveType === 'universe_custom') {
           const pkgAssets = await resolveProjectUniverseAssets(
             project.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4',
@@ -199,6 +209,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
           const pageInfos = result.pages || (await getVectorPagesInfo(result.artifact));
           if (currentId !== latestCompileId.current) return;
           setPages(pageInfos);
+          onCompiledPagesChangeRef.current?.(pageInfos.length);
           setIsInitialized(true);
         }
       } catch (err) {
@@ -266,7 +277,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
               {isCompiling ? (
                 <span className="inline-flex items-center gap-1 text-xs text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded shrink-0">
                   <Loader2 className="w-3 h-3 animate-spin" />
-                  {isInitialized ? 'Compilando...' : 'WASM...'}
+                  {isInitialized ? 'Compilando...' : 'Carregando...'}
                 </span>
               ) : (
                 compileTimeMs !== null && (
@@ -500,11 +511,9 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
               <div className="flex items-start gap-2">
                 <Terminal className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
-                  <p className="font-semibold text-brand-900">
-                    Seu documento 100% aberto e sem dependência
-                  </p>
+                  <p className="font-semibold text-brand-900">Código-fonte Typst editável</p>
                   <p className="text-xs text-brand-800 leading-snug">
-                    O RedijaApp compila código Typst padrão. Você pode baixar o projeto completo com todas as imagens, modelo ABNT e BibTeX para editar no VS Code ou compilar via terminal.
+                    Você pode baixar o projeto completo com imagens, modelo e referências (.bib) para editar em outros editores ou compilar localmente.
                   </p>
                 </div>
               </div>
@@ -592,12 +601,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
         ) : !isInitialized && isCompiling ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-8 text-slate-500">
             <Loader2 className="w-8 h-8 text-brand-700 animate-spin mb-3" />
-            <p className="text-sm font-medium text-slate-700">
-              Carregando motor tipográfico Typst WASM...
-            </p>
-            <p className="text-xs text-slate-500 mt-1 max-w-xs">
-              Preparando fontes ABNT e diagramação A4 diretamente no seu navegador.
-            </p>
+            <p className="text-sm font-medium text-slate-700">Preparando prévia do PDF...</p>
           </div>
         ) : (
           pages.map((page, index) => {

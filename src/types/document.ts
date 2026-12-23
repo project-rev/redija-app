@@ -97,8 +97,12 @@ export type NormPresetId =
   | 'sbc'
   | 'ieee'
   | 'poster'
+  | 'presentation'
   | 'universe_custom'
   | 'custom';
+
+export type PresentationTheme = 'sobrio' | 'institucional' | 'dark';
+export type PresentationAspectRatio = '16:9' | '4:3';
 
 export type FontFamilyId =
   | 'serif'
@@ -114,11 +118,7 @@ export type FontFamilyId =
   | 'custom';
 
 export type CitationFormat =
-  | 'abnt_upper'
-  | 'abnt_titlecase'
-  | 'ieee_numeric'
-  | 'superscript'
-  | 'author_date';
+  'abnt_upper' | 'abnt_titlecase' | 'ieee_numeric' | 'superscript' | 'author_date';
 
 export type ReferenceHighlight = 'bold' | 'italic' | 'underline' | 'none';
 export type ReferenceAlignment = 'left' | 'justify';
@@ -187,6 +187,10 @@ export interface TemplateConfig {
   posterColumns?: 2 | 3;
   posterTheme?: 'emerald' | 'blue' | 'classic_dark' | 'clean';
 
+  // Configurações Específicas de Apresentação de Defesa (Slides — RDJ-09)
+  presentationTheme?: PresentationTheme;
+  presentationAspectRatio?: PresentationAspectRatio;
+
   // Configurações de Conexão com o Typst Universe
   universePackage?: string;
   universeEntrypoint?: string;
@@ -235,6 +239,11 @@ export interface AcademicReference {
   url?: string;
   accessDate?: string;
   doi?: string;
+  isbn?: string;
+  /** Identificador da referência de origem na biblioteca pessoal (RDJ-07.6). */
+  libraryRefId?: string;
+  /** Timestamp ISO da última versão da biblioteca sincronizada ou reconhecida no projeto (RDJ-07.6). */
+  librarySyncedAt?: string;
 }
 
 export type ProjectTemplateType =
@@ -246,12 +255,107 @@ export type ProjectTemplateType =
   | 'sbc'
   | 'ieee'
   | 'poster'
+  | 'presentation'
   | 'universe_custom';
+
+export interface SourceProjectOrigin {
+  id: string;
+  name: string;
+  sourceProjectId?: string;
+  sourceProjectName?: string;
+}
 
 export interface SidebarConfig {
   isCustomized?: boolean;
   enabledFieldIds?: string[];
   hiddenFieldIds?: string[];
+}
+
+export interface UnlockedAchievementRecord {
+  id: string;
+  unlockedAt: string;
+}
+
+export interface ProjectPdfExportEvent {
+  id: string;
+  exportedAt: string;
+  wordCount: number;
+}
+
+export interface ProjectMilestoneEvent {
+  id: string;
+  title: string;
+  dueDate?: string;
+  completedAt?: string;
+}
+
+export interface ProjectJourneyData {
+  createdAt: string;
+  /** IDs das referências iniciais do template para distinguir referências adicionadas pelo autor. */
+  baselineReferenceIds?: string[];
+  /** Contagem inicial de palavras na criação/importação do projeto. */
+  baselineWordsCount?: number;
+  unlockedAchievements: Record<string, UnlockedAchievementRecord>;
+  pdfExports: ProjectPdfExportEvent[];
+  milestones?: ProjectMilestoneEvent[];
+}
+
+export type WritingGoalUnit = 'words' | 'pages';
+
+export interface WritingMilestone {
+  id: string;
+  chapterBlockId?: string;
+  title: string;
+  dueDate: string;
+  completed?: boolean;
+  updatedAt?: string;
+}
+
+export interface DailyWritingLogEntry {
+  /** Data local no formato YYYY-MM-DD */
+  date: string;
+  /** Total de palavras do projeto no último salvamento deste dia */
+  totalWords: number;
+  /** Palavras líquidas escritas neste dia */
+  netWords: number;
+  /** Timestamp ISO da última atualização deste registro */
+  updatedAt: string;
+}
+
+export interface DailyTargetLock {
+  /** Data local YYYY-MM-DD em que a meta diária foi fixada */
+  date: string;
+  /** Meta diária fixada na primeira abertura do dia */
+  target: number;
+  unit: WritingGoalUnit;
+  deadlineDate?: string;
+  totalTarget?: number;
+}
+
+export interface WritingReminderConfig {
+  enabled: boolean;
+  /** Horário local HH:mm (padrão "20:00") */
+  time: string;
+  /** Última data local YYYY-MM-DD em que o lembrete foi enviado */
+  lastNotifiedDate?: string;
+}
+
+export interface WritingGoals {
+  /** Data de entrega ou defesa no formato YYYY-MM-DD */
+  deadlineDate?: string;
+  deadlineLabel?: 'entrega' | 'defesa';
+  targetUnit: WritingGoalUnit;
+  targetValue?: number;
+  milestones: WritingMilestone[];
+  dailyHistory: DailyWritingLogEntry[];
+  /** Ponto de partida em palavras (ex.: importação) para não inflar o primeiro dia */
+  baselineWords?: number;
+  baselineDate?: string;
+  dailyTargetLock?: DailyTargetLock;
+  reminder?: WritingReminderConfig;
+  /** Última contagem conhecida de páginas textuais do PDF compilado */
+  lastCompiledTextualPages?: number;
+  updatedAt?: string;
 }
 
 /**
@@ -264,34 +368,100 @@ export interface SidebarConfig {
  */
 export type DriveTrashSyncState = 'pending-trash' | 'pending-restore' | 'local-only' | 'synced';
 
+/**
+ * Metadados da versão pública de leitura do trabalho (`/ler/<pdfFileId>`),
+ * armazenada no próprio Google Drive do autor (modelo BYOS).
+ */
+export interface PublicReadingLink {
+  /** ID do arquivo PDF público no Google Drive (compõe o endereço `/ler/<pdfFileId>`). */
+  pdfFileId: string;
+  /** ID da permissão pública (`anyoneWithLink`) do PDF no Google Drive. */
+  permissionId?: string;
+  /** Indica se o leitor também pode baixar o arquivo `.redija` da versão publicada. */
+  allowRedijaDownload: boolean;
+  /** ID do snapshot `.redija` público no Google Drive (quando `allowRedijaDownload` é `true`). */
+  redijaFileId?: string;
+  /** ID da permissão pública do snapshot `.redija`. */
+  redijaPermissionId?: string;
+  /** Data/hora ISO da última versão publicada. */
+  publishedAt: string;
+  /** Assinatura determinística do conteúdo no instante da publicação (detecta edições posteriores). */
+  publishedContentSignature?: string;
+}
+
+export type ProjectFormat = 'work' | 'defense' | 'poster';
+
+export interface ProjectFormatVariant {
+  blocks: Block[];
+  templateConfig?: TemplateConfig;
+  updatedAt?: string;
+}
+
+export interface ProjectFormatsMap {
+  defense?: ProjectFormatVariant;
+  poster?: ProjectFormatVariant;
+}
+
 export interface DocumentProject {
   id: string;
   name: string;
   templateType?: ProjectTemplateType;
+  /** Slug do modelo institucional (ex.: 'ifsp-tcc'), quando criado a partir de um modelo de instituição. */
+  institutionalTemplateSlug?: string;
+  /** Sigla ou nome da instituição vinculada ao trabalho. */
+  institutionAcronym?: string;
   templateConfig?: TemplateConfig;
   sidebarConfig?: SidebarConfig;
+  journey?: ProjectJourneyData;
+  writingGoals?: WritingGoals;
   metadata: DocumentMetadata;
   blocks: Block[];
   references: AcademicReference[];
+  /** Formato ativo no editor para projetos unificados ('work' | 'defense' | 'poster'). */
+  activeFormat?: ProjectFormat;
+  /** Formatos derivados vinculados ao mesmo projeto (slides de defesa e pôster A0). */
+  formats?: ProjectFormatsMap;
   updatedAt: string;
   deletedAt?: string | null;
   /** Ausente/`null` quando a lixeira local e o Drive estão de acordo. */
   driveTrashSync?: DriveTrashSyncState | null;
 
-  // Gestão de Usuário e Google Drive Sync
+  // Vínculo legado com o trabalho de origem (projetos avulsos antigos)
+  sourceProjectId?: string;
+  sourceProjectName?: string;
+  generatedFrom?: SourceProjectOrigin;
+
+  // Gestão de Usuário, Permissões e Google Drive Sync
   ownerEmail?: string;
   driveFileId?: string;
   driveSyncedAt?: string;
+  driveHeadRevisionId?: string;
+  /** Permissão efetiva vinda de `capabilities.canEdit` do Google Drive (`true` por padrão para o dono). */
+  canEdit?: boolean;
   isSharedWithMe?: boolean;
+  /** Indica se o proprietário já compartilhou este documento com pelo menos um colaborador. */
+  hasCollaborators?: boolean;
   sharedBy?: {
     name?: string;
     email?: string;
     photoLink?: string;
   };
+
+  /** Link público de leitura ativo (`/ler/<pdfFileId>`), ou `null`/ausente quando não publicado. */
+  publicLink?: PublicReadingLink | null;
+  /** Estado colaborativo Yjs codificado em Base64 (persistência e junção CRDT). */
+  yjsStateBase64?: string;
 }
 
 export interface RedijaBackupFile {
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
+  /** Estado binário do documento colaborativo Yjs em Base64 (.redija v2). */
+  yjsState?: string;
+  /** Mapa de binários de imagens por identificador de referência, fora do estado CRDT (.redija v2). */
+  assets?: Record<string, string>;
+  /** Retrato legível do documento (.redija v2). */
+  snapshot?: DocumentProject;
+  /** Mantido também em `project` para retrocompatibilidade de ferramentas. */
   project: DocumentProject;
 }

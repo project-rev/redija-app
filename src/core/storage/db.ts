@@ -3,11 +3,12 @@
 // =====================================================================
 
 import Dexie, { type Table } from 'dexie';
-import { DocumentProject, RedijaBackupFile } from '@/types/document';
+import { DocumentProject, ReferenceType } from '@/types/document';
 import { validateProjectQuota } from './imageQuota';
 import { normalizeProject } from './schemaNormalizer';
-import { saveEmergencySnapshot } from './emergencyBackup';
+import { clearEmergencySnapshots, saveEmergencySnapshot } from './emergencyBackup';
 import { addDriveTombstone } from './driveTrash';
+import { parseRedijaPayload, serializeRedijaPayload } from '@/core/collaboration/yjsDocument';
 
 const ACTIVE_PROJECT_KEY = 'redija:activeProjectId';
 export const TRASH_RETENTION_DAYS = 30;
@@ -43,10 +44,64 @@ export interface StoredCustomTemplate {
   deletedAt: string | null;
 }
 
+/**
+ * Referência bibliográfica do acervo pessoal do usuário ("Minha Biblioteca", RDJ-07), por perfil.
+ * `ownerEmail` é o e-mail da conta Google ou `'local'` no perfil local.
+ */
+export interface StoredLibraryReference {
+  id: string;
+  ownerEmail: string;
+  type?: ReferenceType;
+  authors: string;
+  title: string;
+  subtitle?: string;
+  edition?: string;
+  city: string;
+  publisher: string;
+  year: string;
+  journal?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  institution?: string;
+  degree?: string;
+  url?: string;
+  accessDate?: string;
+  doi?: string;
+  isbn?: string;
+  folderId: string | null;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+  /** Tombstone para sincronização não destrutiva entre dispositivos (RDJ-07.4). */
+  deletedAt: string | null;
+}
+
+/**
+ * Pasta de organização da biblioteca de referências (RDJ-07.5), por perfil.
+ */
+export interface StoredLibraryFolder {
+  id: string;
+  ownerEmail: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface CachedInstitutionLogo {
+  institutionKey: string;
+  dataUrl: string;
+  updatedAt: string;
+}
+
 export class RedijaDatabase extends Dexie {
   projects!: Table<DocumentProject, string>;
   universePackages!: Table<CachedUniversePackage, string>;
   customTemplates!: Table<StoredCustomTemplate, string>;
+  institutionLogos!: Table<CachedInstitutionLogo, string>;
+  library!: Table<StoredLibraryReference, string>;
+  libraryFolders!: Table<StoredLibraryFolder, string>;
 
   constructor() {
     super('RedijaAppDB');
@@ -67,6 +122,20 @@ export class RedijaDatabase extends Dexie {
       projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
       universePackages: 'id, name, version, downloadedAt',
       customTemplates: 'id, ownerEmail, packageId',
+    });
+    this.version(6).stores({
+      projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
+      universePackages: 'id, name, version, downloadedAt',
+      customTemplates: 'id, ownerEmail, packageId',
+      institutionLogos: 'institutionKey, updatedAt',
+    });
+    this.version(7).stores({
+      projects: 'id, updatedAt, name, templateType, deletedAt, driveFileId, ownerEmail',
+      universePackages: 'id, name, version, downloadedAt',
+      customTemplates: 'id, ownerEmail, packageId',
+      institutionLogos: 'institutionKey, updatedAt',
+      library: 'id, ownerEmail, folderId, updatedAt',
+      libraryFolders: 'id, ownerEmail, updatedAt',
     });
   }
 }
@@ -199,6 +268,7 @@ export async function saveProject(
     updatedAt: touchTimestamp ? new Date().toISOString() : project.updatedAt,
   };
   await db.projects.put(updated);
+  clearEmergencySnapshots(project.id);
   return updated;
 }
 
@@ -209,12 +279,20 @@ export async function duplicateProject(id: string): Promise<DocumentProject | un
   const original = await db.projects.get(id);
   if (!original) return undefined;
 
+  const nowIso = new Date().toISOString();
   const clone: DocumentProject = {
     ...structuredClone(original),
     id: crypto.randomUUID(),
     name: `${original.name} (Cópia)`,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
+    journey: {
+      createdAt: nowIso,
+      baselineReferenceIds: original.references.map((r) => r.id),
+      unlockedAchievements: {},
+      pdfExports: [],
+    },
   };
+  delete clone.publicLink;
 
   await db.projects.put(clone);
   return clone;
@@ -337,84 +415,18 @@ export function setActiveProjectId(id: string, ownerEmail?: string | null): void
 }
 
 /**
- * Serializa um projeto para o formato de arquivo de backup `.redija`.
+ * Serializa um projeto para o formato de arquivo de backup `.redija` (v2 colaborativo com Yjs + snapshot).
  */
 export function serializeBackup(project: DocumentProject): string {
-  const payload: RedijaBackupFile = {
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    project,
-  };
-  return JSON.stringify(payload, null, 2);
+  return serializeRedijaPayload(project);
 }
 
 /**
- * Lê e valida um arquivo `.redija` (ou JSON de projeto), atribuindo um novo ID
+ * Lê e valida um arquivo `.redija` (v1 ou v2 colaborativo), atribuindo um novo ID
  * para evitar colisões caso o projeto já exista localmente.
  */
 export function parseBackup(jsonString: string): DocumentProject {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(jsonString);
-  } catch {
-    throw new Error('Arquivo inválido: o conteúdo não é um JSON válido.');
-  }
-
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Estrutura de arquivo .redija inválida.');
-  }
-
-  const candidate =
-    'project' in parsed && parsed.project && typeof parsed.project === 'object'
-      ? (parsed.project as Partial<DocumentProject>)
-      : (parsed as Partial<DocumentProject>);
-
-  if (
-    typeof candidate.name !== 'string' ||
-    !candidate.metadata ||
-    !Array.isArray(candidate.blocks) ||
-    !Array.isArray(candidate.references)
-  ) {
-    throw new Error(
-      'O arquivo selecionado não contém os dados obrigatórios de um projeto do RedijaApp.',
-    );
-  }
-
-  const projectToImport: DocumentProject = {
-    id: crypto.randomUUID(),
-    name: candidate.name,
-    templateType: candidate.templateType ?? 'tcc',
-    metadata: {
-      title: candidate.metadata.title ?? '',
-      subtitle: candidate.metadata.subtitle ?? '',
-      author: candidate.metadata.author ?? '',
-      advisor: candidate.metadata.advisor ?? '',
-      nature: candidate.metadata.nature ?? '',
-      institution: candidate.metadata.institution ?? '',
-      course: candidate.metadata.course ?? '',
-      location: candidate.metadata.location ?? '',
-      year: candidate.metadata.year ?? String(new Date().getFullYear()),
-      abstract: candidate.metadata.abstract ?? '',
-      keywords: Array.isArray(candidate.metadata.keywords) ? candidate.metadata.keywords : [],
-      coadvisor: candidate.metadata.coadvisor,
-      includeApprovalPage: candidate.metadata.includeApprovalPage,
-      approvalDate: candidate.metadata.approvalDate,
-      committeeMembers: candidate.metadata.committeeMembers,
-      includeFiguresList: candidate.metadata.includeFiguresList,
-      includeBoxesList: candidate.metadata.includeBoxesList,
-      includeTablesList: candidate.metadata.includeTablesList,
-      institutionLogoDataUrl: candidate.metadata.institutionLogoDataUrl,
-      abbreviations: candidate.metadata.abbreviations,
-      symbols: candidate.metadata.symbols,
-      glossary: candidate.metadata.glossary,
-      appendices: candidate.metadata.appendices,
-      annexes: candidate.metadata.annexes,
-    },
-    templateConfig: candidate.templateConfig,
-    blocks: candidate.blocks,
-    references: candidate.references,
-    updatedAt: new Date().toISOString(),
-  };
+  const { project: projectToImport } = parseRedijaPayload(jsonString, { assignNewId: true });
 
   const quotaCheck = validateProjectQuota(projectToImport);
   if (!quotaCheck.valid) {

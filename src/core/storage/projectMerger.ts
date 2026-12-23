@@ -3,8 +3,15 @@
 // Arquitetura Local-First sem Conflito (Zero Fricção)
 // =====================================================================
 
-import { Block, DocumentProject, AcademicReference, DocumentMetadata } from '@/types/document';
+import {
+  Block,
+  DocumentProject,
+  AcademicReference,
+  DocumentMetadata,
+  ProjectJourneyData,
+} from '@/types/document';
 import { stripHtmlTags } from '@/core/transpiler/escape';
+import { mergeWritingGoals } from '@/core/goals/mergeWritingGoals';
 
 export interface MergeResult {
   mergedProject: DocumentProject;
@@ -131,7 +138,7 @@ export function mergeBlocks(localBlocks: Block[], remoteBlocks: Block[]): Block[
  */
 export function mergeReferences(
   localRefs: AcademicReference[],
-  remoteRefs: AcademicReference[]
+  remoteRefs: AcademicReference[],
 ): AcademicReference[] {
   const result: AcademicReference[] = [...localRefs];
   const seenKeys = new Set<string>();
@@ -160,10 +167,7 @@ export function mergeReferences(
 /**
  * Mescla metadados de capa, instituição e autores preenchendo lacunas de forma não destrutiva.
  */
-export function mergeMetadata(
-  local: DocumentMetadata,
-  remote: DocumentMetadata
-): DocumentMetadata {
+export function mergeMetadata(local: DocumentMetadata, remote: DocumentMetadata): DocumentMetadata {
   return {
     title: local.title?.trim() || remote.title || 'Sem Título',
     subtitle: local.subtitle?.trim() || remote.subtitle,
@@ -195,32 +199,124 @@ export function mergeMetadata(
   };
 }
 
+function mergeProjectJourney(
+  local?: ProjectJourneyData,
+  remote?: ProjectJourneyData,
+): ProjectJourneyData | undefined {
+  if (!local && !remote) return undefined;
+  if (local && !remote) return local;
+  if (!local && remote) return remote;
+  if (!local || !remote) return undefined;
+
+  const unlockedAchievements = { ...remote.unlockedAchievements };
+  for (const [id, rec] of Object.entries(local.unlockedAchievements)) {
+    const existing = unlockedAchievements[id];
+    if (!existing || rec.unlockedAt < existing.unlockedAt) {
+      unlockedAchievements[id] = rec;
+    }
+  }
+
+  const seenExportIds = new Set<string>();
+  const pdfExports = [...local.pdfExports, ...remote.pdfExports]
+    .filter((exp) => {
+      if (seenExportIds.has(exp.id)) return false;
+      seenExportIds.add(exp.id);
+      return true;
+    })
+    .sort((a, b) => a.exportedAt.localeCompare(b.exportedAt));
+
+  const seenMilestoneIds = new Set<string>();
+  const milestones = [...(local.milestones ?? []), ...(remote.milestones ?? [])].filter((m) => {
+    if (seenMilestoneIds.has(m.id)) return false;
+    seenMilestoneIds.add(m.id);
+    return true;
+  });
+
+  return {
+    createdAt: local.createdAt <= remote.createdAt ? local.createdAt : remote.createdAt,
+    baselineReferenceIds: local.baselineReferenceIds ?? remote.baselineReferenceIds,
+    baselineWordsCount: local.baselineWordsCount ?? remote.baselineWordsCount,
+    unlockedAchievements,
+    pdfExports,
+    ...(milestones.length > 0 ? { milestones } : {}),
+  };
+}
+
+function mergeProjectFormats(
+  local?: DocumentProject['formats'],
+  remote?: DocumentProject['formats'],
+): DocumentProject['formats'] | undefined {
+  if (!local && !remote) return undefined;
+  const merged: NonNullable<DocumentProject['formats']> = {};
+  for (const key of ['defense', 'poster'] as const) {
+    const lv = local?.[key];
+    const rv = remote?.[key];
+    if (lv && rv) {
+      const mergedVariantBlocks = mergeBlocks(lv.blocks, rv.blocks);
+      const localTime = lv.updatedAt ? new Date(lv.updatedAt).getTime() : 0;
+      const remoteTime = rv.updatedAt ? new Date(rv.updatedAt).getTime() : 0;
+      merged[key] = {
+        blocks: mergedVariantBlocks,
+        templateConfig:
+          remoteTime > localTime
+            ? (rv.templateConfig ?? lv.templateConfig)
+            : (lv.templateConfig ?? rv.templateConfig),
+        updatedAt:
+          remoteTime > localTime ? (rv.updatedAt ?? lv.updatedAt) : (lv.updatedAt ?? rv.updatedAt),
+      };
+    } else if (lv) {
+      merged[key] = lv;
+    } else if (rv) {
+      merged[key] = rv;
+    }
+  }
+  return merged.defense || merged.poster ? merged : undefined;
+}
+
 /**
  * Executa a mesclagem automática completa entre o projeto local e a versão recebida do Google Drive.
  * Garante que nenhum conteúdo de nenhum usuário seja perdido ou apagado.
  */
-export function autoMergeProjects(
-  local: DocumentProject,
-  remote: DocumentProject
-): MergeResult {
+export function autoMergeProjects(local: DocumentProject, remote: DocumentProject): MergeResult {
   const mergedBlocks = mergeBlocks(local.blocks, remote.blocks);
   const mergedRefs = mergeReferences(local.references, remote.references);
   const mergedMeta = mergeMetadata(local.metadata, remote.metadata);
+  const mergedJourney = mergeProjectJourney(local.journey, remote.journey);
+  const mergedGoals = mergeWritingGoals(local.writingGoals, remote.writingGoals);
+  const mergedFormats = mergeProjectFormats(local.formats, remote.formats);
 
   const hasMergedRemoteChanges =
     mergedBlocks.length !== local.blocks.length ||
     mergedRefs.length !== local.references.length ||
-    JSON.stringify(mergedBlocks) !== JSON.stringify(local.blocks);
+    JSON.stringify(mergedBlocks) !== JSON.stringify(local.blocks) ||
+    JSON.stringify(mergedJourney) !== JSON.stringify(local.journey) ||
+    JSON.stringify(mergedGoals) !== JSON.stringify(local.writingGoals) ||
+    JSON.stringify(mergedFormats) !== JSON.stringify(local.formats);
+
+  const mergedPublicLink = (() => {
+    if (local.publicLink === null) return null;
+    if (local.publicLink && remote.publicLink) {
+      return new Date(remote.publicLink.publishedAt).getTime() >
+        new Date(local.publicLink.publishedAt).getTime()
+        ? remote.publicLink
+        : local.publicLink;
+    }
+    return local.publicLink !== undefined ? local.publicLink : remote.publicLink;
+  })();
 
   const mergedProject: DocumentProject = {
     ...local,
     metadata: mergedMeta,
     blocks: mergedBlocks,
     references: mergedRefs,
+    ...(mergedFormats ? { formats: mergedFormats } : {}),
     templateConfig: local.templateConfig || remote.templateConfig,
     sidebarConfig: local.sidebarConfig || remote.sidebarConfig,
+    ...(mergedJourney ? { journey: mergedJourney } : {}),
+    ...(mergedGoals ? { writingGoals: mergedGoals } : {}),
     driveFileId: local.driveFileId || remote.driveFileId,
     driveSyncedAt: remote.driveSyncedAt || local.driveSyncedAt,
+    ...(mergedPublicLink !== undefined ? { publicLink: mergedPublicLink } : {}),
     updatedAt: new Date().toISOString(),
   };
 

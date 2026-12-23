@@ -142,8 +142,7 @@ export const SBC_GUIDELINES_DOCS: StandardDocSection[] = [
   {
     code: 'SBC • Formato Oficial de Simpósios',
     title: 'Sociedade Brasileira de Computação (Artigos Completos e Resumidos)',
-    summary:
-      'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
+    summary: 'Padrão oficial brasileiro utilizado no CSBC, SBES, SBRC, SBSI e workshops da SBC.',
     rulesApplied: [
       'Margens oficiais SBC: superior 3,5 cm, laterais 3,0 cm e inferior 2,5 cm em coluna única (12 pt, entrelinha simples).',
       'Cabeçalho direto na página 1 com título, autores, afiliação institucional e blocos bilíngues (Resumo e Abstract).',
@@ -250,14 +249,40 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         ],
       },
       {
-        id: 'referencias-doi',
-        badge: 'Referências',
-        title: 'Cadastro Automático por DOI, ISBN e BibTeX (.bib)',
+        id: 'ditado-voz-formalizacao',
+        badge: 'Acessibilidade & Voz',
+        title: 'Ditado por Voz em Português (/ditar) e Formalização Acadêmica',
         summary:
-          'Central universal de referências integrada ao editor e às chamadas normativas.',
+          'Dite suas ideias diretamente no bloco atual e transforme o trecho falado em linguagem acadêmica com um clique.',
         bullets: [
-          'Informe um DOI para preencher título, autores, periódico e ano automaticamente via CrossRef.',
-          'Importe lotes completos de arquivos .bib ou escolha entre 5 estilos de chamada: (SILVA, 2023), (Silva, 2023), numérico [1], sobrescrito ¹ e APA.',
+          'Clique no microfone na barra do editor ou use o comando "/ditar" para transcrever sua fala em pt-BR via Web Speech API (Chrome e Edge), com prévia provisória em cinza e parada imediata pelo botão ou tecla Esc.',
+          'Comandos de pontuação por voz: fale "vírgula", "ponto final", "ponto de interrogação" ou "nova linha" para inserir os sinais correspondentes automaticamente.',
+          'Ao encerrar o ditado, clique em "Formalizar" usando sua própria chave de IA salva apenas neste navegador: apenas o trecho ditado na última sessão é enviado e exibido lado a lado para Aceitar ou Recusar.',
+        ],
+      },
+      {
+        id: 'referencias-doi',
+        badge: 'Referências & Biblioteca',
+        title: 'Minha Biblioteca, Busca por Título e Importação (.bib, .ris, CSL-JSON)',
+        summary:
+          'Acervo pessoal de referências sincronizado pelo Google Drive, com busca online por título ou autor e importação do Zotero e Mendeley.',
+        bullets: [
+          'Busque obras pelo título ou autor (OpenAlex e Crossref, com deduplicação automática) ou pelo código DOI/ISBN para preencher os campos instantaneamente.',
+          'Guarde referências em "Minha Biblioteca" (organizadas em pastas e tags) e insira cópias independentes em qualquer trabalho; quando editar uma obra na biblioteca, escolha se deseja atualizar cada projeto vendo as diferenças campo a campo.',
+          'Importe arquivos .ris, CSL-JSON (.json) e BibTeX (.bib) do Zotero ou Mendeley escolhendo o destino (projeto atual, biblioteca ou ambos). Mapeamento de tipos: JOUR/CONF/article-journal/paper-conference → Artigo (article); THES/thesis → Tese/Dissertação/TCC (thesis); ELEC/WEB/webpage/post-weblog → Site (website); STAT/BILL/STAND/legislation/standard → Legislação/Norma (legislation); BOOK/CHAP/RPRT/book/chapter/report → Livro (book).',
+        ],
+      },
+      {
+        id: 'minha-jornada-conquistas',
+        badge: 'Motivação',
+        title: 'Minha Jornada, Sequência de Dias e Cartões de Conquista',
+        summary:
+          'Acompanhe a evolução do trabalho com conquistas automáticas, sequência diária de escrita e linha do tempo privada.',
+        bullets: [
+          'Dia ativo: escrever ao menos 50 palavras líquidas no dia local (somando todos os seus projetos) mantém e amplia sua sequência diária, sincronizada entre aparelhos via Google Drive.',
+          'Minha Jornada reúne em ordem cronológica a criação do projeto, conquistas desbloqueadas, marcos e exportações de PDF — 100% privado, sem ranking nem perfil público.',
+          'Gere cartões comemorativos em PNG (1:1 para Feed/LinkedIn e 9:16 para Stories) direto no navegador; o título do trabalho só entra se você marcar a opção explícita.',
+          'Prefere foco absoluto? Desligue ou religue "Mostrar conquistas e sequência" a qualquer momento nas Configurações da Conta sem perder seu histórico.',
         ],
       },
     ],
@@ -344,7 +369,7 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
   },
   {
     id: 'nuvem-colaboracao',
-    label: 'Drive BYOS, P2P & Privacidade',
+    label: 'Drive BYOS, Colaboração CRDT & Privacidade',
     description:
       'Arquitetura Privacy by Design: seus trabalhos não passam por bancos de dados proprietários de terceiros.',
     articles: [
@@ -362,13 +387,50 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
       },
       {
         id: 'colaboracao-p2p',
-        badge: 'Tempo Real',
-        title: 'Colaboração ao Vivo via WebRTC (P2P) & Auto-Merge',
+        badge: 'Colaboração',
+        title: 'Colaboração sem Conflitos (Yjs CRDT) & Compartilhamento no Drive',
         summary:
-          'Edite simultaneamente com orientadores e coautores com indicadores de presença direto no bloco ativo.',
+          'Compartilhe trabalhos como Editor ou Somente Leitura e una edições simultâneas com segurança, inclusive no mesmo parágrafo.',
         bullets: [
-          'Comunicação direta navegador-a-navegador via WebRTC (PeerJS) e BroadcastChannel entre abas locais.',
-          'Mesclagem automática por timestamp de cada bloco (updatedAt) para evitar perda silenciosa de parágrafos.',
+          'Formato .redija v2 baseado em CRDT (Yjs): junta alterações offline ou simultâneas no Google Drive sem sobrescrever parágrafos nem duplicar blocos, mantendo imagens fora do estado CRDT.',
+          'Edição simultânea no mesmo parágrafo via TipTap + Yjs (y-prosemirror) e histórico individual de Desfazer/Refazer (Y.UndoManager): Ctrl+Z desfaz apenas as suas edições.',
+          'Convites diretos pelo Google Drive (/abrir?file=...) com autorização segura via Google Picker sob o escopo mínimo drive.file e suporte opcional a relay WebSocket efêmero em memória.',
+        ],
+      },
+      {
+        id: 'link-publico-leitura',
+        badge: 'Compartilhamento',
+        title: 'Link Público de Leitura sem Login (/ler)',
+        summary:
+          'Gere um endereço público para banca, orientador ou família lerem o PDF direto no navegador sem criar conta.',
+        bullets: [
+          'O PDF compilado fica salvo exclusivamente na sua pasta do Google Drive com permissão somente leitura ("qualquer pessoa com o link"), sem passar por servidores do RedijaApp.',
+          'Edições posteriores não alteram o que está publicado até você clicar em "Atualizar versão publicada", mantendo exatamente o mesmo endereço /ler/<id>.',
+          'Opcionalmente, marque "Permitir baixar o projeto (.redija)" para liberar também o arquivo editável, e revogue o link com 1 clique quando desejar.',
+        ],
+      },
+      {
+        id: 'assistente-ia-byok',
+        badge: 'IA Opcional',
+        title: 'Assistente de Escrita Acadêmica (BYOK & Modo Local WebGPU)',
+        summary:
+          'Reescreva trechos selecionados (até 3.000 caracteres), sugira resumos/palavras-chave e traduza o abstract para inglês usando sua própria chave ou modelo local offline.',
+        bullets: [
+          'Chaves do Google Gemini ou OpenAI ficam salvas apenas no IndexedDB local do navegador — nunca são incluídas em arquivos .redija nem enviadas ao Google Drive ou a servidores do RedijaApp.',
+          'Comparação lado a lado obrigatória com destaque de diferenças, suporte a Ctrl+Z e alerta automático se alguma citação ou equação for removida.',
+          'Modo local (experimental) via WebGPU baixa o modelo quantizado com confirmação explícita e funciona 100% offline, podendo ser removido do Cache Storage a qualquer momento.',
+        ],
+      },
+      {
+        id: 'assistente-ajuda-rag',
+        badge: 'Ajuda & RAG',
+        title: 'Assistente de Ajuda sobre o Redija (RAG 100% no Navegador)',
+        summary:
+          'Tire dúvidas sobre normas ABNT, citações, atalhos, exportação, modo offline e colaboração diretamente pelo botão "Ajuda" no cabeçalho.',
+        bullets: [
+          'Base de conhecimento local indexada com BM25 em português brasileiro (ignora acentos e reconhece sinônimos acadêmicos) — funciona 100% offline e sem custo de servidor.',
+          'Sem chave de IA configurada, responde instantaneamente com os trechos mais relevantes e links clicáveis para a documentação (/docs).',
+          'Com Google Gemini (BYOK), OpenAI ou Modo Local (WebGPU) configurado, sintetiza a resposta usando exclusivamente os trechos recuperados (RAG), mantendo zero armazenamento em servidores.',
         ],
       },
     ],
@@ -383,8 +445,7 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         id: 'como-contribuir-resumo',
         badge: 'Open Source',
         title: 'Repositório Oficial, Issues e Guia de Contribuição',
-        summary:
-          'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
+        summary: 'Encontrou uma regra acadêmica para aprimorar ou quer rodar o projeto localmente?',
         bullets: [
           'Código-fonte completo disponível no GitHub (React 19, TypeScript 6, Vite 8, Typst WASM).',
           'Abra Issues para relatar bugs de diagramação ou sugerir normas institucionais e templates do Typst Universe.',

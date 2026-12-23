@@ -43,18 +43,18 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
             </div>
 
             <p className="text-xs sm:text-sm leading-relaxed max-w-sm">
-              O editor acadêmico visual aberto com motor Typst WebAssembly e suporte nativo a ABNT, SBC, IEEE, APA 7ª, pôsteres científicos A0/A1 e pacotes do Typst Universe.
+              Editor acadêmico visual com suporte nativo a ABNT, SBC, IEEE, APA 7ª, pôsteres científicos A0/A1 e pacotes do Typst Universe.
             </p>
 
             <div className="flex flex-wrap gap-2 pt-2">
               <span className="px-2 py-0.5 rounded-md text-xs font-mono font-semibold bg-brand-500/10 text-brand-700 dark:text-brand-400 border border-brand-500/20">
-                Typst 0.12+ WASM
+                Typst
               </span>
               <span className="px-2 py-0.5 rounded-md text-xs font-mono font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                Google Drive BYOS
+                Google Drive
               </span>
               <span className="px-2 py-0.5 rounded-md text-xs font-mono font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
-                WebRTC P2P
+                Tempo real
               </span>
             </div>
 
@@ -70,7 +70,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                 }`}
               >
                 <GitHubIcon className="w-3.5 h-3.5" />
-                <span>GitHub (AGPL-3.0)</span>
+                <span>GitHub</span>
               </a>
               <a
                 href="/docs"
@@ -82,7 +82,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                 }}
                 className="font-semibold text-brand-700 dark:text-brand-400 hover:underline"
               >
-                Documentação (/docs) &rarr;
+                Documentação &rarr;
               </a>
             </div>
 
@@ -96,12 +96,12 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
             <ul className="space-y-2">
               <li>
                 <a href="#recursos" className="hover:text-brand-500 transition-colors">
-                  Editor Visual Notion
+                  Editor Visual
                 </a>
               </li>
               <li>
                 <a href="#recursos" className="hover:text-brand-500 transition-colors">
-                  Motor Typst WASM
+                  PDF em Tempo Real
                 </a>
               </li>
               <li>

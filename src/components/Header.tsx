@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useId } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  ClipboardCheck,
   FolderOpen,
   ChevronDown,
   Moon,
@@ -21,11 +22,18 @@ import {
   Loader2,
   BookOpen,
   PanelLeft,
+  Compass,
+  Flame,
+  Target,
+  HelpCircle,
+  MoreHorizontal,
 } from 'lucide-react';
+import { type WritingGoalStatus } from '@/core/goals/writingGoals';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
-import { CollaboratorPresence } from '@/core/collaboration/RealtimeCollabManager';
+import { CollaboratorPresence } from '@/core/collaboration/yjsCollabProvider';
 import { GITHUB_REPO_URL } from '@/core/links';
 import type { PaneId } from '@/hooks/usePaneLayout';
+import type { ComplianceScoreResult } from '@/core/transpiler/readiness';
 import { Logo } from './Logo';
 import { GitHubIcon } from './GitHubIcon';
 import { GoogleLogo } from './GoogleLogo';
@@ -58,8 +66,12 @@ interface HeaderProps {
   onOpenBugReportModal: () => void;
   onOpenBetaNoticeModal?: () => void;
   onOpenTemplateCustomizer?: () => void;
+  onOpenReadinessCheck?: () => void;
+  readinessScore?: ComplianceScoreResult;
   onOpenWelcomeModal?: () => void;
   onOpenFullDocs?: () => void;
+  /** Abre o Assistente de Ajuda RAG 100% client-side (RDJ-14). */
+  onOpenHelpAssistant?: () => void;
   onDownloadPdf?: () => void;
   isExportingPdf?: boolean;
   onDownloadDocx?: () => void;
@@ -77,11 +89,17 @@ interface HeaderProps {
   onLogin: () => void;
   onLogout: () => void;
   onOpenShareModal: () => void;
+  onOpenGoalsModal?: () => void;
+  goalStatus?: WritingGoalStatus;
   onOpenAccountSettings: () => void;
   isGuestMode?: boolean;
   onExitGuestMode?: () => void;
   /** Exibe o botão "Entrar" (oculto enquanto o aviso de backup já oferece o login). */
   showLoginButton?: boolean;
+  // Jornada & Sequência (RDJ-11)
+  gamificationEnabled?: boolean;
+  currentStreak?: number;
+  onOpenJourneyModal?: () => void;
 }
 
 type PaneTab = { id: PaneId; label: string; icon: React.ReactNode; active: boolean };
@@ -114,7 +132,10 @@ export const Header: React.FC<HeaderProps> = ({
   homeSearch,
   onOpenBugReportModal,
   onOpenBetaNoticeModal,
+  onOpenReadinessCheck,
+  readinessScore,
   onOpenFullDocs,
+  onOpenHelpAssistant,
   user,
   isAuthenticated,
   isAuthLoading,
@@ -122,28 +143,46 @@ export const Header: React.FC<HeaderProps> = ({
   onLogin,
   onLogout,
   onOpenShareModal,
+  onOpenGoalsModal,
+  goalStatus,
   onOpenAccountSettings,
   isGuestMode = false,
   onExitGuestMode,
   showLoginButton = true,
+  gamificationEnabled = true,
+  currentStreak = 0,
+  onOpenJourneyModal,
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const userMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const moreMenuButtonRef = useRef<HTMLButtonElement>(null);
   const userMenuId = useId();
+  const moreMenuId = useId();
 
-  // Fecha o menu ao clicar fora ou com Esc (devolvendo o foco ao botão)
+  // Fecha os menus ao clicar fora ou com Esc (devolvendo o foco ao botão)
   useEffect(() => {
-    if (!isUserMenuOpen) return;
+    if (!isUserMenuOpen && !isMoreMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
         setIsUserMenuOpen(false);
       }
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setIsMoreMenuOpen(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setIsUserMenuOpen(false);
-        userMenuButtonRef.current?.focus();
+        if (isMoreMenuOpen) {
+          setIsMoreMenuOpen(false);
+          moreMenuButtonRef.current?.focus();
+        }
+        if (isUserMenuOpen) {
+          setIsUserMenuOpen(false);
+          userMenuButtonRef.current?.focus();
+        }
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -152,7 +191,7 @@ export const Header: React.FC<HeaderProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isUserMenuOpen]);
+  }, [isUserMenuOpen, isMoreMenuOpen]);
 
   const paneTabs: PaneTab[] = [
     {
@@ -268,7 +307,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          <span className="hidden xl:inline">Salvando…</span>
+          <span className="hidden 2xl:inline">Salvando…</span>
         </div>
       ) : driveSyncStatus === 'synced' ? (
         <div
@@ -277,7 +316,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <CloudCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden xl:inline">Salvo no Drive</span>
+          <span className="hidden 2xl:inline">Salvo no Drive</span>
         </div>
       ) : driveSyncStatus === 'error' ? (
         <button
@@ -297,7 +336,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-hidden="true"
         >
           <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden xl:inline">Salvo local</span>
+          <span className="hidden 2xl:inline">Salvo local</span>
         </div>
       )}
     </div>
@@ -319,8 +358,54 @@ export const Header: React.FC<HeaderProps> = ({
     </button>
   );
 
+  const journeyItem =
+    gamificationEnabled &&
+    onOpenJourneyModal &&
+    (view === 'editor' || hasProject || currentStreak > 0) ? (
+      <button
+        type="button"
+        onClick={() => {
+          setIsUserMenuOpen(false);
+          onOpenJourneyModal();
+        }}
+        data-testid="header-journey-button"
+        className={`${MENU_ITEM} justify-between`}
+      >
+        <span className="flex items-center gap-2">
+          {currentStreak > 0 ? (
+            <Flame className="w-4 h-4 text-amber-500 shrink-0" />
+          ) : (
+            <Compass className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+          )}
+          <span>Minha Jornada</span>
+        </span>
+        {currentStreak > 0 && (
+          <span
+            data-testid="header-streak-counter"
+            className="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+          >
+            {currentStreak}d
+          </span>
+        )}
+      </button>
+    ) : null;
+
   const docsItems = (
     <>
+      {onOpenHelpAssistant && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsUserMenuOpen(false);
+            onOpenHelpAssistant();
+          }}
+          data-testid="header-help-assistant-button"
+          className={MENU_ITEM}
+        >
+          <HelpCircle className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+          <span>Ajuda</span>
+        </button>
+      )}
       <a
         href="/docs"
         onClick={(e) => {
@@ -344,7 +429,7 @@ export const Header: React.FC<HeaderProps> = ({
         className={MENU_ITEM}
       >
         <Bug className="w-4 h-4 text-slate-500" />
-        <span>Relatar problema ou sugestão</span>
+        <span>Relatar problema</span>
       </button>
       <a
         href={GITHUB_REPO_URL}
@@ -354,7 +439,7 @@ export const Header: React.FC<HeaderProps> = ({
         className={MENU_ITEM}
       >
         <GitHubIcon className="w-4 h-4 text-slate-500" />
-        <span>GitHub (Código Aberto)</span>
+        <span>GitHub</span>
       </a>
     </>
   );
@@ -390,14 +475,20 @@ export const Header: React.FC<HeaderProps> = ({
                 <ArrowLeft className="w-4 h-4 shrink-0" />
                 <span className="hidden lg:inline">Meus trabalhos</span>
               </button>
-              <span className="text-slate-300 dark:text-slate-600 hidden lg:inline" aria-hidden="true">
+              <span
+                className="text-slate-300 dark:text-slate-600 hidden lg:inline"
+                aria-hidden="true"
+              >
                 /
               </span>
               <p
                 className="min-w-0 flex items-center gap-1.5 text-sm font-medium text-fg"
                 title={projectName}
               >
-                <FolderOpen className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0 hidden sm:block" aria-hidden="true" />
+                <FolderOpen
+                  className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0 hidden sm:block"
+                  aria-hidden="true"
+                />
                 <span className="truncate">{projectName}</span>
               </p>
             </>
@@ -426,13 +517,17 @@ export const Header: React.FC<HeaderProps> = ({
                 {activeCollaborators.slice(0, 3).map((c) => (
                   <div
                     key={c.peerId}
-                    title={`${c.user.name} (${c.user.email}): Online agora`}
+                    title={`${c.name} (${c.email}): Online agora`}
                     className="w-5 h-5 rounded-full ring-1 ring-white dark:ring-slate-900 overflow-hidden bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0"
                   >
-                    {c.user.picture ? (
-                      <img src={c.user.picture} alt={c.user.name} className="w-full h-full object-cover" />
+                    {c.picture ? (
+                      <img
+                        src={c.picture}
+                        alt={c.name}
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
-                      c.user.name.charAt(0).toUpperCase()
+                      c.name.charAt(0).toUpperCase()
                     )}
                   </div>
                 ))}
@@ -443,18 +538,139 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Compartilhar (ação do trabalho aberto: só no editor) */}
-          {view === 'editor' && (
-          <button
-            type="button"
-            onClick={onOpenShareModal}
-            className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
-            title="Compartilhar projeto via e-mail do Google"
-            aria-label="Compartilhar trabalho"
-          >
-            <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-            <span className="hidden md:inline">Compartilhar</span>
-          </button>
+          {/* Ações do trabalho aberto — Desktop: apenas Verificar + Compartilhar; Mobile: menu compacto ⋯ */}
+          {view === 'editor' && !isCompact && (
+            <>
+              {/* Verificar antes de entregar (RDJ-05.4) */}
+              {onOpenReadinessCheck && (
+                <button
+                  type="button"
+                  onClick={onOpenReadinessCheck}
+                  className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+                  title="Verificar conformidade antes de entregar"
+                  aria-label="Verificar antes de entregar"
+                >
+                  <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                  <span className="hidden lg:inline whitespace-nowrap">
+                    Verificar antes de entregar
+                  </span>
+                  {readinessScore && !readinessScore.isPaused && readinessScore.score !== null && (
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                        readinessScore.band === 'ready'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : readinessScore.band === 'attention'
+                            ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                      }`}
+                    >
+                      {readinessScore.score}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {/* Compartilhar */}
+              <button
+                type="button"
+                onClick={onOpenShareModal}
+                className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+                title="Compartilhar projeto via e-mail do Google"
+                aria-label="Compartilhar trabalho"
+              >
+                <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                <span className="hidden md:inline">Compartilhar</span>
+              </button>
+            </>
+          )}
+
+          {view === 'editor' && isCompact && (
+            <div className="relative" ref={moreMenuRef}>
+              <button
+                ref={moreMenuButtonRef}
+                type="button"
+                onClick={() => setIsMoreMenuOpen((prev) => !prev)}
+                className="touch-target flex items-center justify-center p-1.5 rounded-lg border border-line bg-surface text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors"
+                title="Mais ações do trabalho"
+                aria-label="Mais ações do trabalho"
+                aria-expanded={isMoreMenuOpen}
+                aria-controls={moreMenuId}
+                data-testid="header-mobile-more-button"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+
+              {isMoreMenuOpen && (
+                <div id={moreMenuId} className={`${menuPanelClass} w-64`}>
+                  <div className="py-1">
+                    {onOpenReadinessCheck && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          onOpenReadinessCheck();
+                        }}
+                        className={`${MENU_ITEM} justify-between`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <ClipboardCheck className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                          <span>Verificar antes de entregar</span>
+                        </span>
+                        {readinessScore &&
+                          !readinessScore.isPaused &&
+                          readinessScore.score !== null && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                                readinessScore.band === 'ready'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : readinessScore.band === 'attention'
+                                    ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                              }`}
+                            >
+                              {readinessScore.score}
+                            </span>
+                          )}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        onOpenShareModal();
+                      }}
+                      className={MENU_ITEM}
+                    >
+                      <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                      <span>Compartilhar trabalho</span>
+                    </button>
+
+                    {onOpenGoalsModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          onOpenGoalsModal();
+                        }}
+                        className={`${MENU_ITEM} justify-between`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Target className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                          <span>Prazos &amp; Metas</span>
+                        </span>
+                        {goalStatus?.state === 'in_progress' && goalStatus.dailyTarget && (
+                          <span className="text-xs font-mono text-fg-muted">
+                            {Math.max(0, goalStatus.todayNetWords).toLocaleString('pt-BR')}/
+                            {goalStatus.dailyTarget.toLocaleString('pt-BR')}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Perfil do Usuário / Login (o menu também traz Ajuda: documentação e relatar problema) */}
@@ -492,6 +708,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
 
                   <div className="py-1">
+                    {journeyItem}
                     {appearanceItem}
                     <button
                       type="button"
@@ -552,7 +769,9 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
                   className="touch-target flex items-center justify-center gap-1.5 px-2 py-1 rounded-full border border-line bg-surface-sunken hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors text-fg"
-                  title={isGuestMode ? 'Sessão Local Ativa (Navegador)' : 'Sessão Local (Navegador)'}
+                  title={
+                    isGuestMode ? 'Sessão Local Ativa (Navegador)' : 'Sessão Local (Navegador)'
+                  }
                   aria-label="Menu do perfil local"
                   aria-expanded={isUserMenuOpen}
                   aria-controls={userMenuId}
@@ -598,7 +817,19 @@ export const Header: React.FC<HeaderProps> = ({
                           <span>Conectar conta Google</span>
                         </button>
                       )}
-                      {appearanceItem}
+                      {journeyItem}
+                    {appearanceItem}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          onOpenAccountSettings();
+                        }}
+                        className={MENU_ITEM}
+                      >
+                        <Settings className="w-4 h-4 text-slate-500" />
+                        <span>Configurações da Conta</span>
+                      </button>
                       {docsItems}
                     </div>
 

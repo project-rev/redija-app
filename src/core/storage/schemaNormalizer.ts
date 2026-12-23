@@ -12,7 +12,13 @@ import {
   DEFAULT_TEMPLATE_CONFIG,
   ProjectTemplateType,
   NormPresetId,
+  PresentationAspectRatio,
+  PresentationTheme,
   SidebarConfig,
+  ProjectJourneyData,
+  UnlockedAchievementRecord,
+  ProjectPdfExportEvent,
+  ProjectMilestoneEvent,
   FontFamilyId,
   CitationFormat,
   ReferenceHighlight,
@@ -28,11 +34,15 @@ import {
   ReferenceEntryFormat,
   BibliographyEngine,
   CslStyle,
+  WritingGoals,
+  WritingMilestone,
+  DailyWritingLogEntry,
+  DailyTargetLock,
+  WritingReminderConfig,
+  ProjectFormat,
+  ProjectFormatsMap,
 } from '@/types/document';
-import {
-  VALID_FONT_FAMILY_IDS,
-  sanitizeCustomFontFamily,
-} from '@/core/typst/fontCatalog';
+import { VALID_FONT_FAMILY_IDS, sanitizeCustomFontFamily } from '@/core/typst/fontCatalog';
 
 /**
  * Normaliza e valida um objeto desconhecido para o schema DocumentProject estrito.
@@ -46,10 +56,7 @@ export function normalizeProject(raw: unknown): DocumentProject {
   const data = raw as Record<string, unknown>;
 
   // ID do projeto
-  const id =
-    typeof data.id === 'string' && data.id.trim()
-      ? data.id.trim()
-      : crypto.randomUUID();
+  const id = typeof data.id === 'string' && data.id.trim() ? data.id.trim() : crypto.randomUUID();
 
   // Nome do projeto
   const name =
@@ -67,6 +74,7 @@ export function normalizeProject(raw: unknown): DocumentProject {
     'sbc',
     'ieee',
     'poster',
+    'presentation',
     'universe_custom',
   ];
   const templateType: ProjectTemplateType =
@@ -76,10 +84,9 @@ export function normalizeProject(raw: unknown): DocumentProject {
       : 'tcc';
 
   // Metadados
-  const rawMeta = (data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) as Record<
-    string,
-    unknown
-  >;
+  const rawMeta = (
+    data.metadata && typeof data.metadata === 'object' ? data.metadata : {}
+  ) as Record<string, unknown>;
 
   const DEMO_TCC_TITLE =
     'Desenvolvimento de uma Plataforma Automatizada para Redação Científica em Conformidade com as Normas da ABNT';
@@ -87,8 +94,7 @@ export function normalizeProject(raw: unknown): DocumentProject {
   const rawAuthor = typeof rawMeta.author === 'string' ? rawMeta.author : 'Nome do Autor';
   // Migra o nome do autor do documento de exemplo legado (antes usava o nome do mantenedor).
   const isLegacyDemoAuthor =
-    rawTitle === DEMO_TCC_TITLE &&
-    /^vin[ií]cius\s+candeias$/i.test(rawAuthor.trim());
+    rawTitle === DEMO_TCC_TITLE && /^vin[ií]cius\s+candeias$/i.test(rawAuthor.trim());
 
   const metadata: DocumentMetadata = {
     title: rawTitle,
@@ -121,8 +127,7 @@ export function normalizeProject(raw: unknown): DocumentProject {
     acknowledgments:
       typeof rawMeta.acknowledgments === 'string' ? rawMeta.acknowledgments : undefined,
     epigraph: typeof rawMeta.epigraph === 'string' ? rawMeta.epigraph : undefined,
-    epigraphAuthor:
-      typeof rawMeta.epigraphAuthor === 'string' ? rawMeta.epigraphAuthor : undefined,
+    epigraphAuthor: typeof rawMeta.epigraphAuthor === 'string' ? rawMeta.epigraphAuthor : undefined,
     foreignAbstract:
       typeof rawMeta.foreignAbstract === 'string' ? rawMeta.foreignAbstract : undefined,
     foreignKeywords: Array.isArray(rawMeta.foreignKeywords)
@@ -143,9 +148,9 @@ export function normalizeProject(raw: unknown): DocumentProject {
   };
 
   // Configuração do Template com validação estrita e coerção de tipos
-  const rawConfig = (data.templateConfig && typeof data.templateConfig === 'object'
-    ? data.templateConfig
-    : {}) as Record<string, unknown>;
+  const rawConfig = (
+    data.templateConfig && typeof data.templateConfig === 'object' ? data.templateConfig : {}
+  ) as Record<string, unknown>;
 
   const SAFE_PKG_REGEX = /^@[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+:[0-9.]+$/;
   const SAFE_IDENT_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -153,11 +158,13 @@ export function normalizeProject(raw: unknown): DocumentProject {
   const validPresets: NormPresetId[] = [
     'abnt_classic',
     'abnt_2023',
+    'article_1col',
     'article_2col',
     'apa_7',
     'sbc',
     'ieee',
     'poster',
+    'presentation',
     'universe_custom',
     'custom',
   ];
@@ -196,7 +203,7 @@ export function normalizeProject(raw: unknown): DocumentProject {
         ? 'abnt_upper'
         : sanitizedPreset === 'ieee'
           ? 'ieee_numeric'
-          : DEFAULT_TEMPLATE_CONFIG.citationFormat ?? 'abnt_titlecase';
+          : (DEFAULT_TEMPLATE_CONFIG.citationFormat ?? 'abnt_titlecase');
 
   const sanitizedCitationStyle: 'uppercase' | 'titlecase' =
     rawConfig.citationStyle === 'uppercase'
@@ -258,7 +265,10 @@ export function normalizeProject(raw: unknown): DocumentProject {
 
   const sanitizedRunningHeader =
     typeof rawConfig.runningHeader === 'string'
-      ? rawConfig.runningHeader.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120)
+      ? rawConfig.runningHeader
+          .replace(/[\r\n\t]+/g, ' ')
+          .trim()
+          .slice(0, 120)
       : undefined;
 
   const templateConfig: TemplateConfig = {
@@ -272,23 +282,33 @@ export function normalizeProject(raw: unknown): DocumentProject {
         ? rawConfig.lineSpacing
         : '1.5',
     paragraphIndentCm:
-      typeof rawConfig.paragraphIndentCm === 'number' && Number.isFinite(rawConfig.paragraphIndentCm) && rawConfig.paragraphIndentCm >= 0
+      typeof rawConfig.paragraphIndentCm === 'number' &&
+      Number.isFinite(rawConfig.paragraphIndentCm) &&
+      rawConfig.paragraphIndentCm >= 0
         ? rawConfig.paragraphIndentCm
         : DEFAULT_TEMPLATE_CONFIG.paragraphIndentCm,
     marginTopCm:
-      typeof rawConfig.marginTopCm === 'number' && Number.isFinite(rawConfig.marginTopCm) && rawConfig.marginTopCm >= 0
+      typeof rawConfig.marginTopCm === 'number' &&
+      Number.isFinite(rawConfig.marginTopCm) &&
+      rawConfig.marginTopCm >= 0
         ? rawConfig.marginTopCm
         : DEFAULT_TEMPLATE_CONFIG.marginTopCm,
     marginLeftCm:
-      typeof rawConfig.marginLeftCm === 'number' && Number.isFinite(rawConfig.marginLeftCm) && rawConfig.marginLeftCm >= 0
+      typeof rawConfig.marginLeftCm === 'number' &&
+      Number.isFinite(rawConfig.marginLeftCm) &&
+      rawConfig.marginLeftCm >= 0
         ? rawConfig.marginLeftCm
         : DEFAULT_TEMPLATE_CONFIG.marginLeftCm,
     marginBottomCm:
-      typeof rawConfig.marginBottomCm === 'number' && Number.isFinite(rawConfig.marginBottomCm) && rawConfig.marginBottomCm >= 0
+      typeof rawConfig.marginBottomCm === 'number' &&
+      Number.isFinite(rawConfig.marginBottomCm) &&
+      rawConfig.marginBottomCm >= 0
         ? rawConfig.marginBottomCm
         : DEFAULT_TEMPLATE_CONFIG.marginBottomCm,
     marginRightCm:
-      typeof rawConfig.marginRightCm === 'number' && Number.isFinite(rawConfig.marginRightCm) && rawConfig.marginRightCm >= 0
+      typeof rawConfig.marginRightCm === 'number' &&
+      Number.isFinite(rawConfig.marginRightCm) &&
+      rawConfig.marginRightCm >= 0
         ? rawConfig.marginRightCm
         : DEFAULT_TEMPLATE_CONFIG.marginRightCm,
     columns: rawConfig.columns === 3 ? 3 : rawConfig.columns === 2 ? 2 : 1,
@@ -347,9 +367,7 @@ export function normalizeProject(raw: unknown): DocumentProject {
     validHeadingNumberings.includes(rawConfig.headingNumbering as HeadingNumberingStyle)
       ? { headingNumbering: rawConfig.headingNumbering as HeadingNumberingStyle }
       : {}),
-    ...(typeof rawConfig.h1PageBreak === 'boolean'
-      ? { h1PageBreak: rawConfig.h1PageBreak }
-      : {}),
+    ...(typeof rawConfig.h1PageBreak === 'boolean' ? { h1PageBreak: rawConfig.h1PageBreak } : {}),
     ...(typeof rawConfig.referenceOrdering === 'string' &&
     validRefOrderings.includes(rawConfig.referenceOrdering as ReferenceOrdering)
       ? { referenceOrdering: rawConfig.referenceOrdering as ReferenceOrdering }
@@ -373,7 +391,11 @@ export function normalizeProject(raw: unknown): DocumentProject {
           ? 'a0'
           : undefined,
     posterOrientation:
-      rawConfig.posterOrientation === 'landscape' ? 'landscape' : rawConfig.posterOrientation === 'portrait' ? 'portrait' : undefined,
+      rawConfig.posterOrientation === 'landscape'
+        ? 'landscape'
+        : rawConfig.posterOrientation === 'portrait'
+          ? 'portrait'
+          : undefined,
     posterColumns:
       rawConfig.posterColumns === 2 || rawConfig.posterColumns === 3
         ? rawConfig.posterColumns
@@ -385,12 +407,25 @@ export function normalizeProject(raw: unknown): DocumentProject {
       rawConfig.posterTheme === 'emerald'
         ? rawConfig.posterTheme
         : undefined,
+    presentationTheme:
+      rawConfig.presentationTheme === 'sobrio' ||
+      rawConfig.presentationTheme === 'institucional' ||
+      rawConfig.presentationTheme === 'dark'
+        ? (rawConfig.presentationTheme as PresentationTheme)
+        : undefined,
+    presentationAspectRatio:
+      rawConfig.presentationAspectRatio === '16:9' ||
+      rawConfig.presentationAspectRatio === '4:3'
+        ? (rawConfig.presentationAspectRatio as PresentationAspectRatio)
+        : undefined,
     universePackage:
-      typeof rawConfig.universePackage === 'string' && SAFE_PKG_REGEX.test(rawConfig.universePackage.trim())
+      typeof rawConfig.universePackage === 'string' &&
+      SAFE_PKG_REGEX.test(rawConfig.universePackage.trim())
         ? rawConfig.universePackage.trim()
         : undefined,
     universeEntrypoint:
-      typeof rawConfig.universeEntrypoint === 'string' && SAFE_IDENT_REGEX.test(rawConfig.universeEntrypoint.trim())
+      typeof rawConfig.universeEntrypoint === 'string' &&
+      SAFE_IDENT_REGEX.test(rawConfig.universeEntrypoint.trim())
         ? rawConfig.universeEntrypoint.trim()
         : undefined,
   };
@@ -422,7 +457,8 @@ export function normalizeProject(raw: unknown): DocumentProject {
     blocks = data.blocks
       .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
       .map((b) => {
-        const rawMeta = (b.meta && typeof b.meta === 'object' ? b.meta : undefined) as Record<string, unknown> | undefined;
+        const rawMeta = (b.meta && typeof b.meta === 'object' ? b.meta : undefined) as
+          Record<string, unknown> | undefined;
         let sanitizedMeta: Block['meta'] = undefined;
         if (rawMeta) {
           sanitizedMeta = {
@@ -431,13 +467,18 @@ export function normalizeProject(raw: unknown): DocumentProject {
             page: typeof rawMeta.page === 'string' ? rawMeta.page : undefined,
             caption: typeof rawMeta.caption === 'string' ? rawMeta.caption : undefined,
             source: typeof rawMeta.source === 'string' ? rawMeta.source : undefined,
-            imageDataUrl: typeof rawMeta.imageDataUrl === 'string' ? rawMeta.imageDataUrl : undefined,
+            imageDataUrl:
+              typeof rawMeta.imageDataUrl === 'string' ? rawMeta.imageDataUrl : undefined,
             imageMime: typeof rawMeta.imageMime === 'string' ? rawMeta.imageMime : undefined,
             imageWidthPct:
-              rawMeta.imageWidthPct === 50 || rawMeta.imageWidthPct === 75 || rawMeta.imageWidthPct === 100
+              rawMeta.imageWidthPct === 50 ||
+              rawMeta.imageWidthPct === 75 ||
+              rawMeta.imageWidthPct === 100
                 ? rawMeta.imageWidthPct
-                : typeof rawMeta.imageWidthPct === 'number' && Number.isFinite(rawMeta.imageWidthPct)
-                  ? (Math.min(100, Math.max(10, Math.round(rawMeta.imageWidthPct))) as 50 | 75 | 100)
+                : typeof rawMeta.imageWidthPct === 'number' &&
+                    Number.isFinite(rawMeta.imageWidthPct)
+                  ? (Math.min(100, Math.max(10, Math.round(rawMeta.imageWidthPct))) as
+                      50 | 75 | 100)
                   : undefined,
             imageLayout:
               rawMeta.imageLayout === 'auto' ||
@@ -448,14 +489,13 @@ export function normalizeProject(raw: unknown): DocumentProject {
                 : undefined,
             subImages: Array.isArray(rawMeta.subImages)
               ? rawMeta.subImages
-                  .filter(
-                    (item): item is Record<string, unknown> =>
-                      Boolean(
-                        item &&
-                          typeof item === 'object' &&
-                          typeof (item as Record<string, unknown>).dataUrl === 'string' &&
-                          (item as Record<string, unknown>).dataUrl,
-                      ),
+                  .filter((item): item is Record<string, unknown> =>
+                    Boolean(
+                      item &&
+                      typeof item === 'object' &&
+                      typeof (item as Record<string, unknown>).dataUrl === 'string' &&
+                      (item as Record<string, unknown>).dataUrl,
+                    ),
                   )
                   .slice(0, 4)
                   .map((item, idx) => ({
@@ -471,7 +511,8 @@ export function normalizeProject(raw: unknown): DocumentProject {
             equationNumbered:
               typeof rawMeta.equationNumbered === 'boolean' ? rawMeta.equationNumbered : undefined,
             language:
-              typeof rawMeta.language === 'string' && /^[a-zA-Z0-9_-]+$/.test(rawMeta.language.trim())
+              typeof rawMeta.language === 'string' &&
+              /^[a-zA-Z0-9_-]+$/.test(rawMeta.language.trim())
                 ? rawMeta.language.trim()
                 : undefined,
             headers: Array.isArray(rawMeta.headers)
@@ -480,7 +521,9 @@ export function normalizeProject(raw: unknown): DocumentProject {
             rows: Array.isArray(rawMeta.rows)
               ? rawMeta.rows
                   .filter((row): row is unknown[] => Array.isArray(row))
-                  .map((row) => row.map((cell) => (typeof cell === 'string' ? cell : String(cell ?? ''))))
+                  .map((row) =>
+                    row.map((cell) => (typeof cell === 'string' ? cell : String(cell ?? ''))),
+                  )
               : undefined,
           };
         }
@@ -491,7 +534,10 @@ export function normalizeProject(raw: unknown): DocumentProject {
             ? b.type
             : 'paragraph') as Block['type'],
           content: typeof b.content === 'string' ? b.content : '',
-          updatedAt: typeof b.updatedAt === 'number' && Number.isFinite(b.updatedAt) ? b.updatedAt : Date.now(),
+          updatedAt:
+            typeof b.updatedAt === 'number' && Number.isFinite(b.updatedAt)
+              ? b.updatedAt
+              : Date.now(),
           meta: sanitizedMeta,
         };
       });
@@ -521,6 +567,9 @@ export function normalizeProject(raw: unknown): DocumentProject {
         url: typeof r.url === 'string' ? r.url : undefined,
         accessDate: typeof r.accessDate === 'string' ? r.accessDate : undefined,
         doi: typeof r.doi === 'string' ? r.doi : undefined,
+        isbn: typeof r.isbn === 'string' ? r.isbn : undefined,
+        libraryRefId: typeof r.libraryRefId === 'string' ? r.libraryRefId : undefined,
+        librarySyncedAt: typeof r.librarySyncedAt === 'string' ? r.librarySyncedAt : undefined,
       }));
   }
 
@@ -556,30 +605,384 @@ export function normalizeProject(raw: unknown): DocumentProject {
     };
   }
 
+  let publicLink: DocumentProject['publicLink'] = undefined;
+  if (data.publicLink === null) {
+    publicLink = null;
+  } else if (data.publicLink && typeof data.publicLink === 'object') {
+    const rawLink = data.publicLink as Record<string, unknown>;
+    const pdfFileId = typeof rawLink.pdfFileId === 'string' ? rawLink.pdfFileId.trim() : '';
+    const publishedAt =
+      typeof rawLink.publishedAt === 'string' &&
+      !Number.isNaN(new Date(rawLink.publishedAt).getTime())
+        ? rawLink.publishedAt
+        : '';
+    if (pdfFileId && publishedAt) {
+      publicLink = {
+        pdfFileId,
+        ...(typeof rawLink.permissionId === 'string' && rawLink.permissionId.trim()
+          ? { permissionId: rawLink.permissionId.trim() }
+          : {}),
+        allowRedijaDownload: Boolean(rawLink.allowRedijaDownload),
+        ...(typeof rawLink.redijaFileId === 'string' && rawLink.redijaFileId.trim()
+          ? { redijaFileId: rawLink.redijaFileId.trim() }
+          : {}),
+        ...(typeof rawLink.redijaPermissionId === 'string' && rawLink.redijaPermissionId.trim()
+          ? { redijaPermissionId: rawLink.redijaPermissionId.trim() }
+          : {}),
+        publishedAt,
+        ...(typeof rawLink.publishedContentSignature === 'string' &&
+        rawLink.publishedContentSignature
+          ? { publishedContentSignature: rawLink.publishedContentSignature }
+          : {}),
+      };
+    }
+  }
+
+  // Dados opcionais de Minha Jornada (RDJ-11)
+  let journey: ProjectJourneyData | undefined = undefined;
+  if (data.journey && typeof data.journey === 'object') {
+    const rawJ = data.journey as Record<string, unknown>;
+    const createdAt =
+      typeof rawJ.createdAt === 'string' && !Number.isNaN(new Date(rawJ.createdAt).getTime())
+        ? rawJ.createdAt
+        : updatedAt;
+
+    const baselineReferenceIds = Array.isArray(rawJ.baselineReferenceIds)
+      ? rawJ.baselineReferenceIds.filter((idVal): idVal is string => typeof idVal === 'string')
+      : undefined;
+
+    const baselineWordsCount =
+      typeof rawJ.baselineWordsCount === 'number' && Number.isFinite(rawJ.baselineWordsCount)
+        ? Math.max(0, Math.floor(rawJ.baselineWordsCount))
+        : undefined;
+
+    const unlockedAchievements: Record<string, UnlockedAchievementRecord> = {};
+    if (rawJ.unlockedAchievements && typeof rawJ.unlockedAchievements === 'object') {
+      for (const [achId, rec] of Object.entries(
+        rawJ.unlockedAchievements as Record<string, unknown>,
+      )) {
+        if (!rec || typeof rec !== 'object') continue;
+        const r = rec as Record<string, unknown>;
+        if (typeof r.unlockedAt === 'string' && !Number.isNaN(new Date(r.unlockedAt).getTime())) {
+          unlockedAchievements[achId] = { id: achId, unlockedAt: r.unlockedAt };
+        }
+      }
+    }
+
+    const pdfExports: ProjectPdfExportEvent[] = Array.isArray(rawJ.pdfExports)
+      ? rawJ.pdfExports
+          .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+          .filter(
+            (e) =>
+              typeof e.exportedAt === 'string' && !Number.isNaN(new Date(e.exportedAt).getTime()),
+          )
+          .map((e) => ({
+            id: typeof e.id === 'string' && e.id ? e.id : crypto.randomUUID(),
+            exportedAt: e.exportedAt as string,
+            wordCount:
+              typeof e.wordCount === 'number' && Number.isFinite(e.wordCount)
+                ? Math.max(0, Math.floor(e.wordCount))
+                : 0,
+          }))
+      : [];
+
+    const milestones: ProjectMilestoneEvent[] | undefined = Array.isArray(rawJ.milestones)
+      ? rawJ.milestones
+          .filter((m): m is Record<string, unknown> =>
+            Boolean(
+              m &&
+              typeof m === 'object' &&
+              typeof (m as Record<string, unknown>).title === 'string',
+            ),
+          )
+          .map((m) => ({
+            id: typeof m.id === 'string' && m.id ? m.id : crypto.randomUUID(),
+            title: (m.title as string).trim(),
+            dueDate: typeof m.dueDate === 'string' ? m.dueDate : undefined,
+            completedAt: typeof m.completedAt === 'string' ? m.completedAt : undefined,
+          }))
+          .filter((m) => m.title.length > 0)
+      : undefined;
+
+    journey = {
+      createdAt,
+      ...(baselineReferenceIds ? { baselineReferenceIds } : {}),
+      ...(baselineWordsCount !== undefined ? { baselineWordsCount } : {}),
+      unlockedAchievements,
+      pdfExports,
+      ...(milestones ? { milestones } : {}),
+    };
+  }
+
+  const institutionalTemplateSlug =
+    typeof data.institutionalTemplateSlug === 'string' && data.institutionalTemplateSlug.trim()
+      ? data.institutionalTemplateSlug.trim()
+      : undefined;
+  const institutionAcronym =
+    typeof data.institutionAcronym === 'string' && data.institutionAcronym.trim()
+      ? data.institutionAcronym.trim()
+      : undefined;
+
+  // Configuração opcional de prazos, metas e histórico de escrita (RDJ-06)
+  const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+  const TIME_HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  let writingGoals: WritingGoals | undefined = undefined;
+  if (data.writingGoals && typeof data.writingGoals === 'object') {
+    const rawGoals = data.writingGoals as Record<string, unknown>;
+    const deadlineDate =
+      typeof rawGoals.deadlineDate === 'string' && DATE_KEY_REGEX.test(rawGoals.deadlineDate.trim())
+        ? rawGoals.deadlineDate.trim()
+        : undefined;
+    const deadlineLabel: WritingGoals['deadlineLabel'] =
+      rawGoals.deadlineLabel === 'defesa'
+        ? 'defesa'
+        : rawGoals.deadlineLabel === 'entrega'
+          ? 'entrega'
+          : undefined;
+    const targetUnit: WritingGoals['targetUnit'] =
+      rawGoals.targetUnit === 'pages' ? 'pages' : 'words';
+    const targetValue =
+      typeof rawGoals.targetValue === 'number' &&
+      Number.isFinite(rawGoals.targetValue) &&
+      rawGoals.targetValue > 0
+        ? Math.round(rawGoals.targetValue)
+        : undefined;
+
+    const milestones: WritingMilestone[] = Array.isArray(rawGoals.milestones)
+      ? rawGoals.milestones
+          .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+          .filter(
+            (m) =>
+              typeof m.title === 'string' &&
+              m.title.trim().length > 0 &&
+              typeof m.dueDate === 'string' &&
+              DATE_KEY_REGEX.test(m.dueDate.trim()),
+          )
+          .map((m) => ({
+            id: typeof m.id === 'string' && m.id.trim() ? m.id.trim() : crypto.randomUUID(),
+            ...(typeof m.chapterBlockId === 'string' && m.chapterBlockId.trim()
+              ? { chapterBlockId: m.chapterBlockId.trim() }
+              : {}),
+            title: (m.title as string).trim().slice(0, 200),
+            dueDate: (m.dueDate as string).trim(),
+            ...(typeof m.completed === 'boolean' ? { completed: m.completed } : {}),
+            ...(typeof m.updatedAt === 'string' && !Number.isNaN(new Date(m.updatedAt).getTime())
+              ? { updatedAt: m.updatedAt }
+              : {}),
+          }))
+      : [];
+
+    const dailyHistory: DailyWritingLogEntry[] = Array.isArray(rawGoals.dailyHistory)
+      ? rawGoals.dailyHistory
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+          .filter(
+            (entry) =>
+              typeof entry.date === 'string' &&
+              DATE_KEY_REGEX.test(entry.date.trim()) &&
+              typeof entry.totalWords === 'number' &&
+              Number.isFinite(entry.totalWords) &&
+              entry.totalWords >= 0,
+          )
+          .map((entry) => ({
+            date: (entry.date as string).trim(),
+            totalWords: Math.round(entry.totalWords as number),
+            netWords:
+              typeof entry.netWords === 'number' && Number.isFinite(entry.netWords)
+                ? Math.round(entry.netWords)
+                : 0,
+            updatedAt:
+              typeof entry.updatedAt === 'string' && !Number.isNaN(new Date(entry.updatedAt).getTime())
+                ? entry.updatedAt
+                : updatedAt,
+          }))
+      : [];
+
+    let dailyTargetLock: DailyTargetLock | undefined = undefined;
+    if (rawGoals.dailyTargetLock && typeof rawGoals.dailyTargetLock === 'object') {
+      const rawLock = rawGoals.dailyTargetLock as Record<string, unknown>;
+      if (
+        typeof rawLock.date === 'string' &&
+        DATE_KEY_REGEX.test(rawLock.date.trim()) &&
+        typeof rawLock.target === 'number' &&
+        Number.isFinite(rawLock.target) &&
+        rawLock.target >= 0
+      ) {
+        dailyTargetLock = {
+          date: rawLock.date.trim(),
+          target: Math.round(rawLock.target),
+          unit: rawLock.unit === 'pages' ? 'pages' : 'words',
+          ...(typeof rawLock.deadlineDate === 'string' && DATE_KEY_REGEX.test(rawLock.deadlineDate.trim())
+            ? { deadlineDate: rawLock.deadlineDate.trim() }
+            : {}),
+          ...(typeof rawLock.totalTarget === 'number' &&
+          Number.isFinite(rawLock.totalTarget) &&
+          rawLock.totalTarget > 0
+            ? { totalTarget: Math.round(rawLock.totalTarget) }
+            : {}),
+        };
+      }
+    }
+
+    let reminder: WritingReminderConfig | undefined = undefined;
+    if (rawGoals.reminder && typeof rawGoals.reminder === 'object') {
+      const rawRem = rawGoals.reminder as Record<string, unknown>;
+      reminder = {
+        enabled: Boolean(rawRem.enabled),
+        time:
+          typeof rawRem.time === 'string' && TIME_HHMM_REGEX.test(rawRem.time.trim())
+            ? rawRem.time.trim()
+            : '20:00',
+        ...(typeof rawRem.lastNotifiedDate === 'string' &&
+        DATE_KEY_REGEX.test(rawRem.lastNotifiedDate.trim())
+          ? { lastNotifiedDate: rawRem.lastNotifiedDate.trim() }
+          : {}),
+      };
+    }
+
+    writingGoals = {
+      ...(deadlineDate ? { deadlineDate } : {}),
+      ...(deadlineLabel ? { deadlineLabel } : {}),
+      targetUnit,
+      ...(targetValue !== undefined ? { targetValue } : {}),
+      milestones,
+      dailyHistory,
+      ...(typeof rawGoals.baselineWords === 'number' &&
+      Number.isFinite(rawGoals.baselineWords) &&
+      rawGoals.baselineWords >= 0
+        ? { baselineWords: Math.round(rawGoals.baselineWords) }
+        : {}),
+      ...(typeof rawGoals.baselineDate === 'string' && DATE_KEY_REGEX.test(rawGoals.baselineDate.trim())
+        ? { baselineDate: rawGoals.baselineDate.trim() }
+        : {}),
+      ...(dailyTargetLock ? { dailyTargetLock } : {}),
+      ...(reminder ? { reminder } : {}),
+      ...(typeof rawGoals.lastCompiledTextualPages === 'number' &&
+      Number.isFinite(rawGoals.lastCompiledTextualPages) &&
+      rawGoals.lastCompiledTextualPages >= 0
+        ? { lastCompiledTextualPages: Math.round(rawGoals.lastCompiledTextualPages) }
+        : {}),
+      ...(typeof rawGoals.updatedAt === 'string' && !Number.isNaN(new Date(rawGoals.updatedAt).getTime())
+        ? { updatedAt: rawGoals.updatedAt }
+        : {}),
+    };
+  }
+
+  // Formato ativo e variantes vinculadas (Defesa e Pôster no mesmo projeto)
+  const validFormats: ProjectFormat[] = ['work', 'defense', 'poster'];
+  const activeFormat: ProjectFormat | undefined =
+    typeof data.activeFormat === 'string' &&
+    validFormats.includes(data.activeFormat as ProjectFormat)
+      ? (data.activeFormat as ProjectFormat)
+      : undefined;
+
+  let formats: ProjectFormatsMap | undefined;
+  if (data.formats && typeof data.formats === 'object') {
+    const rawFormats = data.formats as Record<string, unknown>;
+    const normalizedFormats: ProjectFormatsMap = {};
+
+    for (const key of ['defense', 'poster'] as const) {
+      const rawVariant = rawFormats[key];
+      if (!rawVariant || typeof rawVariant !== 'object') continue;
+      const rv = rawVariant as Record<string, unknown>;
+      if (!Array.isArray(rv.blocks)) continue;
+      const tempNorm = normalizeProject({
+        id: 'variant-norm',
+        name: 'variant-norm',
+        templateType: key === 'defense' ? 'presentation' : 'poster',
+        metadata: {},
+        blocks: rv.blocks,
+        templateConfig: rv.templateConfig,
+        references: [],
+      });
+      normalizedFormats[key] = {
+        blocks: tempNorm.blocks,
+        ...(rv.templateConfig && typeof rv.templateConfig === 'object'
+          ? { templateConfig: tempNorm.templateConfig }
+          : {}),
+        ...(typeof rv.updatedAt === 'string' && !Number.isNaN(new Date(rv.updatedAt).getTime())
+          ? { updatedAt: rv.updatedAt }
+          : {}),
+      };
+    }
+
+    if (normalizedFormats.defense || normalizedFormats.poster) {
+      formats = normalizedFormats;
+    }
+  }
+
   return {
     id,
     name,
     templateType,
+    ...(institutionalTemplateSlug ? { institutionalTemplateSlug } : {}),
+    ...(institutionAcronym ? { institutionAcronym } : {}),
     templateConfig,
     ...(sidebarConfig ? { sidebarConfig } : {}),
+    ...(journey ? { journey } : {}),
+    ...(writingGoals ? { writingGoals } : {}),
     metadata,
     blocks,
     references,
+    ...(activeFormat ? { activeFormat } : {}),
+    ...(formats ? { formats } : {}),
     updatedAt,
     deletedAt,
     ...(data.driveTrashSync === 'pending-trash' ||
     data.driveTrashSync === 'pending-restore' ||
     data.driveTrashSync === 'local-only' ||
     data.driveTrashSync === 'synced'
-      ?{ driveTrashSync: data.driveTrashSync }
+      ? { driveTrashSync: data.driveTrashSync }
       : {}),
     ownerEmail: typeof data.ownerEmail === 'string' ? data.ownerEmail : undefined,
+    sourceProjectId:
+      typeof data.sourceProjectId === 'string' && data.sourceProjectId.trim()
+        ? data.sourceProjectId.trim()
+        : data.generatedFrom &&
+            typeof data.generatedFrom === 'object' &&
+            typeof (data.generatedFrom as Record<string, unknown>).id === 'string'
+          ? ((data.generatedFrom as Record<string, unknown>).id as string).trim()
+          : undefined,
+    sourceProjectName:
+      typeof data.sourceProjectName === 'string' && data.sourceProjectName.trim()
+        ? data.sourceProjectName.trim()
+        : data.generatedFrom &&
+            typeof data.generatedFrom === 'object' &&
+            typeof (data.generatedFrom as Record<string, unknown>).name === 'string'
+          ? ((data.generatedFrom as Record<string, unknown>).name as string).trim()
+          : undefined,
+    generatedFrom:
+      data.generatedFrom &&
+      typeof data.generatedFrom === 'object' &&
+      typeof (data.generatedFrom as Record<string, unknown>).id === 'string' &&
+      typeof (data.generatedFrom as Record<string, unknown>).name === 'string'
+        ? {
+            id: ((data.generatedFrom as Record<string, unknown>).id as string).trim(),
+            name: ((data.generatedFrom as Record<string, unknown>).name as string).trim(),
+          }
+        : typeof data.sourceProjectId === 'string' &&
+            typeof data.sourceProjectName === 'string' &&
+            data.sourceProjectId.trim() &&
+            data.sourceProjectName.trim()
+          ? { id: data.sourceProjectId.trim(), name: data.sourceProjectName.trim() }
+          : undefined,
     driveFileId: typeof data.driveFileId === 'string' ? data.driveFileId : undefined,
     driveSyncedAt: typeof data.driveSyncedAt === 'string' ? data.driveSyncedAt : undefined,
+    driveHeadRevisionId:
+      typeof data.driveHeadRevisionId === 'string' ? data.driveHeadRevisionId : undefined,
+    canEdit: typeof data.canEdit === 'boolean' ? data.canEdit : undefined,
     isSharedWithMe: Boolean(data.isSharedWithMe),
+    ...(typeof data.hasCollaborators === 'boolean'
+      ? { hasCollaborators: data.hasCollaborators }
+      : {}),
     sharedBy:
       data.sharedBy && typeof data.sharedBy === 'object'
         ? (data.sharedBy as DocumentProject['sharedBy'])
+        : undefined,
+    ...(publicLink !== undefined ? { publicLink } : {}),
+    yjsStateBase64:
+      typeof data.yjsStateBase64 === 'string' && data.yjsStateBase64.length > 0
+        ? data.yjsStateBase64
         : undefined,
   };
 }

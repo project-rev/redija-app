@@ -4,13 +4,39 @@ import {
   Block,
   DocumentMetadata,
   DocumentProject,
+  ProjectFormat,
   ProjectTemplateType,
+  PublicReadingLink,
   SidebarConfig,
   TemplateConfig,
+  WritingGoals,
 } from '@/types/document';
+import {
+  countProjectWords,
+  createEmptyWritingGoals,
+  DEFAULT_REMINDER_TIME,
+  initializeImportedProjectGoals,
+  recordDailyWritingSnapshot,
+} from '@/core/goals/writingGoals';
 import { type TemplateCustomizerApplyPayload } from '@/components/TemplateCustomizerModal';
 import { POPULAR_UNIVERSE_TEMPLATES } from '@/core/universe/universeResolver';
 import { createProjectFromTemplate } from '@/core/storage/projectTemplates';
+import {
+  buildBlankDefenseVariant,
+  buildBlankPosterVariant,
+  buildDefenseVariantFromWork,
+  buildPosterVariantFromWork,
+  getActiveFormat,
+  getEffectiveProject,
+  supportsUnifiedFormats,
+  updateProjectBlocksForActiveFormat,
+  updateProjectTemplateConfigForActiveFormat,
+} from '@/core/formats/projectFormats';
+import {
+  createProjectFromInstitutionalTemplate,
+  getInstitutionalTemplateBySlug,
+} from '@/core/templates/institutions';
+import { getCachedInstitutionLogo } from '@/core/storage/institutionLogoCache';
 import {
   importDocumentFile,
   ImportCancelledError,
@@ -39,6 +65,7 @@ import {
 } from '@/core/storage/db';
 import { resolveRestoredProjectName } from '@/core/storage/driveTrash';
 import { pushTrashStateToDrive, purgeProjectFromDrive } from '@/core/storage/driveTrashSync';
+import { revokeProjectReadingLink } from '@/core/storage/publicReadingLink';
 import { toast } from '@/components/ui/toastStore';
 
 export const FALLBACK_INITIAL_PROJECT = createProjectFromTemplate('tcc');
@@ -65,6 +92,7 @@ const DEFAULT_PROJECT_NAME_BY_TEMPLATE: Record<ProjectTemplateType, string> = {
   sbc: 'Novo Artigo SBC',
   ieee: 'Novo Artigo IEEE',
   poster: 'Novo Pôster Científico A0',
+  presentation: 'Apresentação de Defesa',
   universe_custom: 'Novo Projeto Typst Universe',
   relatorio: 'Novo Relatório Técnico',
   projeto_pesquisa: 'Novo Projeto de Pesquisa',
@@ -76,6 +104,7 @@ const COMPACT_ARTICLE_OR_POSTER_TYPES = new Set<ProjectTemplateType | undefined>
   'sbc',
   'ieee',
   'poster',
+  'presentation',
   'universe_custom',
 ]);
 
@@ -85,7 +114,13 @@ export function resolveTemplateTypeOnCustomizerApply(
   selectedTemplateType?: ProjectTemplateType,
 ): ProjectTemplateType | undefined {
   const preset = templateConfig.preset;
-  if (preset === 'sbc' || preset === 'ieee' || preset === 'poster' || preset === 'universe_custom') {
+  if (
+    preset === 'sbc' ||
+    preset === 'ieee' ||
+    preset === 'poster' ||
+    preset === 'presentation' ||
+    preset === 'universe_custom'
+  ) {
     return preset;
   }
   if (preset === 'article_1col' || preset === 'article_2col') {
@@ -130,9 +165,7 @@ export function generateUniqueCopyName(
 }
 
 export type BlocksChangeClassification =
-  | { kind: 'none' }
-  | { kind: 'structural' }
-  | { kind: 'content'; modifiedBlock: Block | null };
+  { kind: 'none' } | { kind: 'structural' } | { kind: 'content'; modifiedBlock: Block | null };
 
 export function classifyBlocksChange(
   prevBlocks: Block[],
@@ -221,7 +254,7 @@ export function useProjectWorkspace({
   /** Importação em andamento (exibida pelo ImportProgressModal); `null` quando não há nenhuma. */
   const [importState, setImportState] = useState<ImportState | null>(null);
   const importControllerRef = useRef<AbortController | null>(null);
-  const retryImportRef = useRef<(file: File) => void>(() => {});
+  const retryImportRef = useRef<(file: File) => void>(() => { });
 
   const resetWorkspaceState = useCallback(() => {
     skipNextAutoSaveRef.current = true;
@@ -280,21 +313,27 @@ export function useProjectWorkspace({
           setSaveStatus('saved');
           return;
         }
+        const totalWords = countProjectWords(project.blocks);
+        const updatedGoals = recordDailyWritingSnapshot(project.writingGoals, totalWords);
         const toSave: DocumentProject = {
           ...project,
+          writingGoals: updatedGoals,
           ownerEmail: project.ownerEmail || activeOwner,
         };
         const saved = await saveProject(toSave);
         const all = await listProjects(activeOwner);
         setProjects(all);
         setSaveStatus('saved');
-        // Mantém updatedAt sincronizado sem disparar novo ciclo de auto-save
-        if (saved.updatedAt !== project.updatedAt) {
+        // Mantém updatedAt e histórico diário sincronizados sem disparar novo ciclo de auto-save
+        const goalsChanged =
+          JSON.stringify(saved.writingGoals) !== JSON.stringify(project.writingGoals);
+        if (saved.updatedAt !== project.updatedAt || goalsChanged) {
           skipNextAutoSaveRef.current = true;
           setProject((prev) => ({
             ...prev,
             updatedAt: saved.updatedAt,
             ownerEmail: saved.ownerEmail,
+            ...(saved.writingGoals ? { writingGoals: saved.writingGoals } : {}),
           }));
         }
       } catch (err) {
@@ -338,11 +377,85 @@ export function useProjectWorkspace({
     [setProject, recordHistorySnapshot],
   );
 
-  const handleApplyTemplateCustomizer = useCallback(
-    ({ config: templateConfig, metadata: nextMetadata, selectedTemplateType }: TemplateCustomizerApplyPayload) => {
+  const handleUpdateWritingGoals = useCallback(
+    (writingGoals: WritingGoals) => {
       setProject((prev) => {
-        const configChanged = JSON.stringify(prev.templateConfig) !== JSON.stringify(templateConfig);
+        if (JSON.stringify(prev.writingGoals) === JSON.stringify(writingGoals)) {
+          return prev;
+        }
+        return { ...prev, writingGoals };
+      });
+    },
+    [setProject],
+  );
+
+  const handleUpdateCompiledTextualPages = useCallback(
+    (textualPages: number) => {
+      setProject((prev) => {
+        if (prev.writingGoals?.lastCompiledTextualPages === textualPages) {
+          return prev;
+        }
+        const currentGoals = prev.writingGoals ?? createEmptyWritingGoals();
+        return {
+          ...prev,
+          writingGoals: {
+            ...currentGoals,
+            lastCompiledTextualPages: textualPages,
+          },
+        };
+      });
+    },
+    [setProject],
+  );
+
+  const handleMarkReminderNotified = useCallback(
+    (dateKey: string) => {
+      setProject((prev) => {
+        const currentGoals = prev.writingGoals ?? createEmptyWritingGoals();
+        if (currentGoals.reminder?.lastNotifiedDate === dateKey) {
+          return prev;
+        }
+        return {
+          ...prev,
+          writingGoals: {
+            ...currentGoals,
+            reminder: {
+              enabled: currentGoals.reminder?.enabled ?? true,
+              time: currentGoals.reminder?.time ?? DEFAULT_REMINDER_TIME,
+              lastNotifiedDate: dateKey,
+            },
+          },
+        };
+      });
+    },
+    [setProject],
+  );
+
+  const handleApplyTemplateCustomizer = useCallback(
+    ({
+      config: templateConfig,
+      metadata: nextMetadata,
+      selectedTemplateType,
+    }: TemplateCustomizerApplyPayload) => {
+      setProject((prev) => {
+        const activeFormat = getActiveFormat(prev);
+        const currentEffective = getEffectiveProject(prev);
+        const configChanged =
+          JSON.stringify(currentEffective.templateConfig) !== JSON.stringify(templateConfig);
         const metadataChanged = JSON.stringify(prev.metadata) !== JSON.stringify(nextMetadata);
+
+        if (activeFormat !== 'work') {
+          if (!configChanged && !metadataChanged) {
+            return prev;
+          }
+          recordHistorySnapshot(prev, true);
+          const withConfig = updateProjectTemplateConfigForActiveFormat(prev, templateConfig);
+          return {
+            ...withConfig,
+            metadata: nextMetadata,
+          };
+        }
+
         const nextTemplateType = resolveTemplateTypeOnCustomizerApply(
           prev.templateType,
           templateConfig,
@@ -369,7 +482,10 @@ export function useProjectWorkspace({
   const handleBlocksChange = useCallback(
     (blocks: Block[]) => {
       setProject((prev) => {
-        const classification = classifyBlocksChange(prev.blocks, blocks);
+        const activeFormat = getActiveFormat(prev);
+        const currentBlocks =
+          activeFormat === 'work' ? prev.blocks : (prev.formats?.[activeFormat]?.blocks ?? []);
+        const classification = classifyBlocksChange(currentBlocks, blocks);
         if (classification.kind === 'none') {
           return prev;
         }
@@ -378,8 +494,10 @@ export function useProjectWorkspace({
         if (classification.kind === 'structural') {
           const updatedBlocks = blocks.map((b) => (b.updatedAt ? b : { ...b, updatedAt: now }));
           recordHistorySnapshot(prev, true);
-          onBroadcastBlocksSync?.(updatedBlocks);
-          return { ...prev, blocks: updatedBlocks };
+          if (activeFormat === 'work') {
+            onBroadcastBlocksSync?.(updatedBlocks);
+          }
+          return updateProjectBlocksForActiveFormat(prev, updatedBlocks);
         }
 
         const modifiedBlock = classification.modifiedBlock;
@@ -387,14 +505,10 @@ export function useProjectWorkspace({
           b.id === modifiedBlock?.id ? { ...b, updatedAt: now } : b,
         );
         recordHistorySnapshot(prev, false);
-        if (modifiedBlock) {
-          onBroadcastBlockUpdate?.(
-            modifiedBlock.id,
-            modifiedBlock.content,
-            modifiedBlock.meta,
-          );
+        if (activeFormat === 'work' && modifiedBlock) {
+          onBroadcastBlockUpdate?.(modifiedBlock.id, modifiedBlock.content, modifiedBlock.meta);
         }
-        return { ...prev, blocks: updatedBlocks };
+        return updateProjectBlocksForActiveFormat(prev, updatedBlocks);
       });
     },
     [setProject, recordHistorySnapshot, onBroadcastBlocksSync, onBroadcastBlockUpdate],
@@ -508,6 +622,60 @@ export function useProjectWorkspace({
     [projects, activeOwner, clearHistory, setProject],
   );
 
+  const handleCreateInstitutionalProject = useCallback(
+    async (slug: string, customName?: string): Promise<DocumentProject | null> => {
+      const model = getInstitutionalTemplateBySlug(slug);
+      if (!model) {
+        toast.error('Modelo institucional não encontrado.');
+        return null;
+      }
+
+      let finalName = (customName || '').trim();
+      if (finalName) {
+        const alreadyExists = projects.some(
+          (p) => p.name.trim().toLowerCase() === finalName.toLowerCase(),
+        );
+        if (alreadyExists) {
+          toast.error(
+            `Já existe um trabalho ativo com o nome "${finalName}". Escolha um nome diferente para evitar substituição.`,
+          );
+          return null;
+        }
+      } else {
+        const base = model.displayTitle;
+        const lowerNames = new Set(projects.map((p) => p.name.trim().toLowerCase()));
+        if (!lowerNames.has(base.toLowerCase())) {
+          finalName = base;
+        } else {
+          let counter = 2;
+          while (lowerNames.has(`${base} (${counter})`.toLowerCase())) {
+            counter += 1;
+          }
+          finalName = `${base} (${counter})`;
+        }
+      }
+
+      const cachedLogo =
+        (await getCachedInstitutionLogo(model.institutionAcronym)) ??
+        (await getCachedInstitutionLogo(model.institutionName));
+
+      const newProj = createProjectFromInstitutionalTemplate(model, {
+        customName: finalName,
+        institutionLogoDataUrl: cachedLogo,
+      });
+      newProj.ownerEmail = activeOwner;
+      await saveProject(newProj, false);
+      const all = await listProjects(activeOwner);
+      setProjects(all);
+      skipNextAutoSaveRef.current = true;
+      clearHistory();
+      setProject(newProj);
+      setActiveProjectId(newProj.id, activeOwner);
+      return newProj;
+    },
+    [projects, activeOwner, clearHistory, setProject],
+  );
+
   const handleRenameProject = useCallback(
     async (id: string, newName: string) => {
       const trimmed = newName.trim();
@@ -560,6 +728,80 @@ export function useProjectWorkspace({
     [projects, activeOwner, setProject],
   );
 
+  const handleSwitchFormat = useCallback(
+    (format: ProjectFormat) => {
+      setProject((prev) => {
+        if (!supportsUnifiedFormats(prev)) return prev;
+        if (getActiveFormat(prev) === format) return prev;
+        return {
+          ...prev,
+          activeFormat: format,
+        };
+      });
+    },
+    [setProject],
+  );
+
+  const handleEnsureFormatVariant = useCallback(
+    async (
+      format: 'defense' | 'poster',
+      mode: 'from_work' | 'blank' = 'from_work',
+      targetProject: DocumentProject = project,
+      options?: { overwrite?: boolean },
+    ): Promise<DocumentProject> => {
+      if (!supportsUnifiedFormats(targetProject)) {
+        return targetProject;
+      }
+
+      const existingVariant = targetProject.formats?.[format];
+      const shouldGenerate = !existingVariant || options?.overwrite;
+      const variant = shouldGenerate
+        ? format === 'defense'
+          ? mode === 'blank'
+            ? buildBlankDefenseVariant()
+            : buildDefenseVariantFromWork(targetProject)
+          : mode === 'blank'
+            ? buildBlankPosterVariant()
+            : buildPosterVariantFromWork(targetProject)
+        : existingVariant;
+
+      const updated: DocumentProject = {
+        ...targetProject,
+        activeFormat: format,
+        formats: {
+          ...targetProject.formats,
+          [format]: variant,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (targetProject.id === project.id && shouldGenerate) {
+        recordHistorySnapshot(targetProject, true);
+      }
+
+      await saveProject(updated, false);
+      const all = await listProjects(activeOwner);
+      setProjects(all);
+      skipNextAutoSaveRef.current = true;
+      setProject(updated);
+      setActiveProjectId(updated.id, activeOwner);
+      return updated;
+    },
+    [project, activeOwner, recordHistorySnapshot, setProject],
+  );
+
+  const handleGenerateDefenseSlides = useCallback(
+    async (sourceProject: DocumentProject = project): Promise<DocumentProject> =>
+      handleEnsureFormatVariant('defense', 'from_work', sourceProject, { overwrite: false }),
+    [project, handleEnsureFormatVariant],
+  );
+
+  const handleGeneratePosterFromWork = useCallback(
+    async (sourceProject: DocumentProject = project): Promise<DocumentProject> =>
+      handleEnsureFormatVariant('poster', 'from_work', sourceProject, { overwrite: false }),
+    [project, handleEnsureFormatVariant],
+  );
+
   const isDriveLinked = Boolean(getDriveAccessToken) && activeOwner !== 'local';
 
   /**
@@ -582,10 +824,40 @@ export function useProjectWorkspace({
     }
   }, [activeOwner, project.id, setProject, onEmptyWorkspace]);
 
+  const handleUpdatePublicLink = useCallback(
+    async (id: string, nextPublicLink: PublicReadingLink | null) => {
+      const target = (await getProject(id)) ?? (id === project.id ? project : undefined);
+      if (!target) return;
+
+      const updated: DocumentProject = {
+        ...target,
+        publicLink: nextPublicLink,
+      };
+      await saveProject(updated, false);
+      const all = await listProjects(activeOwner);
+      setProjects(all);
+      if (id === project.id) {
+        skipNextAutoSaveRef.current = true;
+        setProject((prev) => ({
+          ...prev,
+          publicLink: nextPublicLink,
+        }));
+      }
+    },
+    [activeOwner, project, setProject],
+  );
+
   const handleMoveToTrash = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { revokePublicLink?: boolean }) => {
       const target = await getProject(id);
       if (!target) return;
+
+      const activeLinkToRevoke =
+        options?.revokePublicLink && target.publicLink ? target.publicLink : null;
+
+      if (activeLinkToRevoke) {
+        await saveProject({ ...target, publicLink: null }, false);
+      }
 
       // A lixeira local vale na hora; o Drive é atualizado em seguida (e re-tentado no sync).
       const usesDrive = isDriveLinked && Boolean(target.driveFileId);
@@ -610,9 +882,16 @@ export function useProjectWorkspace({
         onEmptyWorkspace();
       }
 
-      if (initialState === 'pending-trash' && getDriveAccessToken) {
+      if (getDriveAccessToken && (initialState === 'pending-trash' || activeLinkToRevoke)) {
         const token = await getDriveAccessToken().catch(() => null);
-        await pushTrashStateToDrive(target, true, token);
+        if (activeLinkToRevoke && token) {
+          await revokeProjectReadingLink(activeLinkToRevoke, token).catch((err) => {
+            console.warn('Não foi possível revogar o link público ao mover para a lixeira:', err);
+          });
+        }
+        if (initialState === 'pending-trash') {
+          await pushTrashStateToDrive(target, true, token);
+        }
       }
     },
     [activeOwner, project.id, setProject, onEmptyWorkspace, isDriveLinked, getDriveAccessToken],
@@ -653,7 +932,7 @@ export function useProjectWorkspace({
   );
 
   const handlePermanentDelete = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { revokePublicLink?: boolean }) => {
       const target = await getProject(id);
       await deleteProject(id);
       const all = await listProjects(activeOwner);
@@ -661,9 +940,20 @@ export function useProjectWorkspace({
       setProjects(all);
       setTrashedProjects(trashed);
 
-      if (target?.driveFileId && isDriveLinked && getDriveAccessToken) {
+      if (isDriveLinked && getDriveAccessToken && (target?.driveFileId || target?.publicLink)) {
         const token = await getDriveAccessToken().catch(() => null);
-        await purgeProjectFromDrive(activeOwner, target, token);
+        if (options?.revokePublicLink !== false && target?.publicLink && token) {
+          await revokeProjectReadingLink(target.publicLink, token).catch((err) => {
+            console.warn('Não foi possível revogar o link público na exclusão definitiva:', err);
+          });
+        }
+        if (target?.driveFileId) {
+          await purgeProjectFromDrive(
+            activeOwner,
+            options?.revokePublicLink === false ? { ...target, id: '' } : target,
+            token,
+          );
+        }
       }
     },
     [activeOwner, isDriveLinked, getDriveAccessToken],
@@ -700,8 +990,9 @@ export function useProjectWorkspace({
         if (controller.signal.aborted) throw new ImportCancelledError();
 
         reportProgress({ stage: 'saving' });
-        imported.ownerEmail = activeOwner;
-        await saveProject(imported, false);
+        const preparedImport = initializeImportedProjectGoals(imported);
+        preparedImport.ownerEmail = activeOwner;
+        await saveProject(preparedImport, false);
         const all = await listProjects(activeOwner);
         // Montar o editor de um trabalho longo ocupa a página por alguns segundos: a etapa
         // precisa estar na tela antes disso, senão o usuário vê "Salvando" congelado
@@ -710,11 +1001,11 @@ export function useProjectWorkspace({
         setProjects(all);
         skipNextAutoSaveRef.current = true;
         clearHistory();
-        setProject(imported);
-        setActiveProjectId(imported.id, activeOwner);
-        onProjectImported(imported);
+        setProject(preparedImport);
+        setActiveProjectId(preparedImport.id, activeOwner);
+        onProjectImported(preparedImport);
 
-        toast.success(`"${imported.name}" foi importado.`);
+        toast.success(`"${preparedImport.name}" foi importado.`);
         const warningText = formatImportWarnings(warnings);
         if (warningText) toast.info(warningText, { durationMs: 15000 });
       } catch (err) {
@@ -757,6 +1048,9 @@ export function useProjectWorkspace({
     resetWorkspaceState,
     handleMetadataChange,
     handleChangeSidebarConfig,
+    handleUpdateWritingGoals,
+    handleUpdateCompiledTextualPages,
+    handleMarkReminderNotified,
     handleApplyTemplateCustomizer,
     handleBlocksChange,
     handleAddReference,
@@ -765,8 +1059,14 @@ export function useProjectWorkspace({
     handleRemoveReference,
     handleSelectProject,
     handleCreateProject,
+    handleCreateInstitutionalProject,
     handleRenameProject,
     handleDuplicateProject,
+    handleSwitchFormat,
+    handleEnsureFormatVariant,
+    handleGenerateDefenseSlides,
+    handleGeneratePosterFromWork,
+    handleUpdatePublicLink,
     handleMoveToTrash,
     handleRestoreFromTrash,
     handlePermanentDelete,
