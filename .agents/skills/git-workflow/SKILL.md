@@ -17,6 +17,7 @@ Follow these rules for all development work in `project-rev/redija-app`:
 2. **One branch per milestone or feature**:
    - Keep each milestone/feature isolated in its own branch.
    - Always open Pull Requests targeting `develop` (`gh pr create --base develop`).
+   - **Never merge Pull Requests** (never run `gh pr merge` and do not self-merge): PRs must always be left open for another team member to review, approve, and merge.
    - Only `develop` merges into `main` (enforced by `.github/workflows/ci.yml`).
 
 3. **Required verification before opening a PR**:
