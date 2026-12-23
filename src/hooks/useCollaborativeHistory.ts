@@ -24,13 +24,15 @@ import {
 export function useCollaborativeHistory(
   project: DocumentProject,
   setProject: React.Dispatch<React.SetStateAction<DocumentProject>>,
-  onLocalYjsUpdate?: (update: Uint8Array, assets: Record<string, string>) => void,
+  onLocalYjsUpdate?: (update: Uint8Array, assets?: Record<string, string>) => void,
 ) {
   const docRef = useRef<{
     projectId: string;
     ydoc: Y.Doc;
     undoManager: Y.UndoManager;
     assets: Record<string, string>;
+    broadcastedAssetKeys: Set<string>;
+    lastSyncedProject: DocumentProject | null;
   } | null>(null);
 
   const [activeYDoc, setActiveYDoc] = useState<Y.Doc | null>(null);
@@ -76,17 +78,32 @@ export function useCollaborativeHistory(
     undoManager.on('stack-cleared', updateStackFlags);
     updateStackFlags();
 
-    const session = { projectId: target.id, ydoc, undoManager, assets };
+    const session = {
+      projectId: target.id,
+      ydoc,
+      undoManager,
+      assets,
+      broadcastedAssetKeys: new Set<string>(Object.keys(assets)),
+      lastSyncedProject: target,
+    };
     docRef.current = session;
     setActiveYDoc(ydoc);
 
     // Quando o TipTap (y-prosemirror) ou outra edição local muta o Y.Doc diretamente,
-    // propaga o delta binário para os outros peers em tempo real.
+    // propaga o delta binário para os outros peers em tempo real, anexando apenas novos assets.
     ydoc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === REMOTE_YJS_ORIGIN || origin === 'init' || origin === 'hydrate') {
         return;
       }
-      onLocalYjsUpdateRef.current?.(update, session.assets);
+      let deltaAssets: Record<string, string> | undefined;
+      for (const [key, val] of Object.entries(session.assets)) {
+        if (!session.broadcastedAssetKeys.has(key)) {
+          if (!deltaAssets) deltaAssets = {};
+          deltaAssets[key] = val;
+          session.broadcastedAssetKeys.add(key);
+        }
+      }
+      onLocalYjsUpdateRef.current?.(update, deltaAssets);
     });
 
     return session;
@@ -99,13 +116,21 @@ export function useCollaborativeHistory(
     if (isApplyingUndoRedoRef.current) {
       isApplyingUndoRedoRef.current = false;
       pendingStopCapturingRef.current = false;
+      session.lastSyncedProject = project;
       return;
     }
     if (pendingStopCapturingRef.current) {
       pendingStopCapturingRef.current = false;
       session.undoManager.stopCapturing();
     }
-    session.assets = syncProjectIntoYDoc(session.ydoc, project, session.assets, LOCAL_YJS_ORIGIN);
+    session.assets = syncProjectIntoYDoc(
+      session.ydoc,
+      project,
+      session.assets,
+      LOCAL_YJS_ORIGIN,
+      session.lastSyncedProject,
+    );
+    session.lastSyncedProject = project;
     setCanUndo(session.undoManager.undoStack.length > 0);
     setCanRedo(session.undoManager.redoStack.length > 0);
   }, [project, ensureDocSession]);
@@ -131,6 +156,9 @@ export function useCollaborativeHistory(
       if (!session) return;
       if (remoteAssets) {
         Object.assign(session.assets, remoteAssets);
+        for (const key of Object.keys(remoteAssets)) {
+          session.broadcastedAssetKeys.add(key);
+        }
       }
       Y.applyUpdate(session.ydoc, remoteUpdate, REMOTE_YJS_ORIGIN);
       isApplyingUndoRedoRef.current = true;

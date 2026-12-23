@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { DEFAULT_TEMPLATE_CONFIG } from '@/types/document';
 import { createProjectFromTemplate } from '@/core/storage/projectTemplates';
 import {
@@ -75,5 +75,29 @@ describe('useProjectWorkspace helpers', () => {
       kind: 'content',
       modifiedBlock: edited[0],
     });
+  });
+
+  it('classifyBlocksChange pula JSON.stringify em blocos não modificados por referência', () => {
+    const untouchedImageBlock = {
+      id: 'img-heavy',
+      type: 'image' as const,
+      content: '',
+      meta: {
+        caption: 'Figura pesada',
+        imageDataUrl: `data:image/png;base64,${'B'.repeat(10_000)}`,
+      },
+    };
+    const textBlock = { id: 'p-1', type: 'paragraph' as const, content: 'Texto inicial' };
+    const prevBlocks = [untouchedImageBlock, textBlock];
+    const nextBlocks = [untouchedImageBlock, { ...textBlock, content: 'Texto editado' }];
+
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    try {
+      const result = classifyBlocksChange(prevBlocks, nextBlocks);
+      expect(result).toEqual({ kind: 'content', modifiedBlock: nextBlocks[1] });
+      expect(stringifySpy).not.toHaveBeenCalled();
+    } finally {
+      stringifySpy.mockRestore();
+    }
   });
 });

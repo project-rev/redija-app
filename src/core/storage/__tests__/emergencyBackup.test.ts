@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, beforeAll } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest';
 import {
   saveEmergencySnapshot,
   getLatestEmergencySnapshot,
   clearEmergencySnapshots,
+  estimateProjectChars,
 } from '../emergencyBackup';
 import { DocumentProject, DEFAULT_TEMPLATE_CONFIG } from '@/types/document';
 
@@ -107,5 +108,31 @@ describe('emergencyBackup: Blindagem contra perda de dados', () => {
     const saved = saveEmergencySnapshot(hugeProject);
     expect(saved).toBeNull();
     expect(getLatestEmergencySnapshot('huge-proj')).toBeNull();
+  });
+
+  it('aborta antes de chamar structuredClone quando há imagem pesada > 200 KB', () => {
+    const heavyImageProject: DocumentProject = {
+      ...sampleProject,
+      id: 'heavy-img-proj',
+      blocks: [
+        {
+          id: 'b-img',
+          type: 'image',
+          content: '',
+          meta: {
+            imageDataUrl: `data:image/png;base64,${'A'.repeat(250_000)}`,
+          },
+        },
+      ],
+    };
+
+    const cloneSpy = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      expect(estimateProjectChars(heavyImageProject)).toBeGreaterThan(200_000);
+      expect(saveEmergencySnapshot(heavyImageProject)).toBeNull();
+      expect(cloneSpy).not.toHaveBeenCalled();
+    } finally {
+      cloneSpy.mockRestore();
+    }
   });
 });

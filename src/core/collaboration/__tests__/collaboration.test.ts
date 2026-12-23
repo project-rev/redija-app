@@ -263,6 +263,32 @@ describe('RDJ-03 — Modelo Colaborativo Yjs (.redija v2)', () => {
     expect(afterUndo.blocks.find((b) => b.id === 'b2')?.content).toBe('Primeiro parágrafo do estudo.');
     expect(afterUndo.blocks.find((b) => b.id === 'b3')?.content).toBe('Editado remotamente por colega');
   });
+
+  it('syncProjectIntoYDoc com prevProject pula subárvores inalteradas e sincroniza apenas o bloco editado', () => {
+    const base = makeBaseProject();
+    const { ydoc, assets } = projectToYDoc(base);
+
+    const edited: DocumentProject = {
+      ...base,
+      blocks: [
+        base.blocks[0],
+        { ...base.blocks[1], content: 'Parágrafo editado rapidamente.' },
+        base.blocks[2],
+      ],
+    };
+
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    try {
+      syncProjectIntoYDoc(ydoc, edited, assets, LOCAL_YJS_ORIGIN, base);
+      expect(stringifySpy).not.toHaveBeenCalled();
+    } finally {
+      stringifySpy.mockRestore();
+    }
+
+    const restored = yDocToProject(ydoc, assets, edited);
+    expect(restored.blocks.find((b) => b.id === 'b2')?.content).toBe('Parágrafo editado rapidamente.');
+    expect(restored.blocks.find((b) => b.id === 'b3')?.content).toBe('Segundo parágrafo do estudo.');
+  });
 });
 
 describe('RDJ-03 — Google Drive Sharing, Somente Leitura e Rota /abrir', () => {

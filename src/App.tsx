@@ -72,6 +72,7 @@ import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
 import { useCustomTemplates } from '@/hooks/useCustomTemplates';
 import { useJourney } from '@/hooks/useJourney';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useWritingGoalReminder } from '@/hooks/useWritingGoalReminder';
 import {
   countProjectWords,
@@ -286,6 +287,18 @@ export const App: React.FC = () => {
   const hasPosterVariant = useMemo(() => hasFormatVariant(project, 'poster'), [project]);
   const effectiveProject = useMemo(() => getEffectiveProject(project), [project]);
   const exportProject = useMemo(() => getExportProjectForFormat(project), [project]);
+  const debounceResetKey = `${project.id}:${activeFormat}`;
+  const debouncedProject = useDebouncedValue(project, 400, debounceResetKey);
+  const debouncedEffectiveProject = useDebouncedValue(effectiveProject, 400, debounceResetKey);
+
+  const { lintReport: debouncedLintReport, readinessReport } = useMemo(() => {
+    const caps = getTemplateCapabilities(debouncedEffectiveProject);
+    const lint = runDocumentLinter(debouncedEffectiveProject, caps);
+    return {
+      lintReport: lint,
+      readinessReport: buildReadinessReport(debouncedEffectiveProject, caps, lint),
+    };
+  }, [debouncedEffectiveProject]);
 
   const { driveSyncStatus, isSyncingDrive, handleSyncFromDrive, handleEnsureProjectSavedToDrive } =
     useDriveSyncOrchestrator({
@@ -323,12 +336,13 @@ export const App: React.FC = () => {
     openShareCardForAchievement,
     openShareCardForTimelineEvent,
   } = useJourney({
-    project,
+    project: debouncedProject,
     setProject,
     setProjects,
     activeOwner,
     isStorageReady,
     isSessionActive,
+    lintWarningsCount: debouncedLintReport.warnings.length,
   });
 
   const {
@@ -347,7 +361,10 @@ export const App: React.FC = () => {
   });
 
   // Prazos e metas de escrita (RDJ-06)
-  const currentWordCount = useMemo(() => countProjectWords(project.blocks), [project.blocks]);
+  const currentWordCount = useMemo(
+    () => countProjectWords(debouncedProject.blocks),
+    [debouncedProject.blocks],
+  );
   const goalStatus = useMemo(
     () =>
       evaluateWritingGoalStatus(
@@ -642,12 +659,6 @@ export const App: React.FC = () => {
     },
     [handleRestoreFromTrash],
   );
-
-  const readinessReport = useMemo(() => {
-    const caps = getTemplateCapabilities(effectiveProject);
-    const lint = runDocumentLinter(effectiveProject, caps);
-    return buildReadinessReport(effectiveProject, caps, lint);
-  }, [effectiveProject]);
 
   const handleNavigateToChecklistTarget = useCallback(
     (target: ChecklistNavigationTarget) => {
@@ -960,6 +971,7 @@ export const App: React.FC = () => {
                 onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
                 onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
                 onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+                lintReport={debouncedLintReport}
                 readinessReport={readinessReport}
                 onOpenAbntGuide={() => {
                   setWelcomeInitialTab('abnt');

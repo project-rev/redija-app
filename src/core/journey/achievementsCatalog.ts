@@ -174,6 +174,7 @@ export function computeProjectMetrics(
   project: DocumentProject,
   accountState: AccountJourneyState,
   referenceDate: Date | string = new Date(),
+  precomputedLintWarningsCount?: number,
 ): ProjectMetricsSnapshot {
   const totalWords = countProjectWords(project);
   const totalReferences = project.references.length;
@@ -188,9 +189,14 @@ export function computeProjectMetrics(
   const populatedMainSectionsCount = countPopulatedMainSections(project.blocks);
   const abstractWords = countWords(project.metadata.abstract || '');
 
-  const capabilities = getTemplateCapabilities(project);
-  const lintReport = runDocumentLinter(project, capabilities);
-  const abntWarningsCount = lintReport.warnings.length;
+  let abntWarningsCount: number;
+  if (typeof precomputedLintWarningsCount === 'number') {
+    abntWarningsCount = precomputedLintWarningsCount;
+  } else {
+    const capabilities = getTemplateCapabilities(project);
+    const lintReport = runDocumentLinter(project, capabilities);
+    abntWarningsCount = lintReport.warnings.length;
+  }
 
   const pdfExportsCount = project.journey?.pdfExports?.length ?? 0;
   const streak = computeStreakStats(accountState, referenceDate);
@@ -520,6 +526,8 @@ export interface EvaluateAchievementsOptions {
   nowIso?: string;
   referenceDate?: Date | string;
   enabledFeatures?: ReadonlySet<JourneyFeatureFlag>;
+  /** Quantidade de avisos já calculada pelo linter ativo, evitando reexecutar `runDocumentLinter`. */
+  lintWarningsCount?: number;
 }
 
 /**
@@ -537,6 +545,7 @@ export function evaluateAchievements(
     project,
     accountState,
     options.referenceDate ?? new Date(nowIso),
+    options.lintWarningsCount,
   );
 
   const baseProjectJourney = ensureProjectJourneyData(project, { nowIso });
