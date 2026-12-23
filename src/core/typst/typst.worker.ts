@@ -134,16 +134,23 @@ const workerAccessModel = createTypstMemoryAccessModel();
 const workerPackageRegistry = new WorkerPackageRegistry(workerAccessModel);
 const binaryAssetCache = new Map<string, Uint8Array>();
 const compileQueue = createSerializedCompileQueue();
-let lastCompiledVectorArtifact: { artifactId: number; bytes: Uint8Array } | null = null;
+const MAX_RETAINED_VECTOR_ARTIFACTS = 4;
+const compiledVectorArtifacts = new Map<number, Uint8Array>();
+
+function storeCompiledVectorArtifact(artifactId: number, bytes: Uint8Array): void {
+  if (compiledVectorArtifacts.has(artifactId)) {
+    compiledVectorArtifacts.delete(artifactId);
+  } else if (compiledVectorArtifacts.size >= MAX_RETAINED_VECTOR_ARTIFACTS) {
+    const oldest = compiledVectorArtifacts.keys().next().value;
+    if (oldest !== undefined) compiledVectorArtifacts.delete(oldest);
+  }
+  compiledVectorArtifacts.set(artifactId, bytes);
+}
 
 function resolveVectorArtifact(artifact?: Uint8Array, artifactId?: number): Uint8Array | null {
   if (artifact) return artifact;
-  if (
-    typeof artifactId === 'number' &&
-    lastCompiledVectorArtifact &&
-    lastCompiledVectorArtifact.artifactId === artifactId
-  ) {
-    return lastCompiledVectorArtifact.bytes;
+  if (typeof artifactId === 'number') {
+    return compiledVectorArtifacts.get(artifactId) ?? null;
   }
   return null;
 }
@@ -428,7 +435,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           // Se for compilação vetorial com sucesso, já extrai os metadados de página no próprio worker
           if (type === 'compile-vector' && artifact) {
             if (keepArtifactInWorker) {
-              lastCompiledVectorArtifact = { artifactId: id, bytes: artifact };
+              storeCompiledVectorArtifact(id, artifact);
             }
             try {
               const renderer = await getRenderer();
@@ -518,7 +525,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   }
 
   if (data.type === 'cancel-render') {
-    latestRenderRequestId += 1;
+    latestRenderRequestId = 0;
     return;
   }
 
@@ -562,7 +569,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
             for (const i of indicesToRender) {
               // Se uma solicitação de renderização mais recente chegou ou foi cancelada, interrompe
-              if (latestRenderRequestId > id) {
+              if (latestRenderRequestId !== id) {
                 return;
               }
 
@@ -585,7 +592,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
                     },
                   });
 
-                  if (latestRenderRequestId > id) {
+                  if (latestRenderRequestId !== id) {
                     return;
                   }
 
