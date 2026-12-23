@@ -5,7 +5,7 @@ import {
   DocumentProject,
   SidebarConfig,
 } from '@/types/document';
-import { runDocumentLinter } from '@/core/transpiler/linters';
+import { DocumentLintReport, runDocumentLinter } from '@/core/transpiler/linters';
 import { buildReadinessReport, ReadinessReport } from '@/core/transpiler/readiness';
 import {
   ContextualGuideMode,
@@ -50,6 +50,7 @@ interface SidebarProps {
   onOpenAbntGuide?: () => void;
   onOpenGuide?: (mode: ContextualGuideMode) => void;
   onOpenReadinessCheck?: () => void;
+  lintReport?: DocumentLintReport;
   readinessReport?: ReadinessReport;
   onRemoveReference: (id: string) => void;
   onMinimize?: () => void;
@@ -87,6 +88,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAbntGuide,
   onOpenGuide,
   onOpenReadinessCheck,
+  lintReport: externalLintReport,
   readinessReport: externalReadinessReport,
   onRemoveReference,
   onMinimize,
@@ -113,8 +115,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [project, capabilities],
   );
   const lintReport = useMemo(
-    () => runDocumentLinter(project, capabilities),
-    [project, capabilities],
+    () => externalLintReport ?? runDocumentLinter(project, capabilities),
+    [externalLintReport, project, capabilities],
   );
   const readinessReport = useMemo(
     () =>

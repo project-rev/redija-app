@@ -536,6 +536,7 @@ export function buildReadinessReport(
 
   if (
     !lintReport.isPausedAbnt &&
+    lintReport.kind === 'sanity' &&
     effectiveType !== 'em_branco' &&
     effectiveType !== 'poster' &&
     effectiveType !== 'universe_custom' &&

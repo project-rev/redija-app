@@ -79,6 +79,9 @@ export function base64ToUint8(base64: string): Uint8Array {
   return bytes;
 }
 
+const MAX_DATA_URL_HASH_CACHE = 256;
+const dataUrlHashCache = new Map<string, string>();
+
 function hashStringFNV1a(input: string): string {
   let h1 = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
@@ -86,6 +89,21 @@ function hashStringFNV1a(input: string): string {
     h1 = Math.imul(h1, 0x01000193);
   }
   return `${(h1 >>> 0).toString(16)}_${input.length.toString(36)}`;
+}
+
+export function getAssetKeyForDataUrl(dataUrl: string): string {
+  if (isAssetReference(dataUrl)) return dataUrl;
+  const cached = dataUrlHashCache.get(dataUrl);
+  if (cached) return cached;
+  const key = `${ASSET_REF_PREFIX}${hashStringFNV1a(dataUrl)}`;
+  if (dataUrlHashCache.size >= MAX_DATA_URL_HASH_CACHE) {
+    const oldestKey = dataUrlHashCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      dataUrlHashCache.delete(oldestKey);
+    }
+  }
+  dataUrlHashCache.set(dataUrl, key);
+  return key;
 }
 
 function isBinaryDataUrl(val?: string): val is string {
@@ -116,7 +134,7 @@ export function extractProjectBinaryAssets(
 
   const storeAsset = (dataUrl: string): string => {
     if (isAssetReference(dataUrl)) return dataUrl;
-    const key = `${ASSET_REF_PREFIX}${hashStringFNV1a(dataUrl)}`;
+    const key = getAssetKeyForDataUrl(dataUrl);
     assets[key] = dataUrl;
     return key;
   };
@@ -354,14 +372,34 @@ function setConfigJsonIfChanged(
 
 /**
  * Sincroniza um `DocumentProject` para dentro de um `Y.Doc` existente dentro de uma transação atômica.
+ * Quando `prevProject` é fornecido (mesmo `id`), pula subárvores cuja referência em memória não mudou,
+ * evitando serializações `JSON.stringify` e varreduras completas a cada tecla digitada.
  */
 export function syncProjectIntoYDoc(
   ydoc: Y.Doc,
   project: DocumentProject,
   existingAssets: Record<string, string> = {},
   origin: unknown = LOCAL_YJS_ORIGIN,
+  prevProject?: DocumentProject | null,
 ): Record<string, string> {
-  const { strippedProject, assets } = extractProjectBinaryAssets(project, existingAssets);
+  const canDiffAgainstPrev = Boolean(prevProject && prevProject.id === project.id);
+  if (canDiffAgainstPrev && prevProject === project) {
+    return existingAssets;
+  }
+
+  const metadataChanged = !canDiffAgainstPrev || prevProject!.metadata !== project.metadata;
+  const blocksChanged = !canDiffAgainstPrev || prevProject!.blocks !== project.blocks;
+  const formatsChanged = !canDiffAgainstPrev || prevProject!.formats !== project.formats;
+  const referencesChanged = !canDiffAgainstPrev || prevProject!.references !== project.references;
+
+  const { strippedProject, assets } =
+    metadataChanged || blocksChanged || formatsChanged
+      ? extractProjectBinaryAssets(project, existingAssets)
+      : { strippedProject: project, assets: existingAssets };
+
+  if (assets !== existingAssets) {
+    Object.assign(existingAssets, assets);
+  }
 
   ydoc.transact(() => {
     const configMap = ydoc.getMap<unknown>('config');
@@ -392,81 +430,126 @@ export function syncProjectIntoYDoc(
       configMap.set('activeFormat', activeFmt);
     }
 
-    setConfigJsonIfChanged(configMap, 'templateConfigJson', strippedProject.templateConfig);
-    setConfigJsonIfChanged(configMap, 'sidebarConfigJson', strippedProject.sidebarConfig);
-    setConfigJsonIfChanged(configMap, 'journeyJson', strippedProject.journey);
-    setConfigJsonIfChanged(configMap, 'writingGoalsJson', strippedProject.writingGoals);
-    setConfigJsonIfChanged(configMap, 'generatedFromJson', strippedProject.generatedFrom);
-    setConfigJsonIfChanged(configMap, 'formatsJson', strippedProject.formats);
+    if (!canDiffAgainstPrev || prevProject!.templateConfig !== project.templateConfig) {
+      setConfigJsonIfChanged(configMap, 'templateConfigJson', strippedProject.templateConfig);
+    }
+    if (!canDiffAgainstPrev || prevProject!.sidebarConfig !== project.sidebarConfig) {
+      setConfigJsonIfChanged(configMap, 'sidebarConfigJson', strippedProject.sidebarConfig);
+    }
+    if (!canDiffAgainstPrev || prevProject!.journey !== project.journey) {
+      setConfigJsonIfChanged(configMap, 'journeyJson', strippedProject.journey);
+    }
+    if (!canDiffAgainstPrev || prevProject!.writingGoals !== project.writingGoals) {
+      setConfigJsonIfChanged(configMap, 'writingGoalsJson', strippedProject.writingGoals);
+    }
+    if (!canDiffAgainstPrev || prevProject!.generatedFrom !== project.generatedFrom) {
+      setConfigJsonIfChanged(configMap, 'generatedFromJson', strippedProject.generatedFrom);
+    }
+    if (formatsChanged) {
+      setConfigJsonIfChanged(configMap, 'formatsJson', strippedProject.formats);
+    }
 
-    const metaMap = ydoc.getMap<unknown>('meta');
-    for (const [k, v] of Object.entries(strippedProject.metadata)) {
-      const serialized = v === undefined ? null : JSON.stringify(v);
-      if (metaMap.get(k) !== serialized) {
-        metaMap.set(k, serialized);
+    if (metadataChanged) {
+      const metaMap = ydoc.getMap<unknown>('meta');
+      for (const [k, v] of Object.entries(strippedProject.metadata)) {
+        const serialized = v === undefined ? null : JSON.stringify(v);
+        if (metaMap.get(k) !== serialized) {
+          metaMap.set(k, serialized);
+        }
       }
     }
 
     // Blocos e ordem de blocos
-    const blockOrder = ydoc.getArray<string>('blockOrder');
-    const blocksMap = ydoc.getMap<Y.Map<unknown>>('blocks');
-    const nextBlockIds = strippedProject.blocks.map((b) => b.id);
-    const nextBlockIdSet = new Set(nextBlockIds);
+    if (blocksChanged) {
+      const blockOrder = ydoc.getArray<string>('blockOrder');
+      const blocksMap = ydoc.getMap<Y.Map<unknown>>('blocks');
+      const prevBlocks = canDiffAgainstPrev ? prevProject!.blocks : null;
+      const sameLength = Boolean(prevBlocks && prevBlocks.length === project.blocks.length);
+      let sameOrder = sameLength;
 
-    for (const existingId of Array.from(blocksMap.keys())) {
-      if (!nextBlockIdSet.has(existingId)) {
-        blocksMap.delete(existingId);
+      if (!sameLength) {
+        const nextBlockIdSet = new Set(strippedProject.blocks.map((b) => b.id));
+        for (const existingId of Array.from(blocksMap.keys())) {
+          if (!nextBlockIdSet.has(existingId)) {
+            blocksMap.delete(existingId);
+          }
+        }
       }
-    }
 
-    for (const b of strippedProject.blocks) {
-      let bMap = blocksMap.get(b.id);
-      if (!bMap) {
-        bMap = new Y.Map<unknown>();
-        bMap.set('id', b.id);
-        bMap.set('type', b.type);
-        const ytext = new Y.Text();
-        if (b.content) ytext.insert(0, b.content);
-        bMap.set('content', ytext);
-        bMap.set('metaJson', JSON.stringify(b.meta ?? null));
-        bMap.set('updatedAt', b.updatedAt ?? Date.now());
-        blocksMap.set(b.id, bMap);
-      } else {
-        if (bMap.get('type') !== b.type) bMap.set('type', b.type);
-        let ytext = bMap.get('content') as Y.Text | undefined;
-        if (!(ytext instanceof Y.Text)) {
-          ytext = new Y.Text();
+      for (let i = 0; i < strippedProject.blocks.length; i++) {
+        const rawBlock = project.blocks[i];
+        const b = strippedProject.blocks[i];
+        if (sameLength && prevBlocks![i].id !== rawBlock.id) {
+          sameOrder = false;
+        }
+        // Fast-path: bloco exatamente igual por referência e já presente no Y.Doc
+        if (sameLength && prevBlocks![i] === rawBlock && blocksMap.has(b.id)) {
+          continue;
+        }
+
+        let bMap = blocksMap.get(b.id);
+        if (!bMap) {
+          bMap = new Y.Map<unknown>();
+          bMap.set('id', b.id);
+          bMap.set('type', b.type);
+          const ytext = new Y.Text();
+          if (b.content) ytext.insert(0, b.content);
           bMap.set('content', ytext);
-        }
-        applyMinimalDiffToYText(ytext, b.content);
-        const metaJson = JSON.stringify(b.meta ?? null);
-        if (bMap.get('metaJson') !== metaJson) {
-          bMap.set('metaJson', metaJson);
-        }
-        if (b.updatedAt && bMap.get('updatedAt') !== b.updatedAt) {
-          bMap.set('updatedAt', b.updatedAt);
+          bMap.set('metaJson', JSON.stringify(b.meta ?? null));
+          bMap.set('updatedAt', b.updatedAt ?? Date.now());
+          blocksMap.set(b.id, bMap);
+        } else {
+          if (bMap.get('type') !== b.type) bMap.set('type', b.type);
+          let ytext = bMap.get('content') as Y.Text | undefined;
+          if (!(ytext instanceof Y.Text)) {
+            ytext = new Y.Text();
+            bMap.set('content', ytext);
+          }
+          applyMinimalDiffToYText(ytext, b.content);
+          const prevBlockSameSlot = sameLength && prevBlocks![i].id === rawBlock.id ? prevBlocks![i] : null;
+          if (!prevBlockSameSlot || prevBlockSameSlot.meta !== rawBlock.meta) {
+            const metaJson = JSON.stringify(b.meta ?? null);
+            if (bMap.get('metaJson') !== metaJson) {
+              bMap.set('metaJson', metaJson);
+            }
+          }
+          if (b.updatedAt && bMap.get('updatedAt') !== b.updatedAt) {
+            bMap.set('updatedAt', b.updatedAt);
+          }
         }
       }
+
+      if (!sameOrder) {
+        const nextBlockIds = strippedProject.blocks.map((b) => b.id);
+        const nextBlockIdSet = new Set(nextBlockIds);
+        for (const existingId of Array.from(blocksMap.keys())) {
+          if (!nextBlockIdSet.has(existingId)) {
+            blocksMap.delete(existingId);
+          }
+        }
+        syncOrderedIdArray(blockOrder, nextBlockIds);
+      }
     }
-    syncOrderedIdArray(blockOrder, nextBlockIds);
 
     // Referências
-    const refOrder = ydoc.getArray<string>('referenceOrder');
-    const refsMap = ydoc.getMap<string>('references');
-    const nextRefIds = strippedProject.references.map((r) => r.id);
-    const nextRefSet = new Set(nextRefIds);
-    for (const existingRefId of Array.from(refsMap.keys())) {
-      if (!nextRefSet.has(existingRefId)) {
-        refsMap.delete(existingRefId);
+    if (referencesChanged) {
+      const refOrder = ydoc.getArray<string>('referenceOrder');
+      const refsMap = ydoc.getMap<string>('references');
+      const nextRefIds = strippedProject.references.map((r) => r.id);
+      const nextRefSet = new Set(nextRefIds);
+      for (const existingRefId of Array.from(refsMap.keys())) {
+        if (!nextRefSet.has(existingRefId)) {
+          refsMap.delete(existingRefId);
+        }
       }
-    }
-    for (const ref of strippedProject.references) {
-      const refJson = JSON.stringify(ref);
-      if (refsMap.get(ref.id) !== refJson) {
-        refsMap.set(ref.id, refJson);
+      for (const ref of strippedProject.references) {
+        const refJson = JSON.stringify(ref);
+        if (refsMap.get(ref.id) !== refJson) {
+          refsMap.set(ref.id, refJson);
+        }
       }
+      syncOrderedIdArray(refOrder, nextRefIds);
     }
-    syncOrderedIdArray(refOrder, nextRefIds);
   }, origin);
 
   return assets;

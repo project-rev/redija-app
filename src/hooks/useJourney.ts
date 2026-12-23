@@ -37,6 +37,8 @@ interface UseJourneyOptions {
   activeOwner: string;
   isStorageReady: boolean;
   isSessionActive: boolean;
+  /** Quantidade de avisos já computada pelo linter unificado em App.tsx. */
+  lintWarningsCount?: number;
 }
 
 function resolveDisplayProjectTitle(project: DocumentProject): string {
@@ -66,6 +68,7 @@ export function useJourney({
   activeOwner,
   isStorageReady,
   isSessionActive,
+  lintWarningsCount,
 }: UseJourneyOptions) {
   const normOwner = normalizeJourneyOwner(activeOwner);
   const [trackedOwner, setTrackedOwner] = useState(normOwner);
@@ -105,8 +108,8 @@ export function useJourney({
   const streakStats: StreakStats = useMemo(() => computeStreakStats(accountState), [accountState]);
 
   const evaluation = useMemo(
-    () => evaluateAchievements(project, accountState),
-    [project, accountState],
+    () => evaluateAchievements(project, accountState, { lintWarningsCount }),
+    [project, accountState, lintWarningsCount],
   );
 
   const timeline = useMemo(
@@ -175,7 +178,10 @@ export function useJourney({
       accountDirty = true;
     }
 
-    const evalResult = evaluateAchievements(project, workingAccount);
+    const evalResult =
+      accountDirty || workingAccount !== accountState
+        ? evaluateAchievements(project, workingAccount, { lintWarningsCount })
+        : evaluation;
 
     if (evalResult.newlyUnlockedAccountIds.length > 0) {
       workingAccount = {
@@ -212,7 +218,17 @@ export function useJourney({
         });
       }
     }
-  }, [project, normOwner, isSessionActive, isStorageReady, setProject, buildCardFromDefinition]);
+  }, [
+    project,
+    normOwner,
+    isSessionActive,
+    isStorageReady,
+    setProject,
+    buildCardFromDefinition,
+    accountState,
+    evaluation,
+    lintWarningsCount,
+  ]);
 
   const handleToggleGamification = useCallback(
     (enabled: boolean) => {

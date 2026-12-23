@@ -184,16 +184,17 @@ export function classifyBlocksChange(
     for (let i = 0; i < nextBlocks.length; i++) {
       const pb = prevBlocks[i];
       const nb = nextBlocks[i];
+      if (pb === nb) {
+        continue;
+      }
       if (pb.id !== nb.id) {
         hasOrderChanged = true;
         isIdentical = false;
         break;
       }
-      if (
-        pb.type !== nb.type ||
-        pb.content !== nb.content ||
-        JSON.stringify(pb.meta) !== JSON.stringify(nb.meta)
-      ) {
+      const metaChanged =
+        pb.meta !== nb.meta && JSON.stringify(pb.meta) !== JSON.stringify(nb.meta);
+      if (pb.type !== nb.type || pb.content !== nb.content || metaChanged) {
         isIdentical = false;
         modifiedBlock = nb;
       }
@@ -320,27 +321,53 @@ export function useProjectWorkspace({
           writingGoals: updatedGoals,
           ownerEmail: project.ownerEmail || activeOwner,
         };
-        const saved = await saveProject(toSave);
-        const all = await listProjects(activeOwner);
-        setProjects(all);
+        const saved = await saveProject(toSave, true, { skipEmergencySnapshot: true });
+        setProjects((prevList) => {
+          const idx = prevList.findIndex((item) => item.id === saved.id);
+          if (idx === -1) return [saved, ...prevList];
+          if (idx === 0) {
+            const next = prevList.slice();
+            next[0] = saved;
+            return next;
+          }
+          return [saved, ...prevList.filter((item) => item.id !== saved.id)];
+        });
         setSaveStatus('saved');
-        // Mantém updatedAt e histórico diário sincronizados sem disparar novo ciclo de auto-save
-        const goalsChanged =
-          JSON.stringify(saved.writingGoals) !== JSON.stringify(project.writingGoals);
-        if (saved.updatedAt !== project.updatedAt || goalsChanged) {
+
+        // Só atualiza o estado raiz se houve mudança semântica em writingGoals ou ownerEmail;
+        // evita disparar re-render global e 2ª compilação Typst apenas por mudança de `updatedAt`.
+        const prevHistory = project.writingGoals?.dailyHistory ?? [];
+        const nextHistory = saved.writingGoals?.dailyHistory ?? [];
+        const prevLast = prevHistory[prevHistory.length - 1];
+        const nextLast = nextHistory[nextHistory.length - 1];
+        const goalsSemanticallyChanged =
+          prevHistory.length !== nextHistory.length ||
+          prevLast?.date !== nextLast?.date ||
+          prevLast?.totalWords !== nextLast?.totalWords ||
+          prevLast?.netWords !== nextLast?.netWords ||
+          project.writingGoals?.baselineWords !== saved.writingGoals?.baselineWords ||
+          project.writingGoals?.dailyTargetLock?.target !==
+            saved.writingGoals?.dailyTargetLock?.target ||
+          project.writingGoals?.dailyTargetLock?.date !== saved.writingGoals?.dailyTargetLock?.date;
+        const ownerChanged = saved.ownerEmail !== project.ownerEmail;
+
+        if (goalsSemanticallyChanged || ownerChanged) {
           skipNextAutoSaveRef.current = true;
-          setProject((prev) => ({
-            ...prev,
-            updatedAt: saved.updatedAt,
-            ownerEmail: saved.ownerEmail,
-            ...(saved.writingGoals ? { writingGoals: saved.writingGoals } : {}),
-          }));
+          setProject((prev) => {
+            if (prev.id !== saved.id) return prev;
+            return {
+              ...prev,
+              updatedAt: saved.updatedAt,
+              ownerEmail: saved.ownerEmail,
+              ...(saved.writingGoals ? { writingGoals: saved.writingGoals } : {}),
+            };
+          });
         }
       } catch (err) {
         console.error('Erro ao salvar no IndexedDB:', err);
         setSaveStatus('saved');
       }
-    }, 350);
+    }, 900);
 
     return () => clearTimeout(timer);
   }, [project, isStorageReady, projects.length, activeOwner, setProject]);

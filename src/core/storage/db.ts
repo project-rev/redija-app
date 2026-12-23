@@ -256,19 +256,26 @@ export async function getProject(id: string): Promise<DocumentProject | undefine
 
 /**
  * Salva (cria ou atualiza) um projeto no IndexedDB, atualizando o campo `updatedAt`.
- * Também salva um snapshot de emergência prévio no localStorage para blindagem total.
+ * Também salva um snapshot de emergência prévio no localStorage para blindagem total
+ * (pode ser omitido no auto-save contínuo de digitação via `skipEmergencySnapshot`).
  */
 export async function saveProject(
   project: DocumentProject,
   touchTimestamp = true,
+  options?: { skipEmergencySnapshot?: boolean },
 ): Promise<DocumentProject> {
-  saveEmergencySnapshot(project);
+  const useEmergencySnapshot = !options?.skipEmergencySnapshot;
+  if (useEmergencySnapshot) {
+    saveEmergencySnapshot(project);
+  }
   const updated: DocumentProject = {
     ...project,
     updatedAt: touchTimestamp ? new Date().toISOString() : project.updatedAt,
   };
   await db.projects.put(updated);
-  clearEmergencySnapshots(project.id);
+  if (useEmergencySnapshot) {
+    clearEmergencySnapshots(project.id);
+  }
   return updated;
 }
 
