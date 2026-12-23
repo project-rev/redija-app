@@ -2,12 +2,11 @@ import React, { useState, useEffect, useRef, useMemo, useId } from 'react';
 import { DocumentProject } from '@/types/document';
 import {
   generateTypstFiles,
-  extractBinaryAssets,
+  extractBinaryAssetManifest,
   getTemplateFileName,
 } from '@/core/transpiler/typstGenerator';
 import { getTemplateCapabilities } from '@/core/templates/templateCapabilities';
 import { resolveProjectUniverseAssets } from '@/core/universe/universeResolver';
-import { ensurePresentationSlidesPackageReady } from '@/core/typst/projectCompiler';
 import { exportToBibtex, getOrderedReferences } from '@/core/transpiler/abntLinter';
 import {
   compileToVector,
@@ -15,6 +14,7 @@ import {
   renderVectorToCanvases,
   type PageDimension,
 } from '@/core/typst/typstClient';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { FriendlyDiagnostic } from '@/core/typst/diagnostics';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
 import {
@@ -118,9 +118,13 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   const [zoom, setZoom] = useState<number>(100);
   const [nightPaper, setNightPaper] = useState<boolean>(false);
 
-  const artifactRef = useRef<Uint8Array | null>(null);
+  const [artifactId, setArtifactId] = useState<number | null>(null);
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
   const latestCompileId = useRef(0);
+  const universeAssetsCacheRef = useRef<
+    Map<string, { extraFiles?: Record<string, string>; packageArchives?: Record<string, Uint8Array> }>
+  >(new Map());
+  const sentUniverseArchivesRef = useRef<Set<string>>(new Set());
 
   const capabilities = useMemo(() => getTemplateCapabilities(project), [project]);
   const templateFileName = useMemo(
@@ -128,24 +132,32 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     [capabilities.effectiveType],
   );
 
+  // Debounce da geração de código apenas quando a aba "Código Typst" estiver ativa
+  const debouncedProjectForCode = useDebouncedValue(project, 250, `${project.id}:${showCode}`);
+
   // Computa typstFiles e bibtexCode somente quando a aba de código estiver ativa
   const typstFilesForCode = useMemo(() => {
     if (!showCode) return null;
-    return generateTypstFiles(project);
-  }, [showCode, project]);
+    return generateTypstFiles(debouncedProjectForCode);
+  }, [showCode, debouncedProjectForCode]);
 
   const bibtexCode = useMemo(() => {
     if (!showCode) return '';
-    if (project.references.length === 0) {
+    if (debouncedProjectForCode.references.length === 0) {
       return '// Nenhuma referência cadastrada ainda no projeto.';
     }
     const ordered = getOrderedReferences(
-      project.references,
-      project.templateConfig?.referenceOrdering ?? 'alphabetical',
-      project.blocks,
+      debouncedProjectForCode.references,
+      debouncedProjectForCode.templateConfig?.referenceOrdering ?? 'alphabetical',
+      debouncedProjectForCode.blocks,
     );
     return exportToBibtex(ordered);
-  }, [showCode, project.references, project.templateConfig?.referenceOrdering, project.blocks]);
+  }, [
+    showCode,
+    debouncedProjectForCode.references,
+    debouncedProjectForCode.templateConfig?.referenceOrdering,
+    debouncedProjectForCode.blocks,
+  ]);
 
   const getCurrentCode = () => {
     if (codeTab === 'bibtex') return bibtexCode;
@@ -170,30 +182,35 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
       try {
         let extraFiles: Record<string, string> | undefined = undefined;
         let packageArchives: Record<string, Uint8Array> | undefined = undefined;
-        if (capabilities.effectiveType === 'presentation') {
-          await ensurePresentationSlidesPackageReady();
-        }
         if (capabilities.effectiveType === 'universe_custom') {
-          const pkgAssets = await resolveProjectUniverseAssets(
-            project.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4',
-          );
+          const pkgId = project.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
+          let pkgAssets = universeAssetsCacheRef.current.get(pkgId);
+          if (!pkgAssets) {
+            pkgAssets = await resolveProjectUniverseAssets(pkgId);
+            universeAssetsCacheRef.current.set(pkgId, pkgAssets);
+          }
           extraFiles = pkgAssets.extraFiles;
-          packageArchives = pkgAssets.packageArchives;
+          // O Worker já mantém archiveCache em memória após o primeiro envio do pacote
+          if (pkgAssets.packageArchives && !sentUniverseArchivesRef.current.has(pkgId)) {
+            packageArchives = pkgAssets.packageArchives;
+            sentUniverseArchivesRef.current.add(pkgId);
+          }
         }
 
         const files = generateTypstFiles(project, extraFiles);
-        const binaryFiles = extractBinaryAssets(project);
+        const binaryAssetManifest = extractBinaryAssetManifest(project);
         const result = await compileToVector(
           files,
-          binaryFiles,
+          binaryAssetManifest,
           {
             fontFamily: project.templateConfig?.fontFamily ?? 'serif',
             customFontFamily: project.templateConfig?.customFontFamily,
           },
           packageArchives,
+          { keepArtifactInWorker: true },
         );
 
-        if (currentId !== latestCompileId.current) return;
+        if (currentId !== latestCompileId.current || result.superseded) return;
 
         setDiagnostics(result.diagnostics);
         setCompileTimeMs(result.compileTimeMs);
@@ -204,10 +221,10 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
           return;
         }
 
-        if (result.artifact) {
-          artifactRef.current = result.artifact;
-          const pageInfos = result.pages || (await getVectorPagesInfo(result.artifact));
+        if (typeof result.artifactId === 'number') {
+          const pageInfos = result.pages || (await getVectorPagesInfo(result.artifactId));
           if (currentId !== latestCompileId.current) return;
+          setArtifactId(result.artifactId);
           setPages(pageInfos);
           onCompiledPagesChangeRef.current?.(pageInfos.length);
           setIsInitialized(true);
@@ -225,14 +242,13 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     return () => clearTimeout(timer);
   }, [project, capabilities.effectiveType]);
 
-  // Renderiza os canvases sempre que o artefato ou a lista de páginas mudar
+  // Renderiza os canvases sempre que o artefato no Worker ou a lista de páginas mudar
   useEffect(() => {
-    const artifact = artifactRef.current;
-    if (!artifact || pages.length === 0 || showCode) return;
+    if (artifactId === null || pages.length === 0 || showCode) return;
 
     let cancelled = false;
     renderVectorToCanvases(
-      artifact,
+      artifactId,
       (pageIndex) => {
         if (cancelled) return null;
         return canvasRefs.current.get(pageIndex) ?? null;
@@ -247,7 +263,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     return () => {
       cancelled = true;
     };
-  }, [pages, showCode, compileTimeMs]);
+  }, [artifactId, pages, showCode]);
 
   const basePageWidthPx = isFullWidth || isCompact
     ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)

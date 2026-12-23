@@ -7,6 +7,8 @@
 import TypstCompilerWorker from './typst.worker?worker';
 import { filterErrors, type FriendlyDiagnostic, type TypstDiagnostic } from './diagnostics';
 import type { RequestedFontDescriptor } from './fontCatalog';
+import { computeUnsentBinaryAssets } from './workerQueueHelpers';
+import type { BinaryAssetManifestResult } from '@/core/transpiler/typstGenerator';
 
 export interface PageDimension {
   pageOffset: number;
@@ -16,9 +18,11 @@ export interface PageDimension {
 
 export interface VectorCompileOutput {
   artifact?: Uint8Array;
+  artifactId?: number;
   pages?: PageDimension[];
   diagnostics: FriendlyDiagnostic[];
   compileTimeMs: number;
+  superseded?: boolean;
   error?: string;
 }
 
@@ -34,9 +38,11 @@ export const WORKER_TIMEOUT_MS = 60000;
 interface PendingCompileRequest {
   resolve: (res: {
     artifact?: Uint8Array;
+    artifactId?: number;
     pages?: PageDimension[];
     diagnostics: TypstDiagnostic[];
     compileTimeMs: number;
+    superseded?: boolean;
     error?: string;
   }) => void;
   timeoutId?: ReturnType<typeof setTimeout>;
@@ -64,6 +70,7 @@ let requestCounter = 0;
 
 const pendingCompileRequests = new Map<number, PendingCompileRequest>();
 const pendingPagesInfoRequests = new Map<number, PendingPagesInfoRequest>();
+const workerKnownAssetHashes = new Set<string>();
 let activeRenderSession: ActiveRenderSession | null = null;
 
 export function restartWorker(): void {
@@ -75,6 +82,7 @@ export function restartWorker(): void {
     }
     workerInstance = null;
   }
+  workerKnownAssetHashes.clear();
 
   // Notifica e encerra todas as requisições de compilação pendentes
   pendingCompileRequests.forEach((req) => {
@@ -151,9 +159,11 @@ function getWorker(): Worker {
           pendingCompileRequests.delete(data.id);
           pending.resolve({
             artifact: data.artifact,
+            artifactId: data.artifactId,
             pages: data.pages,
             diagnostics: data.diagnostics ?? [],
             compileTimeMs: data.compileTimeMs,
+            superseded: data.superseded,
             error: data.error,
           });
         }
@@ -220,24 +230,49 @@ function getWorker(): Worker {
   return workerInstance;
 }
 
+function isBinaryAssetManifest(
+  input?: Record<string, Uint8Array> | BinaryAssetManifestResult,
+): input is BinaryAssetManifestResult {
+  return Boolean(
+    input &&
+      typeof input === 'object' &&
+      'manifest' in input &&
+      'bytesByHash' in input &&
+      typeof (input as BinaryAssetManifestResult).manifest === 'object',
+  );
+}
+
 /**
  * Compila os arquivos `.typ` para o formato intermediário vetorial (`vector`)
  * inteiramente no Web Worker, já incluindo os metadados das páginas se compilado com sucesso.
+ * Quando recebe `BinaryAssetManifestResult`, envia apenas imagens ainda não cacheadas no Worker
+ * e mantém o artefato vetorial retido no Worker (`artifactId`), evitando ida e volta no `postMessage`.
  */
 export async function compileToVector(
   files: Record<string, string>,
-  binaryFiles?: Record<string, Uint8Array>,
+  binaryInput?: Record<string, Uint8Array> | BinaryAssetManifestResult,
   requestedFont?: RequestedFontDescriptor,
   packageArchives?: Record<string, Uint8Array>,
+  options?: { keepArtifactInWorker?: boolean },
 ): Promise<VectorCompileOutput> {
   const worker = getWorker();
   const id = ++requestCounter;
 
+  const usesManifest = isBinaryAssetManifest(binaryInput);
+  const binaryAssetManifest = usesManifest ? binaryInput.manifest : undefined;
+  const newBinaryAssets = usesManifest
+    ? computeUnsentBinaryAssets(binaryInput.bytesByHash, workerKnownAssetHashes)
+    : undefined;
+  const binaryFiles = usesManifest ? undefined : binaryInput;
+  const keepArtifactInWorker = options?.keepArtifactInWorker ?? usesManifest;
+
   const raw = await new Promise<{
     artifact?: Uint8Array;
+    artifactId?: number;
     pages?: PageDimension[];
     diagnostics: TypstDiagnostic[];
     compileTimeMs: number;
+    superseded?: boolean;
     error?: string;
   }>((resolve) => {
     const timeoutId = setTimeout(() => {
@@ -246,14 +281,26 @@ export async function compileToVector(
     }, WORKER_TIMEOUT_MS);
 
     pendingCompileRequests.set(id, { resolve, timeoutId });
-    worker.postMessage({ id, type: 'compile-vector', files, binaryFiles, requestedFont, packageArchives });
+    worker.postMessage({
+      id,
+      type: 'compile-vector',
+      files,
+      binaryFiles,
+      binaryAssetManifest,
+      newBinaryAssets,
+      keepArtifactInWorker,
+      requestedFont,
+      packageArchives,
+    });
   });
 
   return {
     artifact: raw.artifact,
+    artifactId: raw.artifactId,
     pages: raw.pages,
     diagnostics: filterErrors(raw.diagnostics),
     compileTimeMs: raw.compileTimeMs,
+    superseded: raw.superseded,
     error: raw.error,
   };
 }
@@ -300,7 +347,7 @@ export async function compileToPdf(
  * travar o loop de renderização do React.
  */
 export async function renderVectorToCanvases(
-  artifact: Uint8Array,
+  artifactOrId: Uint8Array | number,
   getCanvasForPage: (
     pageIndex: number,
     pageCount: number,
@@ -332,20 +379,20 @@ export async function renderVectorToCanvases(
       timeoutId,
     };
 
-    worker.postMessage({
-      id,
-      type: 'render-pages',
-      artifact,
-      pixelPerPt,
-      backgroundColor,
-    });
+    const payload =
+      typeof artifactOrId === 'number'
+        ? { id, type: 'render-pages', artifactId: artifactOrId, pixelPerPt, backgroundColor }
+        : { id, type: 'render-pages', artifact: artifactOrId, pixelPerPt, backgroundColor };
+    worker.postMessage(payload);
   });
 }
 
 /**
  * Obtém os metadados de paginação de um artefato vetorial a partir do Web Worker.
  */
-export async function getVectorPagesInfo(artifact: Uint8Array): Promise<PageDimension[]> {
+export async function getVectorPagesInfo(
+  artifactOrId: Uint8Array | number,
+): Promise<PageDimension[]> {
   const worker = getWorker();
   const id = ++requestCounter;
 
@@ -356,7 +403,11 @@ export async function getVectorPagesInfo(artifact: Uint8Array): Promise<PageDime
     }, WORKER_TIMEOUT_MS);
 
     pendingPagesInfoRequests.set(id, { resolve, timeoutId });
-    worker.postMessage({ id, type: 'get-pages-info', artifact });
+    const payload =
+      typeof artifactOrId === 'number'
+        ? { id, type: 'get-pages-info', artifactId: artifactOrId }
+        : { id, type: 'get-pages-info', artifact: artifactOrId };
+    worker.postMessage(payload);
   });
 
   if (raw.error) {

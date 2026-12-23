@@ -40,6 +40,7 @@ import {
   sanitizeCustomFontFamily,
 } from '@/core/typst/fontCatalog';
 import { getBlockImages } from '@/core/storage/imageQuota';
+import { getAssetKeyForDataUrl } from '@/core/collaboration/yjsDocument';
 import abntTemplate from '@/core/templates/abnt.typ?raw';
 import sbcTemplate from '@/core/templates/sbc.typ?raw';
 import ieeeTemplate from '@/core/templates/ieee.typ?raw';
@@ -203,17 +204,78 @@ export function generateTypstFiles(
   const currentTemplateContent = getTemplateRawContent(effectiveType);
   const useTypstCsl = cfg.bibliographyEngine === 'typst_csl' && orderedRefs.length > 0;
 
-  return {
+  const templateFiles: Record<string, string> = {
     [currentTemplateFile]: currentTemplateContent,
-    'abnt.typ': abntTemplate,
-    'sbc.typ': sbcTemplate,
-    'ieee.typ': ieeeTemplate,
-    'poster.typ': posterTemplate,
-    'presentation.typ': presentationTemplate,
+  };
+  // Adaptadores do Typst Universe importam utilitários compartilhados de abnt.typ
+  if (effectiveType === 'universe_custom' && currentTemplateFile !== 'abnt.typ') {
+    templateFiles['abnt.typ'] = abntTemplate;
+  }
+
+  return {
+    ...templateFiles,
     ...(useTypstCsl ? { 'refs.bib': exportToBibtex(orderedRefs) } : {}),
     ...(extraFiles || {}),
     [MAIN_FILE]: generateMain(project, true),
   };
+}
+
+export interface BinaryAssetManifestResult {
+  /** Mapa `virtualPath -> assetHash` leve para envio ao Worker a cada compilação. */
+  manifest: Record<string, string>;
+  /** Binários `Uint8Array` deduplicados por `assetHash` (enviados ao Worker apenas em cache miss). */
+  bytesByHash: Record<string, Uint8Array>;
+}
+
+/**
+ * Extrai o manifesto leve (`virtualPath -> hash`) e o dicionário deduplicado de bytes de imagem,
+ * permitindo que o Web Worker mantenha cache em memória e evite clonar megabytes a cada compilação.
+ */
+export function extractBinaryAssetManifest(project: DocumentProject): BinaryAssetManifestResult {
+  const manifest: Record<string, string> = {};
+  const bytesByHash: Record<string, Uint8Array> = {};
+
+  const register = (virtualPath: string, dataUrl: string, parsed: { ext: string; bytes: Uint8Array }) => {
+    const hash = getAssetKeyForDataUrl(dataUrl);
+    manifest[virtualPath] = hash;
+    if (!bytesByHash[hash]) {
+      bytesByHash[hash] = parsed.bytes;
+    }
+  };
+
+  if (project.metadata.institutionLogoDataUrl) {
+    const parsedLogo = parseDataUrl(project.metadata.institutionLogoDataUrl);
+    if (parsedLogo) {
+      register(
+        `/assets/logo_instituicao.${parsedLogo.ext}`,
+        project.metadata.institutionLogoDataUrl,
+        parsedLogo,
+      );
+    }
+  }
+
+  for (const block of project.blocks) {
+    if (block.type !== 'image') continue;
+    const images = getBlockImages(block);
+    if (images.length === 1) {
+      const parsed = parseDataUrl(images[0].dataUrl);
+      if (parsed) {
+        register(getVirtualImagePath(block.id, parsed.ext), images[0].dataUrl, parsed);
+      }
+    } else if (images.length > 1) {
+      images.forEach((item, idx) => {
+        const parsed = parseDataUrl(item.dataUrl);
+        if (parsed) {
+          register(getVirtualImagePath(block.id, parsed.ext, idx), item.dataUrl, parsed);
+          if (idx === 0) {
+            register(getVirtualImagePath(block.id, parsed.ext), item.dataUrl, parsed);
+          }
+        }
+      });
+    }
+  }
+
+  return { manifest, bytesByHash };
 }
 
 /**
