@@ -255,7 +255,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)
     : Math.max(260, widthPx - 64);
   const scaledWidthPx = Math.round((basePageWidthPx * zoom) / 100);
-  const debouncedScaledWidthPx = useDebouncedValue(scaledWidthPx, 150, String(pages.length > 0));
+  const debouncedScaledWidthPx = useDebouncedValue(scaledWidthPx, 150);
   const devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const renderPixelPerPt = useMemo(
     () => computeAdaptivePixelPerPt(pages[0], debouncedScaledWidthPx, devicePixelRatio),
@@ -263,13 +263,25 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   );
 
   const { mountedIndices, priorityOrder } = useMemo(
-    () => computeVisibleRenderWindow(pages.length, visiblePages, 2),
+    () => computeVisibleRenderWindow(pages.length, visiblePages, 3),
     [pages.length, visiblePages],
   );
 
+  // Cancela rasterização apenas ao desmontar o preview ou alternar para "Código Typst"
+  useEffect(() => {
+    if (showCode) {
+      cancelActiveRender();
+    }
+    return () => {
+      cancelActiveRender();
+    };
+  }, [showCode]);
+
   // Observa quais páginas estão visíveis no container de scroll para virtualizar canvases e VRAM
   useEffect(() => {
-    if (showCode || pages.length === 0 || typeof IntersectionObserver === 'undefined') return;
+    if (showCode || !isInitialized || pages.length === 0 || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
     const root = scrollContainerRef.current;
     if (!root) return;
 
@@ -309,12 +321,12 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     return () => {
       observer.disconnect();
     };
-  }, [pages.length, showCode]);
+  }, [pages.length, showCode, isInitialized]);
 
-  // Renderiza sob demanda apenas as páginas visíveis + overscan que ainda não foram pintadas nesta versão/escala
+  // Renderiza sob demanda apenas as páginas visíveis + overscan que ainda não foram pintadas nesta versão/escala.
+  // Não chama cancelActiveRender() no cleanup de priorityOrder para não abortar a página visível durante o scroll.
   useEffect(() => {
     if (artifactId === null || pages.length === 0 || showCode) {
-      cancelActiveRender();
       return;
     }
 
@@ -346,7 +358,6 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
 
     return () => {
       cancelled = true;
-      cancelActiveRender();
     };
   }, [artifactId, pages.length, showCode, renderPixelPerPt, priorityOrder]);
 
