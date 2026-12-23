@@ -287,7 +287,7 @@ export const App: React.FC = () => {
   const hasPosterVariant = useMemo(() => hasFormatVariant(project, 'poster'), [project]);
   const effectiveProject = useMemo(() => getEffectiveProject(project), [project]);
   const exportProject = useMemo(() => getExportProjectForFormat(project), [project]);
-  const debounceResetKey = `${project.id}:${activeFormat}`;
+  const debounceResetKey = `${project.id}:${activeFormat}:${project.references.length}:${project.journey?.pdfExports?.length ?? 0}`;
   const debouncedProject = useDebouncedValue(project, 400, debounceResetKey);
   const debouncedEffectiveProject = useDebouncedValue(effectiveProject, 400, debounceResetKey);
 
