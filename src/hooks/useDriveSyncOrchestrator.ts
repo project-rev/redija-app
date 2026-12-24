@@ -6,17 +6,29 @@ import {
   collectProjectAssetReferences,
   extractProjectBinaryAssets,
   mergeCollaborativeProjects,
+  parseRedijaPayload,
+  rehydrateProjectBinaryAssets,
 } from '@/core/collaboration/yjsDocument';
 import {
+  blobToDataUrl,
   deleteProject,
   getProject,
+  getProjectAssetBlobs,
   listAllProjectsForOwner,
   listProjects,
   moveProjectToTrash,
   restoreProjectFromTrash,
   saveProject,
+  saveProjectAssetBlobs,
   setProjectDriveTrashSync,
 } from '@/core/storage/db';
+import { createAdaptiveSyncScheduler } from '@/core/storage/driveSyncScheduler';
+import {
+  downloadDriveAssetBlob,
+  ensureDriveAssetsUploaded,
+  resolveDriveAssetMode,
+  type DriveAssetRef,
+} from '@/core/storage/driveAssetsService';
 import {
   planDriveTrashReconciliation,
   readDriveTombstones,
@@ -70,21 +82,18 @@ export function getProjectContentSignature(p: DocumentProject): string {
   });
 }
 
-/** Modelos personalizados da conta ↔ `redija-modelos.json` no Drive (nunca o perfil local). */
 function syncCustomTemplatesInBackground(ownerEmail: string, token: string): void {
   syncCustomTemplatesWithDrive(ownerEmail, token).catch((err) => {
     console.warn('Não foi possível sincronizar os modelos personalizados com o Drive:', err);
   });
 }
 
-/** Jornada e sequência de dias da conta ↔ `redija-jornada.json` no Drive (nunca o perfil local). */
 function syncJourneyInBackground(ownerEmail: string, token: string): void {
   syncJourneyWithDrive(ownerEmail, token).catch((err) => {
     console.warn('Não foi possível sincronizar a jornada com o Drive:', err);
   });
 }
 
-/** Biblioteca de referências da conta ↔ `redija-biblioteca.json` no Drive (RDJ-07.4). */
 function syncReferenceLibraryInBackground(ownerEmail: string, token: string): void {
   syncReferenceLibraryWithDrive(ownerEmail, token).catch((err) => {
     console.warn('Não foi possível sincronizar a biblioteca de referências com o Drive:', err);
@@ -104,6 +113,54 @@ function syncPdfCopyToDriveInBackground(projectToSync: DocumentProject, token: s
     });
 }
 
+/**
+ * Baixa sob demanda os `externalAssets` ausentes no IndexedDB para `projectAssets`
+ * e rehidrata o projeto na memória para uso entre dispositivos.
+ */
+async function hydrateExternalDriveAssets(
+  project: DocumentProject,
+  externalAssets: Record<string, DriveAssetRef> | undefined,
+  token: string,
+): Promise<DocumentProject> {
+  if (!externalAssets || Object.keys(externalAssets).length === 0) {
+    return project;
+  }
+
+  const refs = collectProjectAssetReferences(project);
+  const targetHashes = refs.length > 0 ? refs : Object.keys(externalAssets);
+  const existingBlobs = await getProjectAssetBlobs(targetHashes);
+
+  const fetchedEntries: Array<{ hash: string; blob: Blob; mime: string }> = [];
+  const resolvedDataUrls: Record<string, string> = {};
+
+  for (const hash of targetHashes) {
+    const meta = externalAssets[hash];
+    if (!meta?.driveFileId) continue;
+
+    let blob = existingBlobs[hash];
+    if (!blob) {
+      try {
+        blob = await downloadDriveAssetBlob(token, meta.driveFileId);
+        fetchedEntries.push({ hash, blob, mime: meta.mime });
+      } catch (err) {
+        console.warn(`Falha ao baixar asset externo "${hash}" do Drive:`, err);
+        continue;
+      }
+    }
+    resolvedDataUrls[hash] = await blobToDataUrl(blob, meta.mime);
+  }
+
+  if (fetchedEntries.length > 0) {
+    await saveProjectAssetBlobs(fetchedEntries);
+  }
+
+  if (Object.keys(resolvedDataUrls).length === 0) {
+    return project;
+  }
+
+  return rehydrateProjectBinaryAssets(project, resolvedDataUrls);
+}
+
 interface UseDriveSyncOrchestratorOptions {
   project: DocumentProject;
   setProject: React.Dispatch<React.SetStateAction<DocumentProject>>;
@@ -114,9 +171,7 @@ interface UseDriveSyncOrchestratorOptions {
   user: GoogleUserProfile | null;
   login: (promptConsent?: boolean) => Promise<string | null>;
   getValidAccessToken: (interactive?: boolean) => Promise<string | null>;
-  /** Chamado quando a sincronização move projetos para dentro/fora da lixeira local. */
   onTrashStateChanged?: () => void | Promise<void>;
-  /** Chamado quando o acesso a um ou mais trabalhos compartilhados foi revogado no Drive. */
   onSharedAccessRevoked?: (revokedProjects: Array<{ id: string; name: string }>) => void;
 }
 
@@ -145,12 +200,18 @@ export function useDriveSyncOrchestrator({
   const isListingDriveRef = useRef(false);
   const driveFileIdByProjectIdRef = useRef<Record<string, string>>({});
   const driveHeadRevisionByProjectIdRef = useRef<Record<string, string>>({});
+  const driveExternalAssetsByProjectIdRef = useRef<Record<string, Record<string, DriveAssetRef>>>(
+    {},
+  );
   const lastSyncedSignatureRef = useRef<Record<string, string>>({});
   const lastPdfSyncedSignatureRef = useRef<Record<string, string>>({});
   const pdfSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeProjectRef = useRef(project);
   const onTrashStateChangedRef = useRef(onTrashStateChanged);
   const onSharedAccessRevokedRef = useRef(onSharedAccessRevoked);
+  const performProjectDriveSyncRef = useRef<
+    (target: DocumentProject, options?: { force?: boolean }) => Promise<void>
+  >(async () => {});
 
   useEffect(() => {
     activeProjectRef.current = project;
@@ -164,13 +225,28 @@ export function useDriveSyncOrchestrator({
     onSharedAccessRevokedRef.current = onSharedAccessRevoked;
   }, [onSharedAccessRevoked]);
 
-  // Cancela timer pendente de envio de PDF ao deslogar ou desmontar
+  const schedulerRef = useRef<ReturnType<typeof createAdaptiveSyncScheduler> | null>(null);
+  if (!schedulerRef.current) {
+    schedulerRef.current = createAdaptiveSyncScheduler({
+      onFlush: async () => {
+        await performProjectDriveSyncRef.current(activeProjectRef.current);
+      },
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      schedulerRef.current?.dispose();
+    };
+  }, []);
+
   useEffect(() => {
     if (!isAuthenticated || !user) {
       if (pdfSyncTimerRef.current) {
         clearTimeout(pdfSyncTimerRef.current);
         pdfSyncTimerRef.current = null;
       }
+      schedulerRef.current?.cancel();
     }
     return () => {
       if (pdfSyncTimerRef.current) {
@@ -208,38 +284,26 @@ export function useDriveSyncOrchestrator({
     [getValidAccessToken],
   );
 
-  // Sincronização em segundo plano com o Google Drive (Debounce de 3.5 segundos)
-  useEffect(() => {
-    if (!isStorageReady || !isAuthenticated || !user || projectsCount === 0) {
-      return;
-    }
+  const performProjectDriveSync = useCallback(
+    async (target: DocumentProject, options?: { force?: boolean }) => {
+      if (!isStorageReady || !isAuthenticated || !user || projectsCount === 0) return;
+      if (target.canEdit === false) return;
+      if (!target.isSharedWithMe && target.ownerEmail && target.ownerEmail !== user.email) return;
+      if (isDriveSyncingRef.current) return;
 
-    // Blindagem de segurança: nunca envia para o Google Drive arquivos somente leitura (RDJ-03.11)
-    // ou que pertençam ao Perfil Local de outra conta
-    if (project.canEdit === false) {
-      return;
-    }
-    if (!project.isSharedWithMe && project.ownerEmail && project.ownerEmail !== user.email) {
-      return;
-    }
+      const knownFileId = target.driveFileId || driveFileIdByProjectIdRef.current[target.id];
+      const signature = getProjectContentSignature(target);
 
-    const driveTimer = setTimeout(async () => {
-      if (isDriveSyncingRef.current) {
+      if (
+        !options?.force &&
+        knownFileId &&
+        lastSyncedSignatureRef.current[target.id] === signature
+      ) {
         return;
       }
 
-      const knownFileId = project.driveFileId || driveFileIdByProjectIdRef.current[project.id];
-      const signature = getProjectContentSignature(project);
-
-      if (knownFileId && lastSyncedSignatureRef.current[project.id] === signature) {
-        return;
-      }
-
-      // Projeto que acabou de ir para a lixeira não deve ser reenviado (nem recriado) no Drive.
-      const stored = await getProject(project.id);
-      if (stored?.deletedAt || stored?.canEdit === false) {
-        return;
-      }
+      const stored = await getProject(target.id);
+      if (stored?.deletedAt || stored?.canEdit === false) return;
 
       isDriveSyncingRef.current = true;
       setRawDriveSyncStatus('syncing');
@@ -252,33 +316,52 @@ export function useDriveSyncOrchestrator({
         }
 
         const knownHeadRevisionId =
-          project.driveHeadRevisionId || driveHeadRevisionByProjectIdRef.current[project.id];
+          target.driveHeadRevisionId || driveHeadRevisionByProjectIdRef.current[target.id];
         const projectToSync: DocumentProject = {
-          ...project,
+          ...target,
           driveFileId: knownFileId,
           ...(knownHeadRevisionId ? { driveHeadRevisionId: knownHeadRevisionId } : {}),
-          // Preserva o dono real quando é compartilhado comigo (RDJ-03.9 / RDJ-03.10)
-          ownerEmail: project.isSharedWithMe ? project.ownerEmail || user.email : user.email,
+          ownerEmail: target.isSharedWithMe ? target.ownerEmail || user.email : user.email,
         };
+
+        const assetMode = resolveDriveAssetMode(projectToSync);
+        let serializeOptions: {
+          assetMode: 'inline' | 'externalized';
+          externalAssets?: Record<string, DriveAssetRef>;
+        } = { assetMode: 'inline' };
+
+        if (assetMode === 'externalized' && !token.startsWith('mock_dev_token')) {
+          const refs = collectProjectAssetReferences(projectToSync);
+          if (refs.length > 0) {
+            const blobsByHash = await getProjectAssetBlobs(refs);
+            const existingRefs = driveExternalAssetsByProjectIdRef.current[target.id] ?? {};
+            const uploadedRefs = await ensureDriveAssetsUploaded(token, blobsByHash, existingRefs);
+            driveExternalAssetsByProjectIdRef.current[target.id] = uploadedRefs;
+            serializeOptions = {
+              assetMode: 'externalized',
+              externalAssets: uploadedRefs,
+            };
+          }
+        }
 
         const { fileId, modifiedTime, headRevisionId, mergedProject } = await saveProjectToDrive(
           projectToSync,
           token,
+          serializeOptions,
         );
         const finalProject = mergedProject ?? projectToSync;
         const finalSignature = getProjectContentSignature(finalProject);
-        const fileIdChanged = project.driveFileId !== fileId;
-        driveFileIdByProjectIdRef.current[project.id] = fileId;
+        const fileIdChanged = target.driveFileId !== fileId;
+        driveFileIdByProjectIdRef.current[target.id] = fileId;
         if (headRevisionId) {
-          driveHeadRevisionByProjectIdRef.current[project.id] = headRevisionId;
+          driveHeadRevisionByProjectIdRef.current[target.id] = headRevisionId;
         }
-        lastSyncedSignatureRef.current[project.id] = finalSignature;
+        lastSyncedSignatureRef.current[target.id] = finalSignature;
         setRawDriveSyncStatus('synced');
 
-        // Só dispara re-render do estado raiz quando houve merge remoto real ou vínculo inédito de driveFileId.
         if (mergedProject || fileIdChanged) {
           setProject((prev) => {
-            if (prev.id !== project.id) return prev;
+            if (prev.id !== target.id) return prev;
             return {
               ...(mergedProject ?? prev),
               driveFileId: fileId,
@@ -289,7 +372,7 @@ export function useDriveSyncOrchestrator({
           });
         }
 
-        const currentInDb = await getProject(project.id);
+        const currentInDb = await getProject(target.id);
         if (currentInDb) {
           const nextOwnerEmail = currentInDb.isSharedWithMe
             ? currentInDb.ownerEmail || user.email
@@ -312,7 +395,7 @@ export function useDriveSyncOrchestrator({
         }
 
         if (!finalProject.isSharedWithMe) {
-          schedulePdfCopySyncOnIdle(project.id, finalSignature);
+          schedulePdfCopySyncOnIdle(target.id, finalSignature);
         }
       } catch (err) {
         console.warn('Erro ao sincronizar com Google Drive:', err);
@@ -320,24 +403,68 @@ export function useDriveSyncOrchestrator({
       } finally {
         isDriveSyncingRef.current = false;
       }
-    }, 3500);
+    },
+    [
+      isStorageReady,
+      isAuthenticated,
+      user,
+      projectsCount,
+      getValidAccessToken,
+      setProject,
+      setProjects,
+      schedulePdfCopySyncOnIdle,
+    ],
+  );
 
-    return () => clearTimeout(driveTimer);
-  }, [
-    project,
-    isStorageReady,
-    isAuthenticated,
-    user,
-    projectsCount,
-    getValidAccessToken,
-    setProject,
-    setProjects,
-    schedulePdfCopySyncOnIdle,
-  ]);
+  useEffect(() => {
+    performProjectDriveSyncRef.current = performProjectDriveSync;
+  }, [performProjectDriveSync]);
 
-  /**
-   * Garante que o projeto (ativo ou escolhido na Home) esteja gravado no Google Drive antes de compartilhar.
-   */
+  // Agenda sincronização adaptativa (8s leve / 15s pesado, maxWait 60s) ao alterar o projeto
+  useEffect(() => {
+    if (!isStorageReady || !isAuthenticated || !user || projectsCount === 0) return;
+    if (project.canEdit === false) return;
+    if (!project.isSharedWithMe && project.ownerEmail && project.ownerEmail !== user.email) return;
+
+    const knownFileId = project.driveFileId || driveFileIdByProjectIdRef.current[project.id];
+    const signature = getProjectContentSignature(project);
+    if (knownFileId && lastSyncedSignatureRef.current[project.id] === signature) {
+      return;
+    }
+
+    const payloadBytes = new TextEncoder().encode(signature).byteLength;
+    schedulerRef.current?.markDirty(payloadBytes);
+  }, [project, isStorageReady, isAuthenticated, user, projectsCount]);
+
+  // Flush imediato em visibilitychange (hidden), pagehide e Ctrl+S / Cmd+S
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+
+    const handleVisibilityHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        void schedulerRef.current?.flushNow();
+      }
+    };
+    const handlePageHide = () => {
+      void schedulerRef.current?.flushNow();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void schedulerRef.current?.flushNow();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityHidden);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityHidden);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isAuthenticated, user]);
+
   const handleEnsureProjectSavedToDrive = useCallback(
     async (targetProject: DocumentProject = project): Promise<string | null> => {
       try {
@@ -359,7 +486,31 @@ export function useDriveSyncOrchestrator({
         };
 
         setRawDriveSyncStatus('syncing');
-        const { fileId, modifiedTime } = await saveProjectToDrive(projectToSync, token);
+        const assetMode = resolveDriveAssetMode(projectToSync);
+        let serializeOptions: {
+          assetMode: 'inline' | 'externalized';
+          externalAssets?: Record<string, DriveAssetRef>;
+        } = { assetMode: 'inline' };
+
+        if (assetMode === 'externalized' && !token.startsWith('mock_dev_token')) {
+          const refs = collectProjectAssetReferences(projectToSync);
+          if (refs.length > 0) {
+            const blobsByHash = await getProjectAssetBlobs(refs);
+            const existingRefs = driveExternalAssetsByProjectIdRef.current[hydratedTarget.id] ?? {};
+            const uploadedRefs = await ensureDriveAssetsUploaded(token, blobsByHash, existingRefs);
+            driveExternalAssetsByProjectIdRef.current[hydratedTarget.id] = uploadedRefs;
+            serializeOptions = {
+              assetMode: 'externalized',
+              externalAssets: uploadedRefs,
+            };
+          }
+        }
+
+        const { fileId, modifiedTime } = await saveProjectToDrive(
+          projectToSync,
+          token,
+          serializeOptions,
+        );
         const syncedSignature = getProjectContentSignature(projectToSync);
         driveFileIdByProjectIdRef.current[hydratedTarget.id] = fileId;
         lastSyncedSignatureRef.current[hydratedTarget.id] = syncedSignature;
@@ -394,16 +545,16 @@ export function useDriveSyncOrchestrator({
         syncPdfCopyToDriveInBackground(projectToSync, token);
 
         setRawDriveSyncStatus('synced');
-      return fileId;
-    } catch (err) {
-      console.error('Falha ao garantir salvamento no Drive:', err);
-      return null;
-    }
-  }, [project, user, login, getValidAccessToken, setProject, setProjects]);
+        return fileId;
+      } catch (err) {
+        console.error('Falha ao garantir salvamento no Drive:', err);
+        setRawDriveSyncStatus('error');
+        return null;
+      }
+    },
+    [project, user, login, getValidAccessToken, setProject, setProjects],
+  );
 
-  /**
-   * Sincroniza a lista de projetos trazendo arquivos existentes do Google Drive para o Dexie.
-   */
   const handleSyncFromDrive = useCallback(
     async (interactive = false) => {
       if (!isAuthenticated || !user) return;
@@ -414,7 +565,6 @@ export function useDriveSyncOrchestrator({
         const token = await getValidAccessToken(interactive);
         if (!token) return;
 
-        // Modelos personalizados, biblioteca de referências e dados da jornada seguem em paralelo.
         syncCustomTemplatesInBackground(user.email, token);
         syncReferenceLibraryInBackground(user.email, token);
         syncJourneyInBackground(user.email, token);
@@ -430,7 +580,6 @@ export function useDriveSyncOrchestrator({
         let hasNewOrUpdated = false;
         let hasTrashChanges = false;
 
-        // 1. Exclusões definitivas pendentes / arquivos compartilhados escondidos pelo usuário
         const tombstones = readDriveTombstones(user.email);
         for (const [fileId, tomb] of Object.entries(tombstones)) {
           const isStillOnDrive =
@@ -450,7 +599,6 @@ export function useDriveSyncOrchestrator({
         }
         const tombstonedFileIds = new Set(Object.keys(tombstones));
 
-        // 2. Lixeira local × lixeira do Drive (pendências, exclusões/restaurações de outro dispositivo)
         const localBeforeTrashSync = await listAllProjectsForOwner(user.email);
         const trashPlan = planDriveTrashReconciliation(
           localBeforeTrashSync,
@@ -458,7 +606,6 @@ export function useDriveSyncOrchestrator({
           trashedDriveIds ?? new Set<string>(),
         );
         for (const action of trashPlan.actions) {
-          // Sem a lista da lixeira do Drive só é seguro reenviar exclusões pendentes.
           if (!trashedDriveIds && action.kind !== 'retry-drive-trash') continue;
           const target = action.project;
           switch (action.kind) {
@@ -487,7 +634,6 @@ export function useDriveSyncOrchestrator({
           }
         }
 
-        // 3. Importa/mescla os arquivos ativos do Drive, ignorando tudo que o usuário excluiu
         const allLocal = await listAllProjectsForOwner(user.email);
         const currentProjects = allLocal.filter((p) => !p.deletedAt);
         const trashedLocal = allLocal.filter((p) => Boolean(p.deletedAt));
@@ -506,8 +652,6 @@ export function useDriveSyncOrchestrator({
           }
 
           const normName = summary.name.trim().toLowerCase();
-          // Arquivos com o mesmo `redijaProjectId` são o mesmo projeto (fica o mais recente).
-          // Só arquivos legados, sem esse vínculo, são deduplicados pelo nome.
           const dedupeKey = summary.redijaProjectId
             ? `id:${summary.redijaProjectId}`
             : `name:${normName}`;
@@ -544,7 +688,6 @@ export function useDriveSyncOrchestrator({
                 if (summary.headRevisionId) {
                   remoteLoaded.driveHeadRevisionId = summary.headRevisionId;
                 }
-                // RDJ-03.5: junção idempotente via Yjs CRDT (`Y.applyUpdate`)
                 const hydratedLocal = (await getProject(existsLocally.id)) ?? existsLocally;
                 const { mergedProject } = mergeCollaborativeProjects(hydratedLocal, remoteLoaded);
                 await saveProject(mergedProject, false);
@@ -554,8 +697,6 @@ export function useDriveSyncOrchestrator({
               }
             }
           } else {
-            // Vínculo por nome só para arquivos legados: um arquivo que já pertence a outro
-            // projeto (`redijaProjectId`) nunca é "adotado" por um homônimo local.
             const matchByName = summary.redijaProjectId
               ? undefined
               : currentProjects.find(
@@ -570,10 +711,24 @@ export function useDriveSyncOrchestrator({
               hasNewOrUpdated = true;
             } else {
               try {
-                const loaded = await loadProjectFromDrive(summary.id, token);
+                const res = await fetch(
+                  `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(summary.id)}?alt=media`,
+                  { headers: { Authorization: `Bearer ${token}` } },
+                );
+                if (!res.ok) {
+                  throw new DriveRequestError('Erro ao carregar arquivo do Drive.', res.status);
+                }
+                const rawText =
+                  typeof res.text === 'function'
+                    ? await res.text()
+                    : JSON.stringify(await res.json());
+                const parsed = parseRedijaPayload(rawText, { assignNewId: false });
+                const loaded = parsed.project;
+                loaded.driveFileId = summary.id;
+                loaded.driveSyncedAt = new Date().toISOString();
+
                 const existingRecord = await getProject(loaded.id);
                 if (existingRecord?.deletedAt) {
-                  // Mesmo projeto já está na lixeira local: nunca reimportar.
                   continue;
                 }
                 loaded.ownerEmail = user.email;
@@ -583,8 +738,18 @@ export function useDriveSyncOrchestrator({
                 loaded.canEdit = summary.canEdit ?? true;
                 if (summary.headRevisionId) loaded.driveHeadRevisionId = summary.headRevisionId;
                 if (summary.sharedBy) loaded.sharedBy = summary.sharedBy;
-                await saveProject(loaded, false);
-                driveFileIdByProjectIdRef.current[loaded.id] = summary.id;
+
+                const hydratedLoaded = await hydrateExternalDriveAssets(
+                  loaded,
+                  parsed.externalAssets,
+                  token,
+                );
+                if (parsed.externalAssets) {
+                  driveExternalAssetsByProjectIdRef.current[hydratedLoaded.id] =
+                    parsed.externalAssets;
+                }
+                await saveProject(hydratedLoaded, false);
+                driveFileIdByProjectIdRef.current[hydratedLoaded.id] = summary.id;
                 hasNewOrUpdated = true;
               } catch (err) {
                 console.warn(`Não foi possível carregar projeto ${summary.name}:`, err);
@@ -593,8 +758,6 @@ export function useDriveSyncOrchestrator({
           }
         }
 
-        // Limpa automaticamente do cache local trabalhos compartilhados (`isSharedWithMe: true`)
-        // cujo acesso foi revogado pelo proprietário no Google Drive (confirmado via 403/404).
         const revokedProjects: Array<{ id: string; name: string }> = [];
         for (const localProj of currentProjects) {
           if (!localProj.isSharedWithMe || !localProj.driveFileId) continue;
@@ -643,17 +806,9 @@ export function useDriveSyncOrchestrator({
         setIsSyncingDrive(false);
       }
     },
-    [
-      isAuthenticated,
-      getValidAccessToken,
-      user,
-      setProjects,
-      setProject,
-    ],
+    [isAuthenticated, getValidAccessToken, user, setProjects, setProject],
   );
 
-  // Envia ao Drive os modelos personalizados adicionados, removidos ou restaurados (com debounce).
-  // Só reage ao dono logado: alterações no perfil local nunca saem deste navegador.
   useEffect(() => {
     if (!isAuthenticated || !user || !isStorageReady) return;
     const ownerEmail = user.email;
@@ -672,7 +827,6 @@ export function useDriveSyncOrchestrator({
     return () => {
       unsubscribe();
       if (timer) {
-        // Alteração ainda não enviada: envia já (se ainda houver sessão) em vez de descartar.
         clearTimeout(timer);
         void getValidAccessToken().then((token) => {
           if (token) syncCustomTemplatesInBackground(ownerEmail, token);
@@ -681,7 +835,6 @@ export function useDriveSyncOrchestrator({
     };
   }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
 
-  // Envia ao Drive a sequência diária, conquistas da conta e preferência de gamificação (com debounce).
   useEffect(() => {
     if (!isAuthenticated || !user || !isStorageReady) return;
     const ownerEmail = user.email;
@@ -709,7 +862,6 @@ export function useDriveSyncOrchestrator({
     };
   }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
 
-  // Envia ao Drive as alterações na biblioteca de referências (RDJ-07.4).
   useEffect(() => {
     if (!isAuthenticated || !user || !isStorageReady) return;
     const ownerEmail = user.email;
@@ -736,7 +888,6 @@ export function useDriveSyncOrchestrator({
     };
   }, [isAuthenticated, user, isStorageReady, getValidAccessToken]);
 
-  // Sincroniza projetos do Google Drive automaticamente em segundo plano ao logar
   useEffect(() => {
     if (!isAuthenticated || !isStorageReady) return;
 
@@ -753,7 +904,6 @@ export function useDriveSyncOrchestrator({
     };
   }, [isAuthenticated, isStorageReady, handleSyncFromDrive]);
 
-  // Sincronização inteligente ao voltar para a aba do navegador
   useEffect(() => {
     if (!isAuthenticated) return;
     const handleVisibility = () => {
