@@ -226,17 +226,19 @@ export function useDriveSyncOrchestrator({
   }, [onSharedAccessRevoked]);
 
   const schedulerRef = useRef<ReturnType<typeof createAdaptiveSyncScheduler> | null>(null);
-  if (!schedulerRef.current) {
-    schedulerRef.current = createAdaptiveSyncScheduler({
+
+  useEffect(() => {
+    const scheduler = createAdaptiveSyncScheduler({
       onFlush: async () => {
         await performProjectDriveSyncRef.current(activeProjectRef.current);
       },
     });
-  }
-
-  useEffect(() => {
+    schedulerRef.current = scheduler;
     return () => {
-      schedulerRef.current?.dispose();
+      scheduler.dispose();
+      if (schedulerRef.current === scheduler) {
+        schedulerRef.current = null;
+      }
     };
   }, []);
 
