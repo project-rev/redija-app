@@ -5,6 +5,7 @@ import {
   ensureDriveAssetsUploaded,
   resolveDriveAssetMode,
 } from '../driveAssetsService';
+import type { PublicReadingLink } from '@/types/document';
 
 describe('driveAssetsService (Marco 6B)', () => {
   const originalFetch = globalThis.fetch;
@@ -26,11 +27,10 @@ describe('driveAssetsService (Marco 6B)', () => {
     expect(
       resolveDriveAssetMode({
         publicLink: {
-          slug: 'slug-1',
           viewUrl: 'https://dev.redija.com.br/p/slug-1',
           driveFileId: 'f1',
           createdAt: '2026-01-01T00:00:00.000Z',
-        },
+        } as PublicReadingLink,
       }),
     ).toBe('inline');
   });
