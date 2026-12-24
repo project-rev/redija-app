@@ -68,6 +68,27 @@ function buildTiptapNodesFromText(text: string): Array<Record<string, unknown>> 
   return nodes;
 }
 
+/**
+ * Higieniza defensivamente o HTML estático antes de exibir blocos inativos sem TipTap,
+ * bloqueando scripts, handlers inline (`on*`) e URLs `javascript:`.
+ */
+function sanitizeStaticPreviewHtml(html: string): string {
+  return html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
+    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '')
+    .replace(/href\s*=\s*(?:'javascript:[^']*'|"javascript:[^"]*"|javascript:[^\s>]+)/gi, 'href="#"');
+}
+
+/**
+ * Controla o único slot de montagem imediata (pós-paint) do TipTap no documento aberto.
+ * Garante que o primeiro bloco de texto tenha `.tiptap.ProseMirror` disponível logo após
+ * o primeiro quadro, enquanto os demais blocos (dezenas/centenas em TCCs) permanecem como
+ * HTML estático leve até o clique/foco (Lazy TipTap).
+ */
+const eagerMountedTokens = new Set<symbol>();
+
 interface RichTextInputProps {
   blockId?: string;
   value: string;
@@ -90,7 +111,14 @@ interface RichTextInputProps {
   onSlashCommand?: () => void;
 }
 
-export const RichTextInput: React.FC<RichTextInputProps> = ({
+type PendingOpenAction = 'math' | 'citation' | null;
+
+interface RichTextEditorInstanceProps extends RichTextInputProps {
+  initialOpenAction?: PendingOpenAction;
+  initialClickCoords?: { x: number; y: number } | null;
+}
+
+const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
   blockId,
   value,
   onChange,
@@ -110,20 +138,24 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
   onEnter,
   onBackspaceEmpty,
   onSlashCommand,
+  initialOpenAction = null,
+  initialClickCoords = null,
 }) => {
   const effectiveFormat = resolveCitationFormat({ citationFormat, citationStyle });
   const internalRefIndexMap = useMemo(() => getReferenceIndexMap(references), [references]);
   const refIndexMap = externalRefIndexMap ?? internalRefIndexMap;
 
   const [hasSelection, setHasSelection] = useState(false);
-  const [showCitationPicker, setShowCitationPicker] = useState(false);
+  const [showCitationPicker, setShowCitationPicker] = useState(
+    () => initialOpenAction === 'citation' || openCitationTrigger > 0,
+  );
   const [citationSearch, setCitationSearch] = useState('');
   const [citeModeDraft, setCiteModeDraft] = useState<CitationCallMode>('parenthetical');
   const [citePageDraft, setCitePageDraft] = useState('');
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkUrlDraft, setLinkUrlDraft] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
-  const [showMathInput, setShowMathInput] = useState(false);
+  const [showMathInput, setShowMathInput] = useState(() => initialOpenAction === 'math');
   const [mathDraft, setMathDraft] = useState('');
   const [showAiMenu, setShowAiMenu] = useState(false);
   const [isAiRunning, setIsAiRunning] = useState(false);
@@ -264,7 +296,7 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
         KeyboardShortcuts,
       ],
       ...(collabFragment ? {} : { content: value }),
-      autofocus: autoFocus ? 'end' : false,
+      autofocus: autoFocus && !initialClickCoords ? 'end' : false,
       editorProps: {
         attributes: {
           class: `focus:outline-none min-h-[1.5rem] ${className}`,
@@ -321,6 +353,32 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
     },
     [collabFragment],
   );
+
+  // Posiciona o cursor no ponto exato clicado quando ativado a partir do preview estático
+  const appliedClickCoordsRef = useRef(false);
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !initialClickCoords || appliedClickCoordsRef.current) {
+      return;
+    }
+    appliedClickCoordsRef.current = true;
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return;
+      try {
+        const resolved = editor.view.posAtCoords({
+          left: initialClickCoords.x,
+          top: initialClickCoords.y,
+        });
+        if (resolved && typeof resolved.pos === 'number') {
+          editor.commands.focus(resolved.pos);
+          return;
+        }
+      } catch {
+        // Fallback para foco no fim se a view ainda não estiver medida
+      }
+      editor.commands.focus('end');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor, initialClickCoords]);
 
   // Atualiza permissão de edição dinamicamente quando `readOnly` muda
   useEffect(() => {
@@ -1045,5 +1103,169 @@ export const RichTextInput: React.FC<RichTextInputProps> = ({
         )}
       </div>
     </CitationRenderContext.Provider>
+  );
+};
+
+interface RichTextStaticPreviewProps {
+  value: string;
+  placeholder: string;
+  className: string;
+  readOnly: boolean;
+  onActivate: (
+    coords: { x: number; y: number } | null,
+    openAction?: PendingOpenAction,
+  ) => void;
+}
+
+const RichTextStaticPreview: React.FC<RichTextStaticPreviewProps> = ({
+  value,
+  placeholder,
+  className,
+  readOnly,
+  onActivate,
+}) => {
+  const isEmpty = !value || value === '<p></p>' || !stripHtmlTags(value);
+  const hasHtml = !isEmpty && /<\/?[a-z][\s\S]*>/i.test(value);
+  const safeHtml = useMemo(
+    () => (hasHtml ? sanitizeStaticPreviewHtml(value) : ''),
+    [hasHtml, value],
+  );
+
+  return (
+    <div className="relative w-full group/cite">
+      <div
+        tabIndex={readOnly ? undefined : 0}
+        onMouseDown={(e) => {
+          if (readOnly) return;
+          if ((e.target as HTMLElement).closest('a')) {
+            e.preventDefault();
+          }
+          onActivate({ x: e.clientX, y: e.clientY });
+        }}
+        onFocus={() => {
+          if (readOnly) return;
+          onActivate(null);
+        }}
+        className={`focus:outline-none min-h-[1.5rem] [&_p]:m-0 ${
+          readOnly ? 'cursor-default' : 'cursor-text'
+        } ${className}`}
+      >
+        {isEmpty ? (
+          <p className="m-0 text-slate-400 dark:text-slate-500 select-none pointer-events-none">
+            {placeholder}
+          </p>
+        ) : hasHtml ? (
+          <div dangerouslySetInnerHTML={{ __html: safeHtml }} />
+        ) : (
+          <p className="m-0">{value}</p>
+        )}
+      </div>
+
+      {!readOnly && (
+        <div className="absolute right-0 -top-7 lg:top-0 opacity-0 group-hover/cite:opacity-100 focus-within:opacity-100 flex items-center gap-1 transition-opacity select-none z-20">
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onActivate(null, 'math');
+            }}
+            className="flex items-center px-1.5 py-0.5 rounded-md border border-slate-200 bg-white shadow-xs hover:bg-indigo-50 hover:border-indigo-300 text-xs font-medium text-slate-500 hover:text-indigo-700 transition-colors"
+            title="Inserir expressão matemática inline no texto ($...$)"
+            aria-label="Inserir matemática inline"
+          >
+            <Sigma className="w-3 h-3" />
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onActivate(null, 'citation');
+            }}
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-white shadow-xs hover:bg-brand-50 hover:border-brand-300 text-xs font-medium text-slate-500 hover:text-brand-800 transition-colors"
+            title="Chamar uma referência bibliográfica no final ou meio do texto (ou digite @)"
+          >
+            <Bookmark className="w-3 h-3 text-brand-700" />
+            <span className="hidden sm:inline">+ Referência</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const RichTextInput: React.FC<RichTextInputProps> = (props) => {
+  const {
+    value,
+    readOnly = false,
+    placeholder = 'Escreva aqui. Use "/" para blocos ABNT, "@" para citar ou selecione o texto para formatar.',
+    className = '',
+    autoFocus = false,
+    openCitationTrigger = 0,
+    interimDictationText = '',
+  } = props;
+
+  const mustBeActive =
+    autoFocus || openCitationTrigger > 0 || Boolean(interimDictationText);
+  const [isActivated, setIsActivated] = useState<boolean>(() => mustBeActive);
+  const [focusOnActivate, setFocusOnActivate] = useState<boolean>(false);
+  const [pendingOpenAction, setPendingOpenAction] = useState<PendingOpenAction>(null);
+  const [pendingClickCoords, setPendingClickCoords] = useState<{ x: number; y: number } | null>(
+    null,
+  );
+
+  if (!isActivated && mustBeActive) {
+    setIsActivated(true);
+  }
+
+  // Reserva um único editor TipTap pós-paint para o primeiro bloco editável do documento,
+  // mantendo todos os demais blocos leves até o clique/foco.
+  const eagerTokenRef = useRef<symbol | null>(null);
+  useEffect(() => {
+    if (readOnly) return;
+    let frameId: number | null = null;
+    if (eagerMountedTokens.size === 0) {
+      const token = Symbol('eager-tiptap');
+      eagerTokenRef.current = token;
+      eagerMountedTokens.add(token);
+      frameId = requestAnimationFrame(() => {
+        setIsActivated(true);
+      });
+    }
+    return () => {
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      if (eagerTokenRef.current) {
+        eagerMountedTokens.delete(eagerTokenRef.current);
+        eagerTokenRef.current = null;
+      }
+    };
+  }, [readOnly]);
+
+  if (!isActivated) {
+    return (
+      <RichTextStaticPreview
+        value={value}
+        placeholder={placeholder}
+        className={className}
+        readOnly={readOnly}
+        onActivate={(coords, openAction = null) => {
+          setPendingClickCoords(coords);
+          setPendingOpenAction(openAction);
+          setFocusOnActivate(openAction === null);
+          setIsActivated(true);
+        }}
+      />
+    );
+  }
+
+  return (
+    <RichTextEditorInstance
+      {...props}
+      autoFocus={autoFocus || focusOnActivate}
+      initialOpenAction={pendingOpenAction}
+      initialClickCoords={pendingClickCoords}
+    />
   );
 };

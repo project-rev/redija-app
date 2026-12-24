@@ -26,6 +26,7 @@ import type {
   TemplateConfig,
   WritingGoals,
 } from '@/types/document';
+import type { DriveAssetRef } from '@/core/storage/driveAssetsService';
 import { normalizeProject } from '@/core/storage/schemaNormalizer';
 
 export const LOCAL_YJS_ORIGIN = 'local-user';
@@ -114,11 +115,22 @@ export function isAssetReference(val?: string): val is string {
   return Boolean(val && val.startsWith(ASSET_REF_PREFIX));
 }
 
+export interface CollectAssetReferencesOptions {
+  /** `'all'` (padrão) varre trabalho + slides + pôster; `'active'` varre apenas o formato ativo. */
+  scope?: 'all' | 'active';
+  /** Formato específico quando `scope === 'active'` (padrão: `project.activeFormat ?? 'work'`). */
+  format?: ProjectFormat;
+}
+
 /**
- * Coleta todas as referências `redija-asset:<hash>` únicas presentes no projeto
- * (brasão institucional, blocos principais e variantes de formato).
+ * Coleta as referências `redija-asset:<hash>` únicas presentes no projeto.
+ * Com `{ scope: 'active' }`, restringe a coleta ao brasão institucional e ao formato ativo,
+ * evitando hidratar imagens de Slides e Pôster quando o usuário abre apenas o Trabalho principal.
  */
-export function collectProjectAssetReferences(project: DocumentProject): string[] {
+export function collectProjectAssetReferences(
+  project: DocumentProject,
+  options?: CollectAssetReferencesOptions,
+): string[] {
   const refs = new Set<string>();
   const addIfRef = (val?: string) => {
     if (isAssetReference(val)) {
@@ -140,6 +152,18 @@ export function collectProjectAssetReferences(project: DocumentProject): string[
       }
     }
   };
+
+  if (options?.scope === 'active' || options?.format) {
+    const targetFormat: ProjectFormat = options.format ?? project.activeFormat ?? 'work';
+    if (targetFormat === 'defense') {
+      scanBlocks(project.formats?.defense?.blocks);
+    } else if (targetFormat === 'poster') {
+      scanBlocks(project.formats?.poster?.blocks);
+    } else {
+      scanBlocks(project.blocks);
+    }
+    return Array.from(refs);
+  }
 
   scanBlocks(project.blocks);
   scanBlocks(project.formats?.defense?.blocks);
@@ -241,7 +265,10 @@ export function extractProjectBinaryAssets(
   };
 }
 
-/** Restaura as imagens Base64 a partir do dicionário `assets` de volta para o `DocumentProject`. */
+/**
+ * Restaura as imagens Base64 a partir do dicionário `assets` de volta para o `DocumentProject`.
+ * Preserva as referências originais em memória de blocos/formatos que não sofreram substituição.
+ */
 export function rehydrateProjectBinaryAssets(
   project: DocumentProject,
   assets: Record<string, string> = {},
@@ -254,64 +281,102 @@ export function rehydrateProjectBinaryAssets(
     return val;
   };
 
+  let projectChanged = false;
   let nextMetadata = project.metadata;
   if (isAssetReference(project.metadata.institutionLogoDataUrl)) {
-    nextMetadata = {
-      ...project.metadata,
-      institutionLogoDataUrl: resolveAsset(project.metadata.institutionLogoDataUrl),
-    };
+    const resolvedLogo = resolveAsset(project.metadata.institutionLogoDataUrl);
+    if (resolvedLogo !== project.metadata.institutionLogoDataUrl) {
+      nextMetadata = {
+        ...project.metadata,
+        institutionLogoDataUrl: resolvedLogo,
+      };
+      projectChanged = true;
+    }
   }
 
-  const hydrateBlocks = (blocks: Block[]): Block[] =>
-    blocks.map((block) => {
+  const hydrateBlocks = (blocks: Block[]): { blocks: Block[]; changed: boolean } => {
+    let anyChanged = false;
+    const mapped = blocks.map((block) => {
       if (!block.meta) return block;
       let changed = false;
       const nextMeta = { ...block.meta };
 
       if (isAssetReference(nextMeta.imageDataUrl)) {
-        nextMeta.imageDataUrl = resolveAsset(nextMeta.imageDataUrl);
-        changed = true;
+        const resolved = resolveAsset(nextMeta.imageDataUrl);
+        if (resolved !== nextMeta.imageDataUrl) {
+          nextMeta.imageDataUrl = resolved;
+          changed = true;
+        }
       }
 
       if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
-        nextMeta.subImages = nextMeta.subImages.map((sub) => {
+        let subChanged = false;
+        const mappedSubs = nextMeta.subImages.map((sub) => {
           if (isAssetReference(sub.dataUrl)) {
-            changed = true;
-            return { ...sub, dataUrl: resolveAsset(sub.dataUrl) ?? sub.dataUrl };
+            const resolved = resolveAsset(sub.dataUrl) ?? sub.dataUrl;
+            if (resolved !== sub.dataUrl) {
+              subChanged = true;
+              return { ...sub, dataUrl: resolved };
+            }
           }
           return sub;
         });
+        if (subChanged) {
+          nextMeta.subImages = mappedSubs;
+          changed = true;
+        }
       }
 
-      return changed ? { ...block, meta: nextMeta } : block;
+      if (changed) {
+        anyChanged = true;
+        return { ...block, meta: nextMeta };
+      }
+      return block;
     });
+    return anyChanged ? { blocks: mapped, changed: true } : { blocks, changed: false };
+  };
 
-  const nextBlocks = hydrateBlocks(project.blocks);
-  const nextFormats: ProjectFormatsMap | undefined = project.formats
-    ? {
+  const hydratedMain = hydrateBlocks(project.blocks);
+  if (hydratedMain.changed) projectChanged = true;
+
+  let nextFormats: ProjectFormatsMap | undefined = project.formats;
+  if (project.formats) {
+    const hydratedDefense = project.formats.defense
+      ? hydrateBlocks(project.formats.defense.blocks)
+      : null;
+    const hydratedPoster = project.formats.poster
+      ? hydrateBlocks(project.formats.poster.blocks)
+      : null;
+
+    if (hydratedDefense?.changed || hydratedPoster?.changed) {
+      projectChanged = true;
+      nextFormats = {
         ...(project.formats.defense
           ? {
-              defense: {
-                ...project.formats.defense,
-                blocks: hydrateBlocks(project.formats.defense.blocks),
-              },
+              defense: hydratedDefense?.changed
+                ? { ...project.formats.defense, blocks: hydratedDefense.blocks }
+                : project.formats.defense,
             }
           : {}),
         ...(project.formats.poster
           ? {
-              poster: {
-                ...project.formats.poster,
-                blocks: hydrateBlocks(project.formats.poster.blocks),
-              },
+              poster: hydratedPoster?.changed
+                ? { ...project.formats.poster, blocks: hydratedPoster.blocks }
+                : project.formats.poster,
             }
           : {}),
-      }
-    : undefined;
+      };
+    }
+  }
+
+  if (!projectChanged) {
+    return project;
+  }
 
   return {
     ...project,
     metadata: nextMetadata,
-    blocks: nextBlocks,
+    blocks: hydratedMain.blocks,
     ...(nextFormats ? { formats: nextFormats } : {}),
   };
 }
@@ -361,7 +426,6 @@ function syncOrderedIdArray(yarr: Y.Array<string>, targetIds: string[]): void {
     return;
   }
 
-  // Remove IDs que não pertencem mais à lista (em ordem reversa para manter índices válidos)
   const targetSet = new Set(targetIds);
   for (let i = current.length - 1; i >= 0; i--) {
     if (!targetSet.has(current[i])) {
@@ -369,7 +433,6 @@ function syncOrderedIdArray(yarr: Y.Array<string>, targetIds: string[]): void {
     }
   }
 
-  // Insere ou reposiciona IDs novos/reordenados na posição relativa correta
   for (let targetIdx = 0; targetIdx < targetIds.length; targetIdx++) {
     const id = targetIds[targetIdx];
     const nowArr = yarr.toArray();
@@ -406,8 +469,6 @@ function setConfigJsonIfChanged(
 
 /**
  * Sincroniza um `DocumentProject` para dentro de um `Y.Doc` existente dentro de uma transação atômica.
- * Quando `prevProject` é fornecido (mesmo `id`), pula subárvores cuja referência em memória não mudou,
- * evitando serializações `JSON.stringify` e varreduras completas a cada tecla digitada.
  */
 export function syncProjectIntoYDoc(
   ydoc: Y.Doc,
@@ -493,7 +554,6 @@ export function syncProjectIntoYDoc(
       }
     }
 
-    // Blocos e ordem de blocos
     if (blocksChanged) {
       const blockOrder = ydoc.getArray<string>('blockOrder');
       const blocksMap = ydoc.getMap<Y.Map<unknown>>('blocks');
@@ -516,7 +576,6 @@ export function syncProjectIntoYDoc(
         if (sameLength && prevBlocks![i].id !== rawBlock.id) {
           sameOrder = false;
         }
-        // Fast-path: bloco exatamente igual por referência e já presente no Y.Doc
         if (sameLength && prevBlocks![i] === rawBlock && blocksMap.has(b.id)) {
           continue;
         }
@@ -565,7 +624,6 @@ export function syncProjectIntoYDoc(
       }
     }
 
-    // Referências
     if (referencesChanged) {
       const refOrder = ydoc.getArray<string>('referenceOrder');
       const refsMap = ydoc.getMap<string>('references');
@@ -589,9 +647,6 @@ export function syncProjectIntoYDoc(
   return assets;
 }
 
-/**
- * Converte um `DocumentProject` em um novo `Y.Doc` colaborativo + dicionário de `assets`.
- */
 export function projectToYDoc(
   project: DocumentProject,
   existingAssets: Record<string, string> = {},
@@ -623,9 +678,6 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
-/**
- * Reconstrói um `DocumentProject` completo e validado a partir de um `Y.Doc` e do mapa de `assets`.
- */
 export function yDocToProject(
   ydoc: Y.Doc,
   assets: Record<string, string> = {},
@@ -652,7 +704,6 @@ export function yDocToProject(
       orderedBlockIds.push(id);
     }
   }
-  // Inclui eventuais blocos presentes em `blocksMap` ainda não referenciados em `blockOrder`
   blocksMap.forEach((_val, id) => {
     if (!seenBlockIds.has(id)) {
       seenBlockIds.add(id);
@@ -770,13 +821,6 @@ export function yDocToProject(
   return rehydrateProjectBinaryAssets(normalized, assets);
 }
 
-/**
- * Junta duas versões de um mesmo projeto usando exclusivamente CRDT (`Y.applyUpdate`).
- * A operação é comutativa, associativa e idempotente (`RDJ-03.5`):
- * - Edições em parágrafos diferentes preservam ambas.
- * - Edições simultâneas no mesmo parágrafo preservam ambas no mesmo bloco sem duplicar.
- * - Bloco apagado num lado continua apagado enquanto bloco novo do outro lado aparece.
- */
 export function mergeCollaborativeProjects(
   localProject: DocumentProject,
   remoteProject: DocumentProject,
@@ -827,11 +871,24 @@ export function mergeCollaborativeProjects(
   }
 }
 
+export interface SerializeRedijaOptions {
+  /**
+   * Quando `'externalized'`, omite `assets` inline do envelope e grava `externalAssets`
+   * (usado pelo sync do Drive em projetos solo). Padrão: `'inline'` (exportação manual,
+   * projetos compartilhados e links públicos).
+   */
+  assetMode?: 'inline' | 'externalized';
+  externalAssets?: Record<string, DriveAssetRef>;
+}
+
 /**
  * Serializa um projeto no formato `.redija` v2 (com `yjsState`, `assets` e `snapshot` legível).
  * Quando a feature flag v2 está desligada, gera o formato legado v1.
  */
-export function serializeRedijaPayload(project: DocumentProject): string {
+export function serializeRedijaPayload(
+  project: DocumentProject,
+  options?: SerializeRedijaOptions,
+): string {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { deletedAt: _del, driveTrashSync: _trash, ...cleanProject } = project;
 
@@ -853,11 +910,17 @@ export function serializeRedijaPayload(project: DocumentProject): string {
       yjsStateBase64: yjsState,
     };
 
-    const payload: RedijaBackupFile = {
+    const isExternalized =
+      options?.assetMode === 'externalized' &&
+      options.externalAssets &&
+      Object.keys(options.externalAssets).length > 0;
+
+    const payload: RedijaBackupFile & { externalAssets?: Record<string, DriveAssetRef> } = {
       version: 2,
       exportedAt: new Date().toISOString(),
       yjsState,
-      assets,
+      assets: isExternalized ? {} : assets,
+      ...(isExternalized ? { externalAssets: options.externalAssets } : {}),
       snapshot,
       project: snapshot,
     };
@@ -868,6 +931,12 @@ export function serializeRedijaPayload(project: DocumentProject): string {
   }
 }
 
+export interface ParsedRedijaPayload {
+  project: DocumentProject;
+  assets: Record<string, string>;
+  externalAssets?: Record<string, DriveAssetRef>;
+}
+
 /**
  * Lê e converte um arquivo `.redija` (v1 ou v2) em `DocumentProject` colaborativo pronto para uso.
  * Em caso de falha estrutural, lança `CollabConversionError` mantendo o JSON original intacto para backup.
@@ -875,7 +944,7 @@ export function serializeRedijaPayload(project: DocumentProject): string {
 export function parseRedijaPayload(
   jsonString: string,
   options: { assignNewId?: boolean } = {},
-): { project: DocumentProject; assets: Record<string, string> } {
+): ParsedRedijaPayload {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonString);
@@ -895,8 +964,11 @@ export function parseRedijaPayload(
     obj.assets && typeof obj.assets === 'object'
       ? (obj.assets as Record<string, string>)
       : {};
+  const externalAssets =
+    obj.externalAssets && typeof obj.externalAssets === 'object'
+      ? (obj.externalAssets as Record<string, DriveAssetRef>)
+      : undefined;
 
-  // Formato .redija v2 com estado binário Yjs (dentro do teto saudável de memória)
   if (
     obj.version === 2 &&
     typeof obj.yjsState === 'string' &&
@@ -932,7 +1004,11 @@ export function parseRedijaPayload(
           rebuilt.ydoc.destroy();
         }
       }
-      return { project: restored, assets: rawAssets };
+      return {
+        project: restored,
+        assets: rawAssets,
+        ...(externalAssets ? { externalAssets } : {}),
+      };
     } catch {
       throw new CollabConversionError(
         'Não foi possível converter o estado colaborativo deste arquivo .redija. Seus dados originais foram preservados.',
@@ -943,7 +1019,6 @@ export function parseRedijaPayload(
     }
   }
 
-  // Formato legado .redija v1 (ou fallback de v2 com yjsState acima do teto): converte transparentemente
   const candidate =
     'project' in obj && obj.project && typeof obj.project === 'object'
       ? (obj.project as Record<string, unknown>)
@@ -980,13 +1055,21 @@ export function parseRedijaPayload(
   }
 
   if (!isCollabV2Enabled()) {
-    return { project: normalized, assets: rawAssets };
+    return {
+      project: normalized,
+      assets: rawAssets,
+      ...(externalAssets ? { externalAssets } : {}),
+    };
   }
 
   const { ydoc, assets } = projectToYDoc(normalized, rawAssets);
   try {
     const converted = yDocToProject(ydoc, assets, normalized);
-    return { project: converted, assets };
+    return {
+      project: converted,
+      assets,
+      ...(externalAssets ? { externalAssets } : {}),
+    };
   } finally {
     ydoc.destroy();
   }

@@ -62,8 +62,12 @@ import {
   deleteProject,
   setActiveProjectId,
   serializeBackup,
+  resolveProjectAssetDataUrls,
 } from '@/core/storage/db';
-import { collectProjectAssetReferences } from '@/core/collaboration/yjsDocument';
+import {
+  collectProjectAssetReferences,
+  rehydrateProjectBinaryAssets,
+} from '@/core/collaboration/yjsDocument';
 import { resolveRestoredProjectName } from '@/core/storage/driveTrash';
 import { pushTrashStateToDrive, purgeProjectFromDrive } from '@/core/storage/driveTrashSync';
 import { revokeProjectReadingLink } from '@/core/storage/publicReadingLink';
@@ -166,7 +170,9 @@ export function generateUniqueCopyName(
 }
 
 export type BlocksChangeClassification =
-  { kind: 'none' } | { kind: 'structural' } | { kind: 'content'; modifiedBlock: Block | null };
+  | { kind: 'none' }
+  | { kind: 'structural' }
+  | { kind: 'content'; modifiedBlock: Block | null };
 
 export function classifyBlocksChange(
   prevBlocks: Block[],
@@ -256,7 +262,7 @@ export function useProjectWorkspace({
   /** Importação em andamento (exibida pelo ImportProgressModal); `null` quando não há nenhuma. */
   const [importState, setImportState] = useState<ImportState | null>(null);
   const importControllerRef = useRef<AbortController | null>(null);
-  const retryImportRef = useRef<(file: File) => void>(() => { });
+  const retryImportRef = useRef<(file: File) => void>(() => {});
 
   const resetWorkspaceState = useCallback(() => {
     skipNextAutoSaveRef.current = true;
@@ -595,25 +601,44 @@ export function useProjectWorkspace({
     [setProject, recordHistorySnapshot],
   );
 
-  const selectProjectRequestIdRef = useRef(0);
+  const hydrationRequestIdRef = useRef(0);
+
+  /**
+   * Hidrata em segundo plano apenas os ponteiros `redija-asset:<hash>` do formato ativo,
+   * preservando eventuais edições feitas pelo usuário enquanto o IndexedDB responde.
+   */
+  const hydrateFormatAssetsInBackground = useCallback(
+    (targetProject: DocumentProject, format: ProjectFormat) => {
+      const refs = collectProjectAssetReferences(targetProject, { scope: 'active', format });
+      if (refs.length === 0) return;
+
+      const projectId = targetProject.id;
+      const requestId = ++hydrationRequestIdRef.current;
+      void resolveProjectAssetDataUrls(refs).then((resolvedAssets) => {
+        if (hydrationRequestIdRef.current !== requestId) return;
+        if (Object.keys(resolvedAssets).length === 0) return;
+        setProject((prev) => {
+          if (prev.id !== projectId) return prev;
+          const hydrated = rehydrateProjectBinaryAssets(prev, resolvedAssets);
+          if (hydrated === prev) return prev;
+          skipNextAutoSaveRef.current = true;
+          return hydrated;
+        });
+      });
+    },
+    [setProject],
+  );
 
   const handleSelectProject = useCallback(
     (selected: DocumentProject) => {
-      const requestId = ++selectProjectRequestIdRef.current;
       skipNextAutoSaveRef.current = true;
       clearHistory();
       setActiveProjectId(selected.id, activeOwner);
-      if (collectProjectAssetReferences(selected).length > 0) {
-        void getProject(selected.id).then((hydrated) => {
-          if (selectProjectRequestIdRef.current !== requestId) return;
-          skipNextAutoSaveRef.current = true;
-          setProject(hydrated ?? selected);
-        });
-        return;
-      }
+      // Abertura instantânea: libera o editor imediatamente sem bloquear na hidratação de imagens
       setProject(selected);
+      hydrateFormatAssetsInBackground(selected, getActiveFormat(selected));
     },
-    [clearHistory, setProject, activeOwner],
+    [clearHistory, setProject, activeOwner, hydrateFormatAssetsInBackground],
   );
 
   const handleCreateProject = useCallback(
@@ -769,6 +794,8 @@ export function useProjectWorkspace({
 
   const handleSwitchFormat = useCallback(
     (format: ProjectFormat) => {
+      if (!supportsUnifiedFormats(project)) return;
+      if (getActiveFormat(project) === format) return;
       setProject((prev) => {
         if (!supportsUnifiedFormats(prev)) return prev;
         if (getActiveFormat(prev) === format) return prev;
@@ -777,8 +804,9 @@ export function useProjectWorkspace({
           activeFormat: format,
         };
       });
+      hydrateFormatAssetsInBackground(project, format);
     },
-    [setProject],
+    [project, setProject, hydrateFormatAssetsInBackground],
   );
 
   const handleEnsureFormatVariant = useCallback(
@@ -824,9 +852,10 @@ export function useProjectWorkspace({
       skipNextAutoSaveRef.current = true;
       setProject(updated);
       setActiveProjectId(updated.id, activeOwner);
+      hydrateFormatAssetsInBackground(updated, format);
       return updated;
     },
-    [project, activeOwner, recordHistorySnapshot, setProject],
+    [project, activeOwner, recordHistorySnapshot, setProject, hydrateFormatAssetsInBackground],
   );
 
   const handleGenerateDefenseSlides = useCallback(

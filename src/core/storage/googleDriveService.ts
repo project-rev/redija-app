@@ -7,19 +7,19 @@ import {
   mergeCollaborativeProjects,
   parseRedijaPayload,
   serializeRedijaPayload,
+  type SerializeRedijaOptions,
 } from '@/core/collaboration/yjsDocument';
 
 const REDIJA_MIME_TYPE = 'application/json';
 
 export interface DriveProjectSummary {
-  id: string; // Google Drive fileId
+  id: string;
   name: string;
   modifiedTime: string;
   headRevisionId?: string;
   isSharedWithMe: boolean;
   ownedByMe?: boolean;
   canEdit?: boolean;
-  /** ID do projeto RedijaApp gravado em `appProperties` (ausente em arquivos legados). */
   redijaProjectId?: string;
   sharedBy?: {
     name?: string;
@@ -51,10 +51,6 @@ export function buildSharedOpenUrl(fileId: string): string {
   return `${origin}/abrir?file=${encodeURIComponent(fileId)}`;
 }
 
-/**
- * Erro de chamada à API do Drive que preserva o status HTTP e o motivo informado pelo Google
- * (ex.: 403 + `insufficientFilePermissions` vs. 403 + `userRateLimitExceeded`).
- */
 export class DriveRequestError extends Error {
   readonly status: number;
   readonly reason?: string;
@@ -67,7 +63,6 @@ export class DriveRequestError extends Error {
     this.reason = apiError?.errors?.[0]?.reason;
   }
 
-  /** O usuário não tem permissão para alterar o arquivo (ex.: compartilhado por outra pessoa). */
   get isPermissionDenied(): boolean {
     return (
       this.status === 403 &&
@@ -77,7 +72,7 @@ export class DriveRequestError extends Error {
 }
 
 export interface Collaborator {
-  id: string; // Permission ID do Google
+  id: string;
   displayName: string;
   emailAddress: string;
   role: 'owner' | 'writer' | 'reader';
@@ -97,10 +92,6 @@ interface GoogleDriveApiFile {
   appProperties?: Record<string, string>;
 }
 
-/**
- * Consulta metadados, revisão atual (`headRevisionId`), propriedade (`ownedByMe`)
- * e permissão efetiva (`capabilities.canEdit`) de um arquivo no Google Drive.
- */
 export async function getDriveFileAccessInfo(
   fileId: string,
   accessToken: string,
@@ -170,11 +161,6 @@ interface GoogleDrivePermissionApi {
   photoLink?: string;
 }
 
-/**
- * Busca no Google Drive se já existe um arquivo .redija correspondente a este projeto.
- * Prioriza a busca pela propriedade appProperties (redijaProjectId) e, em seguida,
- * pelo nome exato do arquivo (.redija), evitando a criação de arquivos duplicados.
- */
 export async function findDriveFileForProject(
   project: DocumentProject,
   accessToken: string,
@@ -186,7 +172,6 @@ export async function findDriveFileForProject(
   const cleanName = project.name.replace(/\.redija$/i, '').trim() || 'Sem Titulo';
   const fileName = `${cleanName}.redija`;
 
-  // 1. Tenta buscar por appProperties (vínculo unívoco pelo ID do projeto)
   try {
     const propQuery = encodeURIComponent(
       `appProperties has { key='redijaProjectId' and value='${project.id}' } and trashed = false`,
@@ -210,9 +195,6 @@ export async function findDriveFileForProject(
     console.warn('Erro ao consultar Drive por appProperties:', err);
   }
 
-  // 2. Se não encontrou por appProperties, busca pelo nome exato do arquivo.
-  // Só reaproveita arquivos legados (sem `redijaProjectId`): um arquivo homônimo que já pertence
-  // a OUTRO projeto nunca pode ser sobrescrito só porque os nomes coincidem.
   try {
     const safeName = fileName.replace(/'/g, "\\'");
     const nameQuery = encodeURIComponent(`name = '${safeName}' and trashed = false`);
@@ -242,10 +224,6 @@ export async function findDriveFileForProject(
   return null;
 }
 
-/**
- * Garante que a pasta principal "RedijaApp" exista no Google Drive do usuário.
- * Retorna o ID da pasta raiz "RedijaApp".
- */
 export async function getOrCreateRedijaAppRootFolder(accessToken: string): Promise<string | null> {
   if (accessToken.startsWith('mock_dev_token')) {
     return 'mock_root_folder_redija';
@@ -266,7 +244,6 @@ export async function getOrCreateRedijaAppRootFolder(accessToken: string): Promi
       }
     }
 
-    // Se não encontrou, cria a pasta "RedijaApp" na raiz
     const createRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
       method: 'POST',
       headers: {
@@ -290,11 +267,6 @@ export async function getOrCreateRedijaAppRootFolder(accessToken: string): Promi
   return null;
 }
 
-/**
- * Garante que exista uma subpasta dedicada para o projeto dentro de "RedijaApp".
- * Ex: "RedijaApp / Meu TCC /"
- * Retorna o ID da pasta do projeto.
- */
 export async function getOrCreateProjectFolder(
   project: DocumentProject,
   accessToken: string,
@@ -307,7 +279,6 @@ export async function getOrCreateProjectFolder(
   const cleanName = project.name.replace(/\.redija$/i, '').trim() || 'Sem Titulo';
 
   try {
-    // 1. Busca se já existe uma pasta vinculada a este projeto por appProperties
     const propQuery = encodeURIComponent(
       `appProperties has { key='redijaProjectId' and value='${project.id}' } and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
     );
@@ -327,7 +298,6 @@ export async function getOrCreateProjectFolder(
       }
     }
 
-    // Se não encontrou por appProperties, busca dentro da pasta RedijaApp pelo nome do projeto
     if (!existingFolderId && rootFolderId) {
       const safeName = cleanName.replace(/'/g, "\\'");
       const nameQuery = encodeURIComponent(
@@ -347,7 +317,6 @@ export async function getOrCreateProjectFolder(
     }
 
     if (existingFolderId) {
-      // Se o projeto foi renomeado, atualiza o nome da pasta também
       if (existingFolderName !== cleanName) {
         await fetch(`https://www.googleapis.com/drive/v3/files/${existingFolderId}`, {
           method: 'PATCH',
@@ -367,7 +336,6 @@ export async function getOrCreateProjectFolder(
       return existingFolderId;
     }
 
-    // 2. Se a pasta não existe, cria a pasta do projeto dentro de RedijaApp
     const metadata: Record<string, unknown> = {
       name: cleanName,
       mimeType: 'application/vnd.google-apps.folder',
@@ -401,14 +369,10 @@ export async function getOrCreateProjectFolder(
   return rootFolderId;
 }
 
-/**
- * Cria ou atualiza o arquivo `.redija` no Google Drive dentro da pasta estruturada do projeto.
- * Se o projeto já tem `driveFileId` ou já possui um arquivo com o mesmo ID/nome no Drive,
- * executa PATCH no mesmo arquivo. Caso contrário, executa POST (multipart).
- */
 export async function saveProjectToDrive(
   project: DocumentProject,
   accessToken: string,
+  serializeOptions?: SerializeRedijaOptions,
 ): Promise<{
   fileId: string;
   modifiedTime: string;
@@ -423,7 +387,6 @@ export async function saveProjectToDrive(
     );
   }
 
-  // Simulação para testes de desenvolvimento local sem credencial configurada
   if (accessToken.startsWith('mock_dev_token')) {
     await new Promise((r) => setTimeout(r, 400));
     return {
@@ -440,8 +403,6 @@ export async function saveProjectToDrive(
   let effectiveProject = project;
   let mergedProject: DocumentProject | undefined;
 
-  // Se o projeto local não possui driveFileId registrado, verifica antes no Drive
-  // se já existe um arquivo com esse nome ou ID para reaproveitá-lo e não gerar duplicata
   if (!targetFileId && !project.isSharedWithMe) {
     const existing = await findDriveFileForProject(project, accessToken);
     if (existing) {
@@ -449,9 +410,7 @@ export async function saveProjectToDrive(
     }
   }
 
-  // CENÁRIO A: ATUALIZAR ARQUIVO EXISTENTE NO DRIVE
   if (targetFileId) {
-    // 1. Consulta revisão e propriedade atuais no Drive (RDJ-03.5 / RDJ-03.10 / RDJ-03.11)
     let remoteInfo: DriveFileAccessInfo | null = null;
     try {
       remoteInfo = await getDriveFileAccessInfo(targetFileId, accessToken);
@@ -473,7 +432,6 @@ export async function saveProjectToDrive(
         );
       }
 
-      // Se a revisão no Drive mudou desde a última sincronização, baixa e junta via Yjs CRDT antes de gravar
       if (
         remoteInfo.headRevisionId &&
         project.driveHeadRevisionId &&
@@ -491,12 +449,10 @@ export async function saveProjectToDrive(
     }
 
     if (targetFileId) {
-      const fileContent = serializeRedijaPayload(effectiveProject);
+      const fileContent = serializeRedijaPayload(effectiveProject, serializeOptions);
       const isOwnedByMe =
         remoteInfo !== null ? remoteInfo.ownedByMe : !effectiveProject.isSharedWithMe;
 
-      // RDJ-03.10: Só move pasta (`addParents`) e altera metadados quando `ownedByMe === true`.
-      // Em arquivos compartilhados de outra pessoa, grava o conteúdo diretamente sem alterar a pasta do dono!
       if (isOwnedByMe) {
         const projectFolderId = await getOrCreateProjectFolder(effectiveProject, accessToken);
         const patchUrl = projectFolderId
@@ -567,8 +523,7 @@ export async function saveProjectToDrive(
     }
   }
 
-  // CENÁRIO B: CRIAR NOVO ARQUIVO NO DRIVE (Multipart com appProperties e pasta pai)
-  const fileContent = serializeRedijaPayload(effectiveProject);
+  const fileContent = serializeRedijaPayload(effectiveProject, serializeOptions);
   const projectFolderId = await getOrCreateProjectFolder(effectiveProject, accessToken);
   const metadata: Record<string, unknown> = {
     name: fileName,
@@ -613,23 +568,15 @@ export async function saveProjectToDrive(
   };
 }
 
-/**
- * Salva ou atualiza a cópia em PDF do projeto no Google Drive como backup legível.
- * O RedijaApp não depende desse arquivo para funcionar (usa o .redija para edição),
- * mas ele permite que o usuário e seus orientadores visualizem, imprimam e compartilhem
- * o documento diagramado nativamente dentro do Google Drive (inclusive no celular).
- */
 export async function saveProjectPdfToDrive(
   project: DocumentProject,
   pdfBytes: Uint8Array,
   accessToken: string,
 ): Promise<{ fileId: string; modifiedTime: string } | null> {
-  // RDJ-03.10 Cenário 3 / RDJ-03.11: Nunca cria pasta nem move PDF quando o trabalho pertence a outra pessoa ou é somente leitura
   if (project.canEdit === false || project.isSharedWithMe) {
     return null;
   }
 
-  // Simulação para testes de desenvolvimento local
   if (accessToken.startsWith('mock_dev_token')) {
     return {
       fileId: `mock_pdf_${Date.now()}`,
@@ -640,7 +587,6 @@ export async function saveProjectPdfToDrive(
   const cleanName = project.name.replace(/\.redija$/i, '').trim() || 'Sem Titulo';
   const fileName = `${cleanName}.pdf`;
 
-  // 1. Procura se já existe um PDF deste projeto no Drive
   let existingFileId: string | null = null;
   try {
     const propQuery = encodeURIComponent(
@@ -660,7 +606,6 @@ export async function saveProjectPdfToDrive(
     console.warn('Erro ao buscar PDF por appProperties no Drive:', err);
   }
 
-  // Se não encontrou por appProperties, busca pelo nome exato do arquivo .pdf
   if (!existingFileId) {
     try {
       const safeName = fileName.replace(/'/g, "\\'");
@@ -685,12 +630,9 @@ export async function saveProjectPdfToDrive(
     }
   }
 
-  // Garante a existência da pasta dedicada do projeto dentro de RedijaApp/
   const projectFolderId = await getOrCreateProjectFolder(project, accessToken);
 
-  // CENÁRIO A: ATUALIZAR ARQUIVO PDF EXISTENTE
   if (existingFileId) {
-    // Atualiza metadados / nome caso o projeto tenha sido renomeado e garante pasta pai
     const patchUrl = projectFolderId
       ? `https://www.googleapis.com/drive/v3/files/${existingFileId}?addParents=${projectFolderId}`
       : `https://www.googleapis.com/drive/v3/files/${existingFileId}`;
@@ -710,7 +652,6 @@ export async function saveProjectPdfToDrive(
       }),
     }).catch(() => null);
 
-    // Atualiza os bytes do PDF
     const updateRes = await fetch(
       `https://www.googleapis.com/upload/drive/v3/files/${existingFileId}?uploadType=media`,
       {
@@ -729,7 +670,6 @@ export async function saveProjectPdfToDrive(
     }
   }
 
-  // CENÁRIO B: CRIAR NOVO ARQUIVO PDF NO DRIVE (Multipart com pasta pai)
   const metadata: Record<string, unknown> = {
     name: fileName,
     mimeType: 'application/pdf',
@@ -766,9 +706,6 @@ export async function saveProjectPdfToDrive(
   return { fileId: data.id, modifiedTime: data.modifiedTime || new Date().toISOString() };
 }
 
-/**
- * Lista todos os projetos .redija do usuário (próprios e compartilhados com ele).
- */
 export async function listDriveProjects(accessToken: string): Promise<DriveProjectSummary[]> {
   if (accessToken.startsWith('mock_dev_token')) {
     return [
@@ -810,8 +747,6 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 
   const data = await response.json();
 
-  // `name contains '.redija'` também pode casar com `redija-modelos.json`, `redija-biblioteca.json`
-  // ou com snapshots públicos (`- Publicado.redija`).
   const projectFiles = ((data.files || []) as GoogleDriveApiFile[]).filter(
     (f) =>
       f.appProperties?.isRedijaCustomTemplates !== 'true' &&
@@ -846,10 +781,6 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
   });
 }
 
-/**
- * Lista os IDs dos arquivos `.redija` do usuário que estão na lixeira do Google Drive.
- * Usado para propagar exclusões feitas em outro dispositivo (ou direto no Drive).
- */
 export async function listTrashedDriveProjectIds(accessToken: string): Promise<Set<string>> {
   if (accessToken.startsWith('mock_dev_token')) {
     return new Set();
@@ -884,9 +815,6 @@ export async function listTrashedDriveProjectIds(accessToken: string): Promise<S
   );
 }
 
-/**
- * Baixa e decodifica um projeto `.redija` a partir do Google Drive.
- */
 export async function loadProjectFromDrive(
   fileId: string,
   accessToken: string,
@@ -954,9 +882,6 @@ async function setDriveFileTrashed(
   }
 }
 
-/**
- * Lista os IDs das cópias em PDF geradas para um projeto (identificadas por `appProperties`).
- */
 async function listProjectPdfCopyIds(
   projectId: string,
   trashed: boolean,
@@ -973,11 +898,6 @@ async function listProjectPdfCopyIds(
   return ((data.files || []) as { id: string }[]).map((f) => f.id);
 }
 
-/**
- * Move (ou restaura) um projeto na lixeira nativa do Google Drive.
- * O arquivo `.redija` é obrigatório (lança `DriveRequestError` em caso de falha);
- * a cópia em PDF acompanha o projeto em regime de melhor esforço.
- */
 export async function setDriveProjectTrashed(
   target: { projectId: string; fileId: string },
   trashed: boolean,
@@ -1000,16 +920,10 @@ export async function setDriveProjectTrashed(
   }
 }
 
-/**
- * Move um arquivo para a lixeira do Google Drive.
- */
 export async function trashDriveProject(fileId: string, accessToken: string): Promise<void> {
   await setDriveFileTrashed(fileId, true, accessToken);
 }
 
-/**
- * Restaura um arquivo da lixeira do Google Drive.
- */
 export async function restoreDriveProject(fileId: string, accessToken: string): Promise<void> {
   await setDriveFileTrashed(fileId, false, accessToken);
 }
@@ -1026,10 +940,6 @@ async function listProjectAuxiliaryIds(projectId: string, accessToken: string): 
   return ((data.files || []) as { id: string }[]).map((f) => f.id);
 }
 
-/**
- * Exclui permanentemente um arquivo .redija do Google Drive.
- * Quando `projectId` é informado, também remove (melhor esforço) as cópias em PDF e publicações do projeto.
- */
 export async function deleteDriveProject(
   fileId: string,
   accessToken: string,
@@ -1062,9 +972,6 @@ export async function deleteDriveProject(
   }
 }
 
-/**
- * Exclui todos os arquivos .redija do usuário no Google Drive (usado na exclusão total de conta).
- */
 export async function deleteAllUserDriveProjects(accessToken: string): Promise<number> {
   if (accessToken.startsWith('mock_dev_token')) {
     await new Promise((r) => setTimeout(r, 400));
@@ -1084,13 +991,6 @@ export async function deleteAllUserDriveProjects(accessToken: string): Promise<n
   return deletedCount;
 }
 
-// ============================================================================
-// COMPARTILHAMENTO E PERMISSÕES (Google Drive Permissions API)
-// ============================================================================
-
-/**
- * Convida um usuário via e-mail para ter permissão de escrita/edição no projeto.
- */
 export async function inviteCollaborator(
   fileId: string,
   emailAddress: string,
@@ -1103,9 +1003,6 @@ export async function inviteCollaborator(
     return { openUrl };
   }
 
-  // Concede a permissão silenciosamente no Google Drive (`sendNotificationEmail=false`)
-  // para evitar o e-mail confuso do Drive com botão que abre o JSON cru; o convite
-  // amigável é enviado pelo próprio RedijaApp via `/api/share-invite` (Resend).
   const res = await fetch(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=false`,
     {
@@ -1129,11 +1026,6 @@ export async function inviteCollaborator(
   return { openUrl };
 }
 
-/**
- * Dispara o e-mail de convite com a identidade do RedijaApp via `/api/share-invite`.
- * Retorna `true` se o e-mail foi enviado com sucesso, ou `false` se o envio não estiver
- * disponível/verificado neste ambiente (caso em que o usuário pode copiar o link direto).
- */
 export async function sendRedijaShareInviteEmail(payload: {
   toEmail: string;
   projectName: string;
@@ -1154,9 +1046,6 @@ export async function sendRedijaShareInviteEmail(payload: {
   }
 }
 
-/**
- * Lista os colaboradores com acesso ao projeto.
- */
 export async function listCollaborators(
   fileId: string,
   accessToken: string,
@@ -1201,9 +1090,6 @@ export async function listCollaborators(
   }));
 }
 
-/**
- * Remove a permissão de um colaborador.
- */
 export async function removeCollaborator(
   fileId: string,
   permissionId: string,
