@@ -63,6 +63,12 @@ export const CodeAndMathBlockItems = React.memo<CodeAndMathBlockItemsProps>(({
 
         <input
           type="text"
+          autoComplete="off"
+          spellCheck={false}
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -99,6 +105,11 @@ export const CodeAndMathBlockItems = React.memo<CodeAndMathBlockItemsProps>(({
 
         <input
           type="text"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.meta?.caption || ''}
           onChange={(e) => onUpdateMeta(block.id, { caption: e.target.value })}
           placeholder="Título do Algoritmo / Código (ex: Cálculo da regressão linear)"
@@ -107,6 +118,12 @@ export const CodeAndMathBlockItems = React.memo<CodeAndMathBlockItemsProps>(({
 
         <textarea
           rows={5}
+          autoComplete="off"
+          spellCheck={false}
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -116,6 +133,11 @@ export const CodeAndMathBlockItems = React.memo<CodeAndMathBlockItemsProps>(({
 
         <input
           type="text"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.meta?.source || ''}
           onChange={(e) => onUpdateMeta(block.id, { source: e.target.value })}
           placeholder="Fonte (ex: Elaborado pelo autor)"
@@ -139,6 +161,12 @@ export const CodeAndMathBlockItems = React.memo<CodeAndMathBlockItemsProps>(({
         </div>
         <textarea
           rows={4}
+          autoComplete="off"
+          spellCheck={false}
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}

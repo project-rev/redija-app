@@ -156,6 +156,10 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           <input
             type="text"
             autoComplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             value={block.meta?.author || ''}
             onChange={(e) => onUpdateMeta(block.id, { author: e.target.value })}
             placeholder="Autor (ex: SILVA)"
@@ -165,6 +169,10 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           <input
             type="text"
             autoComplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             value={block.meta?.year || ''}
             onChange={(e) => onUpdateMeta(block.id, { year: e.target.value })}
             placeholder="Ano (ex: 2024)"
@@ -174,6 +182,10 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           <input
             type="text"
             autoComplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             value={block.meta?.page || ''}
             onChange={(e) => onUpdateMeta(block.id, { page: e.target.value })}
             placeholder="Página (ex: 42)"

@@ -44,6 +44,11 @@ export const HeadingBlockItem = React.memo<HeadingBlockItemProps>(({
         </span>
         <input
           type="text"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -80,6 +85,11 @@ export const HeadingBlockItem = React.memo<HeadingBlockItemProps>(({
       </span>
       <input
         type="text"
+        autoComplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        data-form-type="other"
         value={block.content}
         autoFocus={autoFocus}
         onChange={(e) => onUpdateContent(block.id, e.target.value)}

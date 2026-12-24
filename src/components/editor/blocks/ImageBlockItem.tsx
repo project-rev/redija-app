@@ -296,6 +296,11 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
         </label>
         <input
           type="text"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.meta?.caption || ''}
           onChange={(e) => onUpdateMeta(block.id, { caption: e.target.value })}
           placeholder="Ex: Comparação dos cenários avaliados (a, b, c, d)"
@@ -352,6 +357,11 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
                 {images.length > 1 && (
                   <input
                     type="text"
+                    autoComplete="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     value={item.label || ''}
                     onChange={(e) => handleUpdateSubLabel(idx, e.target.value)}
                     placeholder={`(${subLetter}) Sublegenda opcional`}
@@ -392,6 +402,11 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
         </label>
         <input
           type="text"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.meta?.source || ''}
           onChange={(e) => onUpdateMeta(block.id, { source: e.target.value })}
           placeholder="Ex: Elaborado pelo autor (2026)"
