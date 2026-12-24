@@ -24,13 +24,18 @@ describe('driveAssetsService (Marco 6B)', () => {
     expect(resolveDriveAssetMode({}, { forceInline: true })).toBe('inline');
     expect(resolveDriveAssetMode({ isSharedWithMe: true })).toBe('inline');
     expect(resolveDriveAssetMode({ sharedBy: { email: 'colega@usp.br' } })).toBe('inline');
+    const mockPublicLink: PublicReadingLink = {
+      slug: 'slug-1',
+      viewUrl: 'https://dev.redija.com.br/p/slug-1',
+      driveFileId: 'f1',
+      pdfFileId: 'pdf-1',
+      allowRedijaDownload: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      publishedAt: '2026-01-01T00:00:00.000Z',
+    };
     expect(
       resolveDriveAssetMode({
-        publicLink: {
-          viewUrl: 'https://dev.redija.com.br/p/slug-1',
-          driveFileId: 'f1',
-          createdAt: '2026-01-01T00:00:00.000Z',
-        } as PublicReadingLink,
+        publicLink: mockPublicLink,
       }),
     ).toBe('inline');
   });
