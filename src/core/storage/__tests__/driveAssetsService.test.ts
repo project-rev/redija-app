@@ -22,11 +22,12 @@ describe('driveAssetsService (Marco 6B)', () => {
     expect(resolveDriveAssetMode({})).toBe('externalized');
     expect(resolveDriveAssetMode({}, { forceInline: true })).toBe('inline');
     expect(resolveDriveAssetMode({ isSharedWithMe: true })).toBe('inline');
-    expect(resolveDriveAssetMode({ sharedBy: 'colega@usp.br' })).toBe('inline');
+    expect(resolveDriveAssetMode({ sharedBy: { email: 'colega@usp.br' } })).toBe('inline');
     expect(
       resolveDriveAssetMode({
         publicLink: {
-          token: 'tok',
+          slug: 'slug-1',
+          viewUrl: 'https://dev.redija.com.br/p/slug-1',
           driveFileId: 'f1',
           createdAt: '2026-01-01T00:00:00.000Z',
         },
