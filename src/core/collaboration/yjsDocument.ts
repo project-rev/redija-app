@@ -114,11 +114,22 @@ export function isAssetReference(val?: string): val is string {
   return Boolean(val && val.startsWith(ASSET_REF_PREFIX));
 }
 
+export interface CollectAssetReferencesOptions {
+  /** `'all'` (padrão) varre trabalho + slides + pôster; `'active'` varre apenas o formato ativo. */
+  scope?: 'all' | 'active';
+  /** Formato específico quando `scope === 'active'` (padrão: `project.activeFormat ?? 'work'`). */
+  format?: ProjectFormat;
+}
+
 /**
- * Coleta todas as referências `redija-asset:<hash>` únicas presentes no projeto
- * (brasão institucional, blocos principais e variantes de formato).
+ * Coleta as referências `redija-asset:<hash>` únicas presentes no projeto.
+ * Com `{ scope: 'active' }`, restringe a coleta ao brasão institucional e ao formato ativo,
+ * evitando hidratar imagens de Slides e Pôster quando o usuário abre apenas o Trabalho principal.
  */
-export function collectProjectAssetReferences(project: DocumentProject): string[] {
+export function collectProjectAssetReferences(
+  project: DocumentProject,
+  options?: CollectAssetReferencesOptions,
+): string[] {
   const refs = new Set<string>();
   const addIfRef = (val?: string) => {
     if (isAssetReference(val)) {
@@ -140,6 +151,18 @@ export function collectProjectAssetReferences(project: DocumentProject): string[
       }
     }
   };
+
+  if (options?.scope === 'active' || options?.format) {
+    const targetFormat: ProjectFormat = options.format ?? project.activeFormat ?? 'work';
+    if (targetFormat === 'defense') {
+      scanBlocks(project.formats?.defense?.blocks);
+    } else if (targetFormat === 'poster') {
+      scanBlocks(project.formats?.poster?.blocks);
+    } else {
+      scanBlocks(project.blocks);
+    }
+    return Array.from(refs);
+  }
 
   scanBlocks(project.blocks);
   scanBlocks(project.formats?.defense?.blocks);
@@ -241,7 +264,10 @@ export function extractProjectBinaryAssets(
   };
 }
 
-/** Restaura as imagens Base64 a partir do dicionário `assets` de volta para o `DocumentProject`. */
+/**
+ * Restaura as imagens Base64 a partir do dicionário `assets` de volta para o `DocumentProject`.
+ * Preserva as referências originais em memória de blocos/formatos que não sofreram substituição.
+ */
 export function rehydrateProjectBinaryAssets(
   project: DocumentProject,
   assets: Record<string, string> = {},
@@ -254,64 +280,102 @@ export function rehydrateProjectBinaryAssets(
     return val;
   };
 
+  let projectChanged = false;
   let nextMetadata = project.metadata;
   if (isAssetReference(project.metadata.institutionLogoDataUrl)) {
-    nextMetadata = {
-      ...project.metadata,
-      institutionLogoDataUrl: resolveAsset(project.metadata.institutionLogoDataUrl),
-    };
+    const resolvedLogo = resolveAsset(project.metadata.institutionLogoDataUrl);
+    if (resolvedLogo !== project.metadata.institutionLogoDataUrl) {
+      nextMetadata = {
+        ...project.metadata,
+        institutionLogoDataUrl: resolvedLogo,
+      };
+      projectChanged = true;
+    }
   }
 
-  const hydrateBlocks = (blocks: Block[]): Block[] =>
-    blocks.map((block) => {
+  const hydrateBlocks = (blocks: Block[]): { blocks: Block[]; changed: boolean } => {
+    let anyChanged = false;
+    const mapped = blocks.map((block) => {
       if (!block.meta) return block;
       let changed = false;
       const nextMeta = { ...block.meta };
 
       if (isAssetReference(nextMeta.imageDataUrl)) {
-        nextMeta.imageDataUrl = resolveAsset(nextMeta.imageDataUrl);
-        changed = true;
+        const resolved = resolveAsset(nextMeta.imageDataUrl);
+        if (resolved !== nextMeta.imageDataUrl) {
+          nextMeta.imageDataUrl = resolved;
+          changed = true;
+        }
       }
 
       if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
-        nextMeta.subImages = nextMeta.subImages.map((sub) => {
+        let subChanged = false;
+        const mappedSubs = nextMeta.subImages.map((sub) => {
           if (isAssetReference(sub.dataUrl)) {
-            changed = true;
-            return { ...sub, dataUrl: resolveAsset(sub.dataUrl) ?? sub.dataUrl };
+            const resolved = resolveAsset(sub.dataUrl) ?? sub.dataUrl;
+            if (resolved !== sub.dataUrl) {
+              subChanged = true;
+              return { ...sub, dataUrl: resolved };
+            }
           }
           return sub;
         });
+        if (subChanged) {
+          nextMeta.subImages = mappedSubs;
+          changed = true;
+        }
       }
 
-      return changed ? { ...block, meta: nextMeta } : block;
+      if (changed) {
+        anyChanged = true;
+        return { ...block, meta: nextMeta };
+      }
+      return block;
     });
+    return anyChanged ? { blocks: mapped, changed: true } : { blocks, changed: false };
+  };
 
-  const nextBlocks = hydrateBlocks(project.blocks);
-  const nextFormats: ProjectFormatsMap | undefined = project.formats
-    ? {
+  const hydratedMain = hydrateBlocks(project.blocks);
+  if (hydratedMain.changed) projectChanged = true;
+
+  let nextFormats: ProjectFormatsMap | undefined = project.formats;
+  if (project.formats) {
+    const hydratedDefense = project.formats.defense
+      ? hydrateBlocks(project.formats.defense.blocks)
+      : null;
+    const hydratedPoster = project.formats.poster
+      ? hydrateBlocks(project.formats.poster.blocks)
+      : null;
+
+    if (hydratedDefense?.changed || hydratedPoster?.changed) {
+      projectChanged = true;
+      nextFormats = {
         ...(project.formats.defense
           ? {
-              defense: {
-                ...project.formats.defense,
-                blocks: hydrateBlocks(project.formats.defense.blocks),
-              },
+              defense: hydratedDefense?.changed
+                ? { ...project.formats.defense, blocks: hydratedDefense.blocks }
+                : project.formats.defense,
             }
           : {}),
         ...(project.formats.poster
           ? {
-              poster: {
-                ...project.formats.poster,
-                blocks: hydrateBlocks(project.formats.poster.blocks),
-              },
+              poster: hydratedPoster?.changed
+                ? { ...project.formats.poster, blocks: hydratedPoster.blocks }
+                : project.formats.poster,
             }
           : {}),
-      }
-    : undefined;
+      };
+    }
+  }
+
+  if (!projectChanged) {
+    return project;
+  }
 
   return {
     ...project,
     metadata: nextMetadata,
-    blocks: nextBlocks,
+    blocks: hydratedMain.blocks,
     ...(nextFormats ? { formats: nextFormats } : {}),
   };
 }

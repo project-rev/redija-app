@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Grid2X2, Image as ImageIcon, Plus, Trash2, Upload } from 'lucide-react';
 import { Block, ImageGridLayout } from '@/types/document';
 import {
@@ -8,6 +8,50 @@ import {
   MAX_IMAGES_PER_BLOCK,
   MAX_PROJECT_IMAGE_BYTES,
 } from '@/core/storage/imageQuota';
+import { isAssetReference } from '@/core/collaboration/yjsDocument';
+import { getCachedAssetObjectUrl, resolveAssetObjectUrl } from '@/core/storage/db';
+
+interface ResolvedAssetImageProps {
+  src: string;
+  alt: string;
+  className?: string;
+}
+
+/**
+ * Exibe imagens imediatamente mesmo quando o bloco ainda carrega um ponteiro `redija-asset:<hash>`,
+ * resolvendo para `ObjectURL` nativo do `Blob` no IndexedDB sem bloquear a Main Thread com Base64.
+ */
+const ResolvedAssetImage: React.FC<ResolvedAssetImageProps> = ({ src, alt, className }) => {
+  const isRef = isAssetReference(src);
+  const immediateSrc = isRef ? (getCachedAssetObjectUrl(src) ?? null) : src;
+  const [asyncResolved, setAsyncResolved] = useState<{ key: string; url: string } | null>(null);
+
+  useEffect(() => {
+    if (!isRef || immediateSrc) return;
+    let cancelled = false;
+    void resolveAssetObjectUrl(src).then((url) => {
+      if (!cancelled && url) {
+        setAsyncResolved({ key: src, url });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, isRef, immediateSrc]);
+
+  const effectiveSrc = immediateSrc ?? (asyncResolved?.key === src ? asyncResolved.url : null);
+  if (!effectiveSrc) {
+    return (
+      <div
+        className="w-full h-36 rounded bg-slate-200/70 animate-pulse"
+        role="img"
+        aria-label={`Carregando ${alt}`}
+      />
+    );
+  }
+
+  return <img src={effectiveSrc} alt={alt} className={className} />;
+};
 
 interface ImageBlockItemProps {
   block: Block;
@@ -271,7 +315,7 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
                 className="bg-white p-2 rounded-lg border border-slate-200 flex flex-col justify-between gap-2"
               >
                 <div className="relative flex items-center justify-center min-h-[120px] bg-slate-50/60 rounded overflow-hidden">
-                  <img
+                  <ResolvedAssetImage
                     src={item.dataUrl}
                     alt={item.label || block.meta?.caption || `Imagem ${idx + 1}`}
                     className="max-h-52 object-contain rounded"
