@@ -155,6 +155,7 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/70">
           <input
             type="text"
+            autoComplete="off"
             value={block.meta?.author || ''}
             onChange={(e) => onUpdateMeta(block.id, { author: e.target.value })}
             placeholder="Autor (ex: SILVA)"
@@ -163,6 +164,7 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           />
           <input
             type="text"
+            autoComplete="off"
             value={block.meta?.year || ''}
             onChange={(e) => onUpdateMeta(block.id, { year: e.target.value })}
             placeholder="Ano (ex: 2024)"
@@ -171,6 +173,7 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           />
           <input
             type="text"
+            autoComplete="off"
             value={block.meta?.page || ''}
             onChange={(e) => onUpdateMeta(block.id, { page: e.target.value })}
             placeholder="Página (ex: 42)"
