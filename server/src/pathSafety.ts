@@ -1,14 +1,17 @@
 import path from 'node:path';
 
 /**
- * Caminho relativo seguro: sem raiz absoluta, sem letra de drive, sem `..`, sem `~`
+ * Caminho relativo seguro: sem raiz absoluta, sem letra de drive, sem `..`, sem `~`,
+ * sem segmentos iniciados por `-` (evita argument injection em CLIs como o Pandoc)
  * e sem barras invertidas / caracteres de controle.
  */
 export function isSafeRelativePath(p: string): boolean {
   if (!p || p.length > 512) return false;
   if (p.includes('\\') || [...p].some((ch) => ch.charCodeAt(0) < 0x20)) return false;
   if (p.startsWith('/') || p.startsWith('~') || /^[a-zA-Z]:/.test(p)) return false;
-  return !p.split('/').some((seg) => seg === '..');
+  const segments = p.split('/').filter(Boolean);
+  if (segments.length === 0) return false;
+  return !segments.some((seg) => seg === '..' || seg.startsWith('-'));
 }
 
 /** Resolve `rel` dentro de `root`, ou devolve null se escapar da raiz. */
@@ -19,27 +22,71 @@ export function resolveInside(root: string, rel: string): string | null {
   return resolved.startsWith(normalizedRoot) ? resolved : null;
 }
 
+/**
+ * Remove comentários LaTeX como o próprio TeX faz: `%` descarta até o fim da linha
+ * (incluindo a quebra de linha e espaços iniciais da linha seguinte), impedindo bypass
+ * por quebra de comando como `\input%comentario\n{/etc/passwd}`.
+ */
+function stripTeXCommentsForScan(source: string): string {
+  return source.replace(/(^|[^\\])%(?:[^\n]*\n[ \t]*|[^\n]*$)/g, '$1');
+}
+
+const LATEX_LOW_LEVEL_IO =
+  /\\(?:@@input|openin)(?![a-zA-Z@])|\\csname\s*(?:input|@@input|include|includeonly|openin|InputIfFileExists|IfFileExists|verbatiminput|VerbatimInput|lstinputlisting|inputminted|import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom)\s*\\endcsname/g;
+
+const LATEX_TWO_ARG_IMPORT_COMMANDS = new Set([
+  'import',
+  'subimport',
+  'includefrom',
+  'subincludefrom',
+  'inputfrom',
+  'subinputfrom',
+]);
+
+const LATEX_COMMA_LIST_COMMANDS = new Set([
+  'bibliography',
+  'addbibresource',
+  'includeonly',
+  'usepackage',
+  'RequirePackage',
+  'LoadClass',
+  'LoadClassWithOptions',
+  'documentclass',
+]);
+
 const LATEX_FILE_COMMANDS =
-  /\\(input|include|subfile|import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom|lstinputlisting|verbatiminput|inputminted|VerbatimInput|includegraphics|bibliography|addbibresource)\b\s*(\[[^\]]*\])?\s*(\{[^}]*\}|\S+)?/g;
+  /\\(input|include|includeonly|subfile|import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom|InputIfFileExists|IfFileExists|lstinputlisting|verbatiminput|inputminted|VerbatimInput|includegraphics|bibliography|addbibresource|usepackage|RequirePackage|LoadClass|LoadClassWithOptions|documentclass)(?![a-zA-Z@])\s*(\[[^\]]*\])?\s*(\{[^}]*\}|\S+)?(?:\s*(\{[^}]*\}))?/g;
 
 /**
  * Lista referências a arquivos em LaTeX que poderiam ler algo fora do projeto enviado
- * (ex.: `\input{/etc/passwd}`, `\input{../x}` ou argumentos montados com macros).
+ * (ex.: `\input{/etc/passwd}`, `\subimport{cap/}{../../x}`, `\InputIfFileExists{/etc/passwd}{}{}`
+ * ou argumentos montados com macros/primitivas TeX).
  */
 export function findUnsafeLatexIncludes(source: string): string[] {
+  const cleaned = stripTeXCommentsForScan(source);
   const problems: string[] = [];
-  for (const m of source.matchAll(LATEX_FILE_COMMANDS)) {
-    const rawArg = m[3];
-    if (!rawArg) continue;
-    const arg = rawArg.startsWith('{') ? rawArg.slice(1, -1).trim() : rawArg.trim();
-    if (!arg) continue;
-    // \bibliography{a,b} aceita listas
-    const parts = m[1] === 'bibliography' || m[1] === 'addbibresource' ? arg.split(',') : [arg];
-    for (const part of parts) {
-      const candidate = part.trim().replace(/^"|"$/g, '');
-      if (!candidate) continue;
-      if (candidate.includes('\\') || !isSafeRelativePath(candidate)) {
-        problems.push(`\\${m[1]}{${candidate}}`);
+
+  for (const low of cleaned.matchAll(LATEX_LOW_LEVEL_IO)) {
+    problems.push(low[0].replace(/\s+/g, ' ').trim());
+  }
+
+  for (const m of cleaned.matchAll(LATEX_FILE_COMMANDS)) {
+    const cmd = m[1];
+    const rawArgs: string[] = [];
+    if (m[3]) rawArgs.push(m[3]);
+    if (m[4] && LATEX_TWO_ARG_IMPORT_COMMANDS.has(cmd)) rawArgs.push(m[4]);
+    if (rawArgs.length === 0) continue;
+
+    for (const rawArg of rawArgs) {
+      const arg = rawArg.startsWith('{') ? rawArg.slice(1, -1).trim() : rawArg.trim();
+      if (!arg) continue;
+      const parts = LATEX_COMMA_LIST_COMMANDS.has(cmd) ? arg.split(',') : [arg];
+      for (const part of parts) {
+        const candidate = part.trim().replace(/^"|"$/g, '');
+        if (!candidate) continue;
+        if (candidate.includes('\\') || !isSafeRelativePath(candidate)) {
+          problems.push(`\\${cmd}{${candidate}}`);
+        }
       }
     }
   }
