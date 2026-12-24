@@ -11,6 +11,7 @@ import { addDriveTombstone } from './driveTrash';
 import {
   base64ToUint8,
   collectProjectAssetReferences,
+  type CollectAssetReferencesOptions,
   extractProjectBinaryAssets,
   parseRedijaPayload,
   rehydrateProjectBinaryAssets,
@@ -117,6 +118,8 @@ export interface StoredProjectAsset {
 
 const MAX_ASSET_DATA_URL_CACHE = 128;
 const assetDataUrlCache = new Map<string, string>();
+const MAX_ASSET_OBJECT_URL_CACHE = 128;
+const assetObjectUrlCache = new Map<string, string>();
 
 function cacheAssetDataUrl(hash: string, dataUrl: string): void {
   if (assetDataUrlCache.has(hash)) {
@@ -130,8 +133,65 @@ function cacheAssetDataUrl(hash: string, dataUrl: string): void {
   assetDataUrlCache.set(hash, dataUrl);
 }
 
+function cacheAssetObjectUrl(hash: string, objectUrl: string): void {
+  if (assetObjectUrlCache.has(hash)) {
+    assetObjectUrlCache.delete(hash);
+  } else if (assetObjectUrlCache.size >= MAX_ASSET_OBJECT_URL_CACHE) {
+    const oldestEntry = assetObjectUrlCache.entries().next().value;
+    if (oldestEntry !== undefined) {
+      const [oldestKey, oldestUrl] = oldestEntry;
+      assetObjectUrlCache.delete(oldestKey);
+      if (
+        typeof URL !== 'undefined' &&
+        typeof URL.revokeObjectURL === 'function' &&
+        oldestUrl.startsWith('blob:')
+      ) {
+        URL.revokeObjectURL(oldestUrl);
+      }
+    }
+  }
+  assetObjectUrlCache.set(hash, objectUrl);
+}
+
 export function clearAssetDataUrlCacheForTests(): void {
   assetDataUrlCache.clear();
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    for (const url of assetObjectUrlCache.values()) {
+      if (url.startsWith('blob:')) {
+        URL.revokeObjectURL(url);
+      }
+    }
+  }
+  assetObjectUrlCache.clear();
+}
+
+/**
+ * Consulta síncrona de URL pronta para exibição (`blob:` ou `data:`) de um `redija-asset:<hash>`.
+ */
+export function getCachedAssetObjectUrl(hash: string): string | undefined {
+  return assetObjectUrlCache.get(hash) ?? assetDataUrlCache.get(hash);
+}
+
+/**
+ * Resolve um ponteiro `redija-asset:<hash>` para uma URL de exibição instantânea (`ObjectURL` do `Blob`)
+ * sem converter megabytes para Base64 na Main Thread.
+ */
+export async function resolveAssetObjectUrl(hash: string): Promise<string | null> {
+  const cached = getCachedAssetObjectUrl(hash);
+  if (cached) return cached;
+
+  const row = await db.projectAssets.get(hash);
+  if (!row) return null;
+
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const objectUrl = URL.createObjectURL(row.blob);
+    cacheAssetObjectUrl(hash, objectUrl);
+    return objectUrl;
+  }
+
+  const dataUrl = await blobToDataUrl(row.blob, row.mime);
+  cacheAssetDataUrl(hash, dataUrl);
+  return dataUrl;
 }
 
 function dataUrlToBlob(dataUrl: string): { blob: Blob; mime: string; byteSize: number } {
@@ -173,6 +233,29 @@ function dataUrlToBlob(dataUrl: string): { blob: Blob; mime: string; byteSize: n
 }
 
 async function blobToDataUrl(blob: Blob, fallbackMime?: string): Promise<string> {
+  // No navegador, FileReader.readAsDataURL codifica Base64 fora da Main Thread JS
+  if (typeof FileReader !== 'undefined') {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            resolve(reader.result);
+          } else {
+            reject(new Error('FileReader result is not a string'));
+          }
+        };
+        reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
+        reader.readAsDataURL(blob);
+      });
+      if (dataUrl.startsWith('data:')) {
+        return dataUrl;
+      }
+    } catch {
+      // Fallback para ambientes sem suporte completo a FileReader
+    }
+  }
+
   const buffer =
     typeof blob.arrayBuffer === 'function'
       ? await blob.arrayBuffer()
@@ -279,13 +362,14 @@ async function persistProjectAssets(project: DocumentProject): Promise<DocumentP
 }
 
 /**
- * Rehidrata ponteiros `redija-asset:<hash>` de um projeto a partir do cache em memória
+ * Resolve uma lista de ponteiros `redija-asset:<hash>` em Data URLs a partir do cache em memória
  * ou da tabela `projectAssets` (`Blob`) no IndexedDB.
  */
-export async function hydrateProjectAssets(project: DocumentProject): Promise<DocumentProject> {
-  const refs = collectProjectAssetReferences(project);
+export async function resolveProjectAssetDataUrls(
+  refs: string[],
+): Promise<Record<string, string>> {
   if (refs.length === 0) {
-    return project;
+    return {};
   }
 
   const resolvedAssets: Record<string, string> = {};
@@ -313,6 +397,24 @@ export async function hydrateProjectAssets(project: DocumentProject): Promise<Do
     );
   }
 
+  return resolvedAssets;
+}
+
+/**
+ * Rehidrata ponteiros `redija-asset:<hash>` de um projeto a partir do cache em memória
+ * ou da tabela `projectAssets` (`Blob`) no IndexedDB.
+ * Com `{ scope: 'active' }`, hidrata somente o brasão e o formato ativo (`work`, `defense` ou `poster`).
+ */
+export async function hydrateProjectAssets(
+  project: DocumentProject,
+  options?: CollectAssetReferencesOptions,
+): Promise<DocumentProject> {
+  const refs = collectProjectAssetReferences(project, options);
+  if (refs.length === 0) {
+    return project;
+  }
+
+  const resolvedAssets = await resolveProjectAssetDataUrls(refs);
   if (Object.keys(resolvedAssets).length === 0) {
     return project;
   }
@@ -557,7 +659,7 @@ export async function deleteProject(id: string): Promise<void> {
 /**
  * Carrega a lista de projetos do banco IndexedDB e o projeto ativo da sessão atual (se houver).
  * Isola projetos locais de projetos de contas Google.
- * Se o banco estiver vazio para esta sessão, retorna lista vazia sem criar projetos automaticamente.
+ * Hidrata apenas os assets do formato ativo para boot mais rápido.
  */
 export async function loadInitialActiveProject(ownerEmail?: string | null): Promise<{
   activeProject: DocumentProject | null;
@@ -582,7 +684,9 @@ export async function loadInitialActiveProject(ownerEmail?: string | null): Prom
 
   const found = activeId ? all.find((p) => p.id === activeId) : undefined;
   const activeCandidate = found ?? (all.length > 0 ? all[0] : null);
-  const activeProject = activeCandidate ? await hydrateProjectAssets(activeCandidate) : null;
+  const activeProject = activeCandidate
+    ? await hydrateProjectAssets(activeCandidate, { scope: 'active' })
+    : null;
 
   if (activeProject) {
     setActiveProjectId(activeProject.id, ownerEmail);

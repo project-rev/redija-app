@@ -8,6 +8,8 @@ import {
 import { getTemplateCapabilities } from '@/core/templates/templateCapabilities';
 import { resolveProjectUniverseAssets } from '@/core/universe/universeResolver';
 import { exportToBibtex, getOrderedReferences } from '@/core/transpiler/abntLinter';
+import { collectProjectAssetReferences } from '@/core/collaboration/yjsDocument';
+import { hydrateProjectAssets } from '@/core/storage/db';
 import {
   cancelActiveRender,
   compileToVector,
@@ -149,6 +151,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   const [codeTab, setCodeTab] = useState<'main' | 'abnt' | 'bibtex'>('main');
   const [isCompiling, setIsCompiling] = useState(true);
   const [isInitialized, setIsInitialized] = useState(false);
+  const isInitializedRef = useRef(false);
   const [compileTimeMs, setCompileTimeMs] = useState<number | null>(null);
   const [pages, setPages] = useState<PageDimension[]>([]);
   const [diagnostics, setDiagnostics] = useState<FriendlyDiagnostic[]>([]);
@@ -216,9 +219,10 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Debounce da compilação quando o projeto muda
+  // Debounce da compilação quando o projeto muda (primeira compilação dispara rápido)
   useEffect(() => {
     const currentId = ++latestCompileId.current;
+    const debounceMs = isInitializedRef.current ? 300 : 50;
     const timer = setTimeout(async () => {
       setIsCompiling(true);
       setRuntimeError(null);
@@ -241,14 +245,21 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
           }
         }
 
-        const files = generateTypstFiles(project, extraFiles);
-        const binaryAssetManifest = extractBinaryAssetManifest(project);
+        // Garante que ponteiros `redija-asset:<hash>` do formato ativo sejam resolvidos antes da compilação
+        const compileTarget =
+          collectProjectAssetReferences(project, { scope: 'active' }).length > 0
+            ? await hydrateProjectAssets(project, { scope: 'active' })
+            : project;
+        if (currentId !== latestCompileId.current) return;
+
+        const files = generateTypstFiles(compileTarget, extraFiles);
+        const binaryAssetManifest = extractBinaryAssetManifest(compileTarget);
         const result = await compileToVector(
           files,
           binaryAssetManifest,
           {
-            fontFamily: project.templateConfig?.fontFamily ?? 'serif',
-            customFontFamily: project.templateConfig?.customFontFamily,
+            fontFamily: compileTarget.templateConfig?.fontFamily ?? 'serif',
+            customFontFamily: compileTarget.templateConfig?.customFontFamily,
           },
           packageArchives,
           { keepArtifactInWorker: true },
@@ -271,6 +282,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
           setArtifactId(result.artifactId);
           setPages(pageInfos);
           onCompiledPagesChangeRef.current?.(pageInfos.length);
+          isInitializedRef.current = true;
           setIsInitialized(true);
         }
       } catch (err) {
@@ -281,7 +293,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
           setIsCompiling(false);
         }
       }
-    }, 300);
+    }, debounceMs);
 
     return () => clearTimeout(timer);
   }, [project, capabilities.effectiveType]);
