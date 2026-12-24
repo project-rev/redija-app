@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
+import { config } from './config.ts';
 import { runPandoc } from './pandoc.ts';
 import { ImportError } from './zip.ts';
 
@@ -47,12 +48,28 @@ export async function processDocxExport(payload: ExportRequestPayload): Promise<
       if (bytes.byteLength < 64) {
         throw new ImportError('Arquivo .docx inválido ou vazio.', 400);
       }
+      if (bytes.byteLength > config.maxUploadBytes) {
+        throw new ImportError('Arquivo .docx grande demais.', 413);
+      }
 
-      // Verifica integridade estrutural do pacote OpenXML (ZIP com word/document.xml)
+      // Verifica integridade estrutural do pacote OpenXML (ZIP com word/document.xml) com proteção contra zip bomb
       let entries: Record<string, Uint8Array>;
+      let entryCount = 0;
+      let declaredTotal = 0;
       try {
-        entries = unzipSync(new Uint8Array(bytes));
-      } catch {
+        entries = unzipSync(new Uint8Array(bytes), {
+          filter: (file) => {
+            entryCount += 1;
+            declaredTotal += file.originalSize;
+            if (entryCount > config.maxZipEntries || declaredTotal > config.maxUnzippedBytes) {
+              throw new ImportError('Pacote .docx excede os limites de segurança.', 413);
+            }
+            // Só precisamos descompactar os manifestos XML obrigatórios para validar a estrutura
+            return file.name === 'word/document.xml' || file.name === '[Content_Types].xml';
+          },
+        });
+      } catch (err) {
+        if (err instanceof ImportError) throw err;
         throw new ImportError('Pacote .docx corrompido (ZIP inválido).', 422);
       }
       if (!entries['word/document.xml'] || !entries['[Content_Types].xml']) {
@@ -70,12 +87,14 @@ export async function processDocxExport(payload: ExportRequestPayload): Promise<
       };
     }
 
-    // Caminho 2: Conversão via Pandoc AST JSON ou Markdown para .docx na pasta temporária
+    // Caminho 2: Conversão via Pandoc AST JSON ou Markdown para .docx em modo --sandbox (sem LFI/SSRF)
     if (payload.ast && typeof payload.ast === 'object') {
       const inputJsonPath = path.join(root, 'input.json');
       const outputDocxPath = path.join(root, 'output.docx');
       await writeFile(inputJsonPath, JSON.stringify(payload.ast), 'utf8');
-      await runPandoc(['-f', 'json', '-t', 'docx', '-o', 'output.docx', 'input.json'], { cwd: root });
+      await runPandoc(['--sandbox', '-f', 'json', '-t', 'docx', '-o', 'output.docx', '--', 'input.json'], {
+        cwd: root,
+      });
       const docxBytes = await readFile(outputDocxPath);
       return {
         fileName: safeFileName.endsWith('.docx') ? safeFileName : `${safeFileName}.docx`,
@@ -88,7 +107,9 @@ export async function processDocxExport(payload: ExportRequestPayload): Promise<
       const inputMdPath = path.join(root, 'input.md');
       const outputDocxPath = path.join(root, 'output.docx');
       await writeFile(inputMdPath, payload.markdown, 'utf8');
-      await runPandoc(['-f', 'markdown', '-t', 'docx', '-o', 'output.docx', 'input.md'], { cwd: root });
+      await runPandoc(['--sandbox', '-f', 'markdown', '-t', 'docx', '-o', 'output.docx', '--', 'input.md'], {
+        cwd: root,
+      });
       const docxBytes = await readFile(outputDocxPath);
       return {
         fileName: safeFileName.endsWith('.docx') ? safeFileName : `${safeFileName}.docx`,

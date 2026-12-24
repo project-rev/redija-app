@@ -56,9 +56,9 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 /** Arquivos de texto que o Pandoc lê (principal, incluídos, pacotes e bibliografia). */
-const TEXT_SOURCE_FILE = /\.(tex|latex|typ|md|markdown|bib|sty|cls)$/i;
-/** Os que o serviço também lê para escolher o principal e validar includes. */
-const CACHED_TEXT_FILE = /\.(tex|latex|typ|md|markdown)$/i;
+const TEXT_SOURCE_FILE = /\.(tex|latex|typ|md|markdown|bib|sty|cls|ltx|def|cfg|clo|bbx|cbx)$/i;
+/** Os que o serviço mantém em cache para escolher o principal e validar includes/pacotes locais. */
+const CACHED_TEXT_FILE = /\.(tex|latex|typ|md|markdown|sty|cls|ltx|def|cfg|clo|bbx|cbx)$/i;
 
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -322,25 +322,27 @@ async function convertMathToTypst(
   apiVersion: unknown,
   cwd: string,
 ): Promise<Record<string, string>> {
-  if (expressions.length === 0) return {};
+  const result: Record<string, string> = Object.create(null);
+  if (expressions.length === 0) return result;
   const blocks = expressions.flatMap((tex, i) => [
     { t: 'Para', c: [{ t: 'Str', c: `${MATH_SEPARATOR}${i}` }] },
     { t: 'Para', c: [{ t: 'Math', c: [{ t: 'InlineMath' }, tex] }] },
   ]);
   const doc = { 'pandoc-api-version': apiVersion, meta: {}, blocks };
-  const out = await runPandoc(['-f', 'json', '-t', 'typst', '--wrap=none'], {
+  const out = await runPandoc(['--sandbox', '-f', 'json', '-t', 'typst', '--wrap=none'], {
     cwd,
     stdin: JSON.stringify(doc),
   });
 
-  const result: Record<string, string> = {};
   const parts = out.split(new RegExp(`^${MATH_SEPARATOR}(\\d+)\\s*$`, 'm'));
   // parts = [antes, idx0, conteúdo0, idx1, conteúdo1, ...]
   for (let i = 1; i < parts.length; i += 2) {
     const idx = Number(parts[i]);
     let body = (parts[i + 1] ?? '').trim();
     if (body.startsWith('$') && body.endsWith('$') && body.length >= 2) body = body.slice(1, -1).trim();
-    if (expressions[idx] !== undefined && body) result[expressions[idx]] = body;
+    if (Number.isInteger(idx) && idx >= 0 && idx < expressions.length && body) {
+      result[expressions[idx]] = body;
+    }
   }
   return result;
 }
@@ -371,7 +373,7 @@ async function loadMedia(
     byBase.set(base.replace(/\.[^.]+$/, ''), f);
   }
 
-  const media: Record<string, string> = {};
+  const media: Record<string, string> = Object.create(null);
   let total = 0;
   for (const target of targets) {
     if (/^(https?:|data:)/i.test(target)) continue;
@@ -420,7 +422,7 @@ async function convertBibliographies(bibFiles: string[], root: string, warnings:
   const entries: unknown[] = [];
   for (const bib of bibFiles) {
     try {
-      const out = await runPandoc(['-f', 'bibtex', '-t', 'csljson', path.basename(bib)], {
+      const out = await runPandoc(['--sandbox', '-f', 'bibtex', '-t', 'csljson', '--', path.basename(bib)], {
         cwd: path.dirname(path.join(root, bib)),
       });
       const parsed = JSON.parse(out) as unknown;
@@ -430,6 +432,95 @@ async function convertBibliographies(bibFiles: string[], root: string, warnings:
     }
   }
   return entries;
+}
+
+const LATEX_SOURCE_EXT = /\.(tex|latex|sty|cls|ltx|def|cfg|clo|bbx|cbx)$/i;
+const LOCAL_LATEX_INCLUDE_RE =
+  /\\(?:input|include|subfile|InputIfFileExists|IfFileExists)(?![a-zA-Z@])\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}/g;
+const LOCAL_LATEX_TWO_ARG_INCLUDE_RE =
+  /\\(?:import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom)(?![a-zA-Z@])\s*\{([^}]+)\}\s*\{([^}]+)\}/g;
+const LOCAL_TYPST_INCLUDE_RE = /(?:^|[^\w-])(?:include|import)\b\s*\(?\s*"((?:[^"\\]|\\.)*)"/g;
+
+/**
+ * Inspeciona todos os arquivos LaTeX/pacotes locais (`.tex`, `.sty`, `.cls`, …) e segue
+ * recursivamente quaisquer arquivos incluídos com extensões arbitrárias (ex.: `\input{trecho.txt}`).
+ */
+export async function collectUnsafeLatexIncludesInProject(
+  files: string[],
+  mainFile: string,
+  loadText: (relPath: string) => Promise<string>,
+): Promise<string[]> {
+  const fileSet = new Set(files);
+  const mainDir = path.posix.dirname(mainFile);
+  const queue = files.filter((f) => LATEX_SOURCE_EXT.test(f));
+  const visited = new Set<string>(queue);
+  const problems: string[] = [];
+
+  const enqueueCandidate = (rawRef: string, fromDir: string) => {
+    const clean = rawRef.trim().replace(/^"|"$/g, '');
+    if (!clean || clean.includes('\\')) return;
+    for (const baseDir of [fromDir, mainDir]) {
+      const joined = path.posix.normalize(path.posix.join(baseDir === '.' ? '' : baseDir, clean));
+      for (const candidate of [joined, `${joined}.tex`, `${joined}.sty`, `${joined}.cls`]) {
+        if (fileSet.has(candidate) && !visited.has(candidate)) {
+          visited.add(candidate);
+          queue.push(candidate);
+        }
+      }
+    }
+  };
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const text = await loadText(current);
+    problems.push(...findUnsafeLatexIncludes(text));
+
+    const stripped = stripLatexComments(text);
+    const currentDir = path.posix.dirname(current);
+    for (const m of stripped.matchAll(LOCAL_LATEX_INCLUDE_RE)) {
+      enqueueCandidate(m[1], currentDir);
+    }
+    for (const m of stripped.matchAll(LOCAL_LATEX_TWO_ARG_INCLUDE_RE)) {
+      enqueueCandidate(path.posix.join(m[1].trim(), m[2].trim()), currentDir);
+    }
+  }
+
+  return problems;
+}
+
+/**
+ * Inspeciona todos os arquivos `.typ` e segue recursivamente alvos locais de `include`/`import`
+ * mesmo que usem outra extensão (ex.: `#include "capitulo.txt"`).
+ */
+export async function collectUnsafeTypstIncludesInProject(
+  files: string[],
+  loadText: (relPath: string) => Promise<string>,
+): Promise<string[]> {
+  const fileSet = new Set(files);
+  const queue = files.filter((f) => /\.typ$/i.test(f));
+  const visited = new Set<string>(queue);
+  const problems: string[] = [];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const text = await loadText(current);
+    problems.push(...findUnsafeTypstIncludes(text));
+
+    const currentDir = path.posix.dirname(current);
+    for (const m of text.matchAll(LOCAL_TYPST_INCLUDE_RE)) {
+      const target = m[1];
+      if (!target || target.startsWith('@')) continue;
+      const resolved = target.startsWith('/')
+        ? path.posix.normalize(target.slice(1))
+        : path.posix.normalize(path.posix.join(currentDir === '.' ? '' : currentDir, target));
+      if (fileSet.has(resolved) && !visited.has(resolved)) {
+        visited.add(resolved);
+        queue.push(resolved);
+      }
+    }
+  }
+
+  return problems;
 }
 
 /**
@@ -458,6 +549,17 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
 
     const textCache = new Map<string, string>();
     const readText = (f: string): string => textCache.get(f) ?? '';
+    const loadOrDecodeText = async (f: string): Promise<string> => {
+      const cached = textCache.get(f);
+      if (cached !== undefined) return cached;
+      const abs = resolveInside(root, f);
+      if (!abs) return '';
+      const { text, transcoded } = decodeTextSource(await readFile(abs));
+      if (transcoded) await writeFile(abs, text, 'utf8');
+      textCache.set(f, text);
+      return text;
+    };
+
     for (const f of files) {
       if (!TEXT_SOURCE_FILE.test(f)) continue;
       const abs = path.join(root, f);
@@ -476,17 +578,13 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
 
     // Bloqueia leituras fora da pasta do upload antes de chamar o Pandoc
     if (format === 'latex') {
-      const unsafe = files
-        .filter((f) => /\.(tex|latex|sty|cls)$/i.test(f))
-        .flatMap((f) => findUnsafeLatexIncludes(textCache.get(f) ?? ''));
+      const unsafe = await collectUnsafeLatexIncludesInProject(files, mainFile, loadOrDecodeText);
       if (unsafe.length > 0) {
         throw new ImportError(`O documento referencia arquivos fora do projeto: ${unsafe.slice(0, 3).join(', ')}`);
       }
     }
     if (format === 'typst') {
-      const unsafe = files
-        .filter((f) => /\.typ$/i.test(f))
-        .flatMap((f) => findUnsafeTypstIncludes(textCache.get(f) ?? ''));
+      const unsafe = await collectUnsafeTypstIncludesInProject(files, loadOrDecodeText);
       if (unsafe.length > 0) {
         throw new ImportError(`O documento referencia arquivos fora do projeto: ${unsafe.slice(0, 3).join(', ')}`);
       }
@@ -521,8 +619,13 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
       await writeFile(path.join(mainDir, inputName), stripped, 'utf8');
     }
 
-    const args = ['-f', PANDOC_READER[format], '-t', 'json', inputName];
+    const args: string[] = [];
+    if (format === 'markdown' || (uploadFormat !== 'zip' && format !== 'docx')) {
+      args.push('--sandbox');
+    }
+    args.push('-f', PANDOC_READER[format], '-t', 'json');
     if (format === 'docx') args.push('--extract-media=.redija-media');
+    args.push('--', inputName);
 
     let astJson: string;
     try {

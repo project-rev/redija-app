@@ -4,26 +4,35 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { zipSync, strToU8 } from 'fflate';
-import { isOriginAllowed } from './app.ts';
+import { createApp, createRateLimiter, extractClientIp, isOriginAllowed } from './app.ts';
 import { processDocxExport } from './export.ts';
 import {
+  collectUnsafeLatexIncludesInProject,
+  collectUnsafeTypstIncludesInProject,
+  convertUpload,
   expandLatexPreamble,
   localPackageNames,
   moveTableNotesOutside,
   removeLocalPackages,
   normalizeAbntexEnvironments,
-  pickMainFile, stripTypstTemplateWrappers } from './convert.ts';
+  pickMainFile,
+  stripTypstTemplateWrappers,
+} from './convert.ts';
 import { findUnsafeLatexIncludes, findUnsafeTypstIncludes, isSafeRelativePath } from './pathSafety.ts';
 import { ImportError, safeUnzip } from './zip.ts';
 
-test('isSafeRelativePath recusa caminhos que escapam da pasta', () => {
+test('isSafeRelativePath recusa caminhos que escapam da pasta ou iniciam com hífen (argument injection)', () => {
   assert.equal(isSafeRelativePath('capitulos/intro.tex'), true);
+  assert.equal(isSafeRelativePath('capitulos/'), true);
   assert.equal(isSafeRelativePath('../segredo'), false);
   assert.equal(isSafeRelativePath('a/../../b'), false);
   assert.equal(isSafeRelativePath('/etc/passwd'), false);
   assert.equal(isSafeRelativePath('C:/Windows'), false);
   assert.equal(isSafeRelativePath('~/x'), false);
   assert.equal(isSafeRelativePath('a\\b'), false);
+  assert.equal(isSafeRelativePath('--lua-filter=pwn.bib'), false);
+  assert.equal(isSafeRelativePath('-o=saida.json'), false);
+  assert.equal(isSafeRelativePath('sub/-flag.tex'), false);
 });
 
 test('findUnsafeLatexIncludes detecta \\input absoluto, relativo para cima e via macro', () => {
@@ -184,3 +193,116 @@ test('processDocxExport valida pacote OpenXML em pasta temporária e rejeita arq
     ImportError,
   );
 });
+
+test('safeUnzip bloqueia entradas cujo nome começa com hífen (SEC-01)', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'redija-sec01-'));
+  try {
+    const maliciousZip = zipSync({
+      'main.tex': strToU8('\\documentclass{article}\\begin{document}x\\end{document}'),
+      '--lua-filter=filtro.bib': strToU8('@article{a, title={x}}'),
+    });
+    await assert.rejects(
+      safeUnzip(maliciousZip, dir, { maxEntries: 10, maxUnzippedBytes: 4096 }),
+      ImportError,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('findUnsafeLatexIncludes bloqueia comment-splitting, 2º arg de \\subimport, \\InputIfFileExists e primitivas TeX (SEC-02)', () => {
+  assert.deepEqual(
+    findUnsafeLatexIncludes(
+      '\\documentclass[12pt]{abntex2}\n\\usepackage[utf8]{inputenc}\n\\usepackage{amsmath,amssymb}\n\\subimport{capitulos/}{intro.tex}',
+    ),
+    [],
+  );
+  assert.equal(findUnsafeLatexIncludes('\\input%comentario\n{/etc/passwd}').length, 1);
+  assert.equal(findUnsafeLatexIncludes('\\subimport{capitulos/}{../../etc/passwd}').length, 1);
+  assert.equal(findUnsafeLatexIncludes('\\InputIfFileExists{/etc/passwd}{sim}{nao}').length, 1);
+  assert.equal(findUnsafeLatexIncludes('\\IfFileExists{../segredo}{sim}{nao}').length, 1);
+  assert.equal(findUnsafeLatexIncludes('\\usepackage{graphicx,../pacote}').length, 1);
+  assert.equal(findUnsafeLatexIncludes('\\openin1=/etc/passwd').length, 1);
+  assert.equal(findUnsafeLatexIncludes('\\@@input /etc/passwd').length, 1);
+  assert.equal(findUnsafeLatexIncludes('\\csname input\\endcsname{/etc/passwd}').length, 1);
+});
+
+test('collectUnsafeLatexIncludesInProject e convertUpload bloqueiam LFI escondido em .sty/.cls ou arquivos incluídos (SEC-02)', async () => {
+  const virtualFiles: Record<string, string> = {
+    'main.tex': '\\documentclass{article}\n\\usepackage{meupacote}\n\\input{dados/trecho.txt}\n\\begin{document}Oi\\end{document}',
+    'meupacote.sty': '\\ProvidesPackage{meupacote}\n\\verbatiminput{/etc/passwd}',
+    'dados/trecho.txt': '\\input{../../segredo}',
+  };
+  const unsafe = await collectUnsafeLatexIncludesInProject(
+    Object.keys(virtualFiles),
+    'main.tex',
+    async (f) => virtualFiles[f] ?? '',
+  );
+  assert.equal(unsafe.length, 2);
+
+  // Valida o fluxo completo de convertUpload antes de invocar o Pandoc
+  const styZip = zipSync({
+    'main.tex': strToU8('\\documentclass{article}\\usepackage{inst}\\begin{document}Oi\\end{document}'),
+    'inst.sty': strToU8('\\input{/etc/passwd}'),
+  });
+  await assert.rejects(
+    convertUpload('projeto.zip', styZip),
+    /referencia arquivos fora do projeto/,
+  );
+});
+
+test('collectUnsafeTypstIncludesInProject segue #include de extensões arbitrárias (SEC-02)', async () => {
+  const virtualFiles: Record<string, string> = {
+    'main.typ': '#include "anexos/bloco.txt"\n= Título',
+    'anexos/bloco.txt': '#read("../../etc/passwd")',
+  };
+  const unsafe = await collectUnsafeTypstIncludesInProject(
+    Object.keys(virtualFiles),
+    async (f) => virtualFiles[f] ?? '',
+  );
+  assert.equal(unsafe.length, 1);
+});
+
+test('isOriginAllowed bloqueia localhost não listado em produção e respeita allowlist (SEC-06)', () => {
+  const prodAllowed = ['https://app.redija.com.br'];
+  assert.equal(isOriginAllowed('http://localhost:5173', prodAllowed, true), false);
+  assert.equal(isOriginAllowed('http://127.0.0.1:3000', prodAllowed, true), false);
+  assert.equal(isOriginAllowed('https://app.redija.com.br', prodAllowed, true), true);
+
+  const devAllowed = ['https://dev.redija.com.br', 'http://localhost:3000'];
+  assert.equal(isOriginAllowed('http://localhost:3000', devAllowed, true), true);
+  assert.equal(isOriginAllowed('http://localhost:9999', devAllowed, true), false);
+});
+
+test('extractClientIp e createRateLimiter impedem bypass por spoofing de X-Forwarded-For e limitam memória (SEC-06)', async () => {
+  assert.equal(extractClientIp('1.2.3.4, 5.6.7.8, 203.0.113.50'), '203.0.113.50');
+  assert.equal(extractClientIp(undefined, '198.51.100.10'), '198.51.100.10');
+  assert.equal(extractClientIp('', undefined), 'local');
+
+  const limiter = createRateLimiter(2, 3);
+  assert.equal(limiter('ip-1'), true);
+  assert.equal(limiter('ip-1'), true);
+  assert.equal(limiter('ip-1'), false);
+
+  // Evicção com memória limitada quando novas chaves chegam na mesma janela
+  assert.equal(limiter('ip-2'), true);
+  assert.equal(limiter('ip-3'), true);
+  assert.equal(limiter('ip-4'), true);
+
+  // Valida no app Hono que trocar o primeiro IP de X-Forwarded-For não burla o rate limit
+  const app = createApp();
+  let lastStatus = 200;
+  for (let i = 0; i < 15; i++) {
+    const res = await app.request('http://localhost/export', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': `10.0.0.${i}, 203.0.113.99`,
+      },
+      body: JSON.stringify({}),
+    });
+    lastStatus = res.status;
+  }
+  assert.equal(lastStatus, 429);
+});
+
