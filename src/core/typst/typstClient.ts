@@ -60,6 +60,7 @@ interface ActiveRenderSession {
     pageCount: number,
     info: PageDimension,
   ) => HTMLCanvasElement | null;
+  onPageDrawn?: (pageIndex: number, widthPx: number, heightPx: number) => void;
   resolve: (pages: PageDimension[]) => void;
   reject: (err: Error) => void;
   timeoutId?: ReturnType<typeof setTimeout>;
@@ -199,6 +200,7 @@ function getWorker(): Worker {
               const ctx = canvas.getContext('2d');
               if (ctx) {
                 ctx.drawImage(imageBitmap, 0, 0);
+                activeRenderSession.onPageDrawn?.(pageIndex, widthPx, heightPx);
               }
             }
           } finally {
@@ -276,7 +278,9 @@ export async function compileToVector(
     error?: string;
   }>((resolve) => {
     const timeoutId = setTimeout(() => {
-      console.warn(`[TypstClient] Compilação do vetor excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`);
+      console.warn(
+        `[TypstClient] Compilação do vetor excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`,
+      );
       restartWorker();
     }, WORKER_TIMEOUT_MS);
 
@@ -324,12 +328,21 @@ export async function compileToPdf(
     error?: string;
   }>((resolve) => {
     const timeoutId = setTimeout(() => {
-      console.warn(`[TypstClient] Compilação PDF excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`);
+      console.warn(
+        `[TypstClient] Compilação PDF excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`,
+      );
       restartWorker();
     }, WORKER_TIMEOUT_MS);
 
     pendingCompileRequests.set(id, { resolve, timeoutId });
-    worker.postMessage({ id, type: 'compile-pdf', files, binaryFiles, requestedFont, packageArchives });
+    worker.postMessage({
+      id,
+      type: 'compile-pdf',
+      files,
+      binaryFiles,
+      requestedFont,
+      packageArchives,
+    });
   });
 
   return {
@@ -338,6 +351,20 @@ export async function compileToPdf(
     compileTimeMs: raw.compileTimeMs,
     error: raw.error,
   };
+}
+
+/**
+ * Interrompe imediatamente qualquer sessão de rasterização em andamento no Worker
+ * (ex.: ao desmontar o PdfPreview ou alternar para "Código Typst").
+ */
+export function cancelActiveRender(): void {
+  if (activeRenderSession) {
+    if (activeRenderSession.timeoutId) clearTimeout(activeRenderSession.timeoutId);
+    activeRenderSession = null;
+  }
+  if (workerInstance) {
+    workerInstance.postMessage({ type: 'cancel-render' });
+  }
 }
 
 /**
@@ -355,6 +382,8 @@ export async function renderVectorToCanvases(
   ) => HTMLCanvasElement | null,
   pixelPerPt = 2.5,
   backgroundColor = '#ffffff',
+  pageIndices?: number[],
+  onPageDrawn?: (pageIndex: number, widthPx: number, heightPx: number) => void,
 ): Promise<PageDimension[]> {
   const worker = getWorker();
   const id = ++requestCounter;
@@ -367,13 +396,16 @@ export async function renderVectorToCanvases(
 
   return new Promise<PageDimension[]>((resolve, reject) => {
     const timeoutId = setTimeout(() => {
-      console.warn(`[TypstClient] Renderização de páginas excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`);
+      console.warn(
+        `[TypstClient] Renderização de páginas excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`,
+      );
       restartWorker();
     }, WORKER_TIMEOUT_MS);
 
     activeRenderSession = {
       id,
       getCanvasForPage,
+      onPageDrawn,
       resolve,
       reject,
       timeoutId,
@@ -381,8 +413,22 @@ export async function renderVectorToCanvases(
 
     const payload =
       typeof artifactOrId === 'number'
-        ? { id, type: 'render-pages', artifactId: artifactOrId, pixelPerPt, backgroundColor }
-        : { id, type: 'render-pages', artifact: artifactOrId, pixelPerPt, backgroundColor };
+        ? {
+            id,
+            type: 'render-pages',
+            artifactId: artifactOrId,
+            pixelPerPt,
+            backgroundColor,
+            ...(pageIndices ? { pageIndices } : {}),
+          }
+        : {
+            id,
+            type: 'render-pages',
+            artifact: artifactOrId,
+            pixelPerPt,
+            backgroundColor,
+            ...(pageIndices ? { pageIndices } : {}),
+          };
     worker.postMessage(payload);
   });
 }
@@ -398,7 +444,9 @@ export async function getVectorPagesInfo(
 
   const raw = await new Promise<{ pages?: PageDimension[]; error?: string }>((resolve) => {
     const timeoutId = setTimeout(() => {
-      console.warn(`[TypstClient] Obtenção de páginas excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`);
+      console.warn(
+        `[TypstClient] Obtenção de páginas excedeu ${WORKER_TIMEOUT_MS}ms. Reiniciando worker...`,
+      );
       restartWorker();
     }, WORKER_TIMEOUT_MS);
 
