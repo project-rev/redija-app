@@ -1077,6 +1077,7 @@ export const App: React.FC = () => {
               fallbackMessage="O editor visual encontrou uma falha temporária. Seus parágrafos e citações continuam preservados com segurança."
             >
               <Editor
+                projectId={project.id}
                 blocks={effectiveProject.blocks}
                 metadata={project.metadata}
                 references={project.references}

@@ -252,6 +252,25 @@ export async function getProjectAssetBlobs(hashes: string[]): Promise<Record<str
 }
 
 /**
+ * Lê apenas o tamanho em bytes (`byteSize`) dos assets salvos na tabela `projectAssets`,
+ * sem converter Blobs em Base64 nem alocar ObjectURLs.
+ */
+export async function getProjectAssetByteSizes(
+  hashes: string[],
+): Promise<Record<string, number>> {
+  if (hashes.length === 0) return {};
+  const rows = await db.projectAssets.bulkGet(hashes);
+  const result: Record<string, number> = {};
+  for (let i = 0; i < hashes.length; i++) {
+    const row = rows[i];
+    if (row && typeof row.byteSize === 'number') {
+      result[hashes[i]] = row.byteSize;
+    }
+  }
+  return result;
+}
+
+/**
  * Persiste `Blob`s baixados do Drive diretamente na tabela `projectAssets` (cache-first).
  */
 export async function saveProjectAssetBlobs(

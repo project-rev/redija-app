@@ -18,17 +18,38 @@ import { getReferenceIndexMap } from '@/core/transpiler/abntLinter';
 import { CollaboratorPresence } from '@/core/collaboration/yjsCollabProvider';
 import {
   calculateProjectImageBytes,
+  dismissProjectMediaAdvisory,
+  evaluateFileMediaAdvisory,
+  evaluateProjectMediaAdvisories,
+  formatBytes,
   getBlockImages,
   getDataUrlByteSize,
+  isProjectMediaAdvisoryDismissed,
   MAX_IMAGES_PER_BLOCK,
   validateMultipleImageUploadsForProject,
 } from '@/core/storage/imageQuota';
+import { readImageDimensions } from '@/core/storage/imageOptimizer';
+import {
+  optimizeImageForPrintOffThread,
+  optimizeProjectImagesBatch,
+  type BatchImageOptimizationItem,
+  type BatchOptimizationProgress,
+} from '@/core/storage/imageOptimizerClient';
+import {
+  blobToDataUrl,
+  dataUrlToBlob,
+  getProjectAssetBlobs,
+  getProjectAssetByteSizes,
+} from '@/core/storage/db';
+import { isAssetReference } from '@/core/collaboration/yjsDocument';
 import { copyVisualBlockToPresentation } from '@/core/transpiler/slideGenerator';
 import {
+  AlertTriangle,
   ArrowUpRight,
   FileEdit,
   FileText,
   Image as ImageIcon,
+  Info,
   LayoutTemplate,
   Loader2,
   Mic,
@@ -62,8 +83,13 @@ import {
 } from './editor/blockHelpers';
 import { SourceFigurePickerModal } from './editor/SourceFigurePickerModal';
 import { EditorBlockRow } from './editor/EditorBlockRow';
+import type {
+  FileImageAdvisoryEntry,
+  ImageOptimizationFeedback,
+} from './editor/blocks/ImageBlockItem';
 
 interface EditorProps {
+  projectId?: string;
   blocks: Block[];
   metadata?: DocumentMetadata;
   references: AcademicReference[];
@@ -113,6 +139,7 @@ interface EditorProps {
 }
 
 export const Editor = React.memo<EditorProps>(({
+  projectId,
   blocks,
   metadata,
   references,
@@ -153,6 +180,20 @@ export const Editor = React.memo<EditorProps>(({
   const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
   const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
   const [imageErrorByBlock, setImageErrorByBlock] = useState<Record<string, string | null>>({});
+  const [fileAdvisoriesByBlock, setFileAdvisoriesByBlock] = useState<
+    Record<string, FileImageAdvisoryEntry[]>
+  >({});
+  const [optimizingImageByBlock, setOptimizingImageByBlock] = useState<
+    Record<string, string | null>
+  >({});
+  const [optimizationFeedbackByBlock, setOptimizationFeedbackByBlock] = useState<
+    Record<string, ImageOptimizationFeedback | null>
+  >({});
+  const [dismissedProjectAdvisoryKeys, setDismissedProjectAdvisoryKeys] = useState<
+    Record<string, boolean>
+  >({});
+  const [assetByteSizesByHash, setAssetByteSizesByHash] = useState<Record<string, number>>({});
+  const [batchOptProgress, setBatchOptProgress] = useState<BatchOptimizationProgress | null>(null);
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
   const [isSourceFigurePickerOpen, setIsSourceFigurePickerOpen] = useState(false);
 
@@ -175,10 +216,88 @@ export const Editor = React.memo<EditorProps>(({
     [references, referenceOrdering, refIndexMapBlocks],
   );
   const hasAnyImageBlock = useMemo(() => blocks.some((b) => b.type === 'image'), [blocks]);
-  const totalProjectImageBytes = useMemo(
-    () => (hasAnyImageBlock ? calculateProjectImageBytes(blocks, metadata) : 0),
-    [hasAnyImageBlock, blocks, metadata],
+  const referencedAssetHashes = useMemo(() => {
+    const hashes = new Set<string>();
+    if (metadata?.institutionLogoDataUrl && isAssetReference(metadata.institutionLogoDataUrl)) {
+      hashes.add(metadata.institutionLogoDataUrl);
+    }
+    for (const block of blocks) {
+      if (block.type !== 'image') continue;
+      for (const item of getBlockImages(block)) {
+        if (isAssetReference(item.dataUrl)) {
+          hashes.add(item.dataUrl);
+        }
+      }
+    }
+    return Array.from(hashes);
+  }, [blocks, metadata?.institutionLogoDataUrl]);
+
+  useEffect(() => {
+    const missing = referencedAssetHashes.filter((hash) => assetByteSizesByHash[hash] === undefined);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void getProjectAssetByteSizes(missing).then((sizes) => {
+      if (cancelled || Object.keys(sizes).length === 0) return;
+      setAssetByteSizesByHash((prev) => ({ ...prev, ...sizes }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [referencedAssetHashes, assetByteSizesByHash]);
+
+  const totalProjectImageBytes = useMemo(() => {
+    if (!hasAnyImageBlock && !metadata?.institutionLogoDataUrl) return 0;
+    let total = 0;
+    if (metadata?.institutionLogoDataUrl) {
+      total += isAssetReference(metadata.institutionLogoDataUrl)
+        ? (assetByteSizesByHash[metadata.institutionLogoDataUrl] ?? 0)
+        : getDataUrlByteSize(metadata.institutionLogoDataUrl);
+    }
+    for (const block of blocks) {
+      if (block.type !== 'image') continue;
+      for (const item of getBlockImages(block)) {
+        total += isAssetReference(item.dataUrl)
+          ? (assetByteSizesByHash[item.dataUrl] ?? 0)
+          : getDataUrlByteSize(item.dataUrl);
+      }
+    }
+    return total;
+  }, [hasAnyImageBlock, blocks, metadata?.institutionLogoDataUrl, assetByteSizesByHash]);
+
+  const effectiveProjectId = projectId || 'local-project';
+  const projectMediaAdvisories = useMemo(() => {
+    if (!hasAnyImageBlock && !metadata?.institutionLogoDataUrl) return [];
+    return evaluateProjectMediaAdvisories(
+      {
+        id: effectiveProjectId,
+        blocks,
+        metadata: metadata ?? ({} as DocumentMetadata),
+      } as DocumentProject,
+      { totalBytesOverride: totalProjectImageBytes },
+    );
+  }, [effectiveProjectId, hasAnyImageBlock, blocks, metadata, totalProjectImageBytes]);
+
+  const visibleProjectMediaAdvisories = useMemo(
+    () =>
+      projectMediaAdvisories.filter((adv) => {
+        const key = `${effectiveProjectId}:${adv.id}`;
+        if (dismissedProjectAdvisoryKeys[key]) return false;
+        return !isProjectMediaAdvisoryDismissed(effectiveProjectId, adv.id);
+      }),
+    [projectMediaAdvisories, effectiveProjectId, dismissedProjectAdvisoryKeys],
   );
+
+  const handleDismissProjectAdvisory = useCallback(
+    (advisoryId: string) => {
+      dismissProjectMediaAdvisory(effectiveProjectId, advisoryId);
+      setDismissedProjectAdvisoryKeys((prev) => ({
+        ...prev,
+        [`${effectiveProjectId}:${advisoryId}`]: true,
+      }));
+    },
+    [effectiveProjectId],
+  );
+
   const sectionNumbers = useMemo(() => computeSectionNumbers(blocks), [blocks]);
   const collabByBlockId = useMemo(() => {
     const map = new Map<string, CollaboratorPresence>();
@@ -197,6 +316,8 @@ export const Editor = React.memo<EditorProps>(({
   const onFocusBlockRef = useRef(onFocusBlock);
   const draggedBlockIdRef = useRef(draggedBlockId);
   const dictationRequestRef = useRef(dictation.requestStartDictation);
+  const assetByteSizesByHashRef = useRef(assetByteSizesByHash);
+  const batchOptAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     blocksRef.current = blocks;
@@ -207,6 +328,7 @@ export const Editor = React.memo<EditorProps>(({
     onFocusBlockRef.current = onFocusBlock;
     draggedBlockIdRef.current = draggedBlockId;
     dictationRequestRef.current = dictation.requestStartDictation;
+    assetByteSizesByHashRef.current = assetByteSizesByHash;
   }, [
     blocks,
     metadata,
@@ -216,7 +338,15 @@ export const Editor = React.memo<EditorProps>(({
     onFocusBlock,
     draggedBlockId,
     dictation.requestStartDictation,
+    assetByteSizesByHash,
   ]);
+
+  useEffect(() => {
+    return () => {
+      batchOptAbortRef.current?.abort();
+      batchOptAbortRef.current = null;
+    };
+  }, []);
 
   const updateBlockContent = useCallback((id: string, content: string) => {
     if (readOnlyRef.current) return;
@@ -451,20 +581,16 @@ export const Editor = React.memo<EditorProps>(({
       }
 
       setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
+      setOptimizationFeedbackByBlock((prev) => ({ ...prev, [blockId]: null }));
 
       Promise.all(
-        filesToProcess.map(
-          (file) =>
-            new Promise<SubImageItem>((resolve, reject) => {
+        filesToProcess.map(async (file, fileIdx) => {
+          const [dataUrl, dims] = await Promise.all([
+            new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => {
                 if (typeof reader.result === 'string') {
-                  resolve({
-                    id: crypto.randomUUID(),
-                    dataUrl: reader.result,
-                    mime: file.type,
-                    label: '',
-                  });
+                  resolve(reader.result);
                 } else {
                   reject(new Error('Falha ao ler imagem'));
                 }
@@ -472,13 +598,52 @@ export const Editor = React.memo<EditorProps>(({
               reader.onerror = () => reject(new Error('Falha ao ler imagem'));
               reader.readAsDataURL(file);
             }),
-        ),
+            readImageDimensions(file).catch(() => null),
+          ]);
+
+          const targetId =
+            isReplacingSingle && replaceIndex !== undefined && fileIdx === 0
+              ? existingImages[replaceIndex].id
+              : crypto.randomUUID();
+
+          const advisories = evaluateFileMediaAdvisory({
+            byteSize: file.size,
+            width: dims?.width,
+            height: dims?.height,
+            mime: file.type,
+          });
+
+          const item: SubImageItem = {
+            id: targetId,
+            dataUrl,
+            mime: file.type,
+            label:
+              isReplacingSingle && replaceIndex !== undefined && fileIdx === 0
+                ? existingImages[replaceIndex].label
+                : '',
+          };
+
+          const advisoryEntry: FileImageAdvisoryEntry | null =
+            advisories.length > 0
+              ? {
+                  imageId: targetId,
+                  byteSize: file.size,
+                  width: dims?.width,
+                  height: dims?.height,
+                  mime: file.type,
+                  advisories,
+                }
+              : null;
+
+          return { item, advisoryEntry };
+        }),
       )
-        .then((loadedItems) => {
+        .then((loadedEntries) => {
+          const loadedItems = loadedEntries.map((e) => e.item);
           let nextImages: SubImageItem[];
           if (isReplacingSingle && replaceIndex !== undefined) {
             nextImages = existingImages.map((item, idx) =>
-              idx === replaceIndex ? { ...loadedItems[0], id: item.id, label: item.label } : item,
+              idx === replaceIndex ? loadedItems[0] : item,
             );
           } else {
             nextImages = [...existingImages, ...loadedItems].slice(0, MAX_IMAGES_PER_BLOCK);
@@ -488,6 +653,23 @@ export const Editor = React.memo<EditorProps>(({
             subImages: nextImages,
             imageDataUrl: undefined,
             imageMime: undefined,
+          });
+
+          const newAdvisories = loadedEntries
+            .map((e) => e.advisoryEntry)
+            .filter((entry): entry is FileImageAdvisoryEntry => entry !== null);
+
+          setFileAdvisoriesByBlock((prev) => {
+            const currentList = prev[blockId] ?? [];
+            const validIds = new Set(nextImages.map((img) => img.id));
+            const replacedIds = new Set(loadedItems.map((img) => img.id));
+            const kept = currentList.filter(
+              (entry) => validIds.has(entry.imageId) && !replacedIds.has(entry.imageId),
+            );
+            return {
+              ...prev,
+              [blockId]: [...kept, ...newAdvisories],
+            };
           });
         })
         .catch(() => {
@@ -512,8 +694,15 @@ export const Editor = React.memo<EditorProps>(({
       const targetBlock = blocksRef.current.find((b) => b.id === blockId);
       if (!targetBlock) return;
       const existingImages = getBlockImages(targetBlock);
+      const removedImage = existingImages[removeIndex];
       const nextImages = existingImages.filter((_, idx) => idx !== removeIndex);
       setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
+      if (removedImage) {
+        setFileAdvisoriesByBlock((prev) => ({
+          ...prev,
+          [blockId]: (prev[blockId] ?? []).filter((entry) => entry.imageId !== removedImage.id),
+        }));
+      }
       updateBlockMeta(blockId, {
         subImages: nextImages.length > 0 ? nextImages : undefined,
         imageDataUrl: undefined,
@@ -526,6 +715,8 @@ export const Editor = React.memo<EditorProps>(({
   const handleClearImage = useCallback(
     (blockId: string) => {
       setImageErrorByBlock((prev) => ({ ...prev, [blockId]: null }));
+      setFileAdvisoriesByBlock((prev) => ({ ...prev, [blockId]: [] }));
+      setOptimizationFeedbackByBlock((prev) => ({ ...prev, [blockId]: null }));
       updateBlockMeta(blockId, {
         subImages: undefined,
         imageDataUrl: undefined,
@@ -534,6 +725,182 @@ export const Editor = React.memo<EditorProps>(({
     },
     [updateBlockMeta],
   );
+
+  const handleDismissFileAdvisory = useCallback((blockId: string, imageId: string) => {
+    setFileAdvisoriesByBlock((prev) => ({
+      ...prev,
+      [blockId]: (prev[blockId] ?? []).filter((entry) => entry.imageId !== imageId),
+    }));
+  }, []);
+
+  const handleDismissOptimizationFeedback = useCallback((blockId: string) => {
+    setOptimizationFeedbackByBlock((prev) => ({ ...prev, [blockId]: null }));
+  }, []);
+
+  const handleOptimizeBlockImage = useCallback(
+    async (blockId: string, imageId: string) => {
+      if (readOnlyRef.current) return;
+      const targetBlock = blocksRef.current.find((b) => b.id === blockId);
+      if (!targetBlock) return;
+      const existingImages = getBlockImages(targetBlock);
+      const targetIndex = existingImages.findIndex((img) => img.id === imageId);
+      if (targetIndex === -1) return;
+
+      const targetItem = existingImages[targetIndex];
+      setOptimizingImageByBlock((prev) => ({ ...prev, [blockId]: imageId }));
+
+      try {
+        let sourceBlob: Blob | null = null;
+        if (isAssetReference(targetItem.dataUrl)) {
+          const blobs = await getProjectAssetBlobs([targetItem.dataUrl]);
+          sourceBlob = blobs[targetItem.dataUrl] ?? null;
+        } else {
+          sourceBlob = dataUrlToBlob(targetItem.dataUrl).blob;
+        }
+
+        if (!sourceBlob) {
+          toast.error('Não foi possível localizar os dados da imagem para otimização.');
+          return;
+        }
+
+        const result = await optimizeImageForPrintOffThread(sourceBlob);
+
+        if (result.wasOptimized) {
+          const nextDataUrl = await blobToDataUrl(result.blob, result.mime);
+          const latestBlock = blocksRef.current.find((b) => b.id === blockId);
+          const latestImages = latestBlock ? getBlockImages(latestBlock) : existingImages;
+          const nextImages = latestImages.map((img) =>
+            img.id === imageId ? { ...img, dataUrl: nextDataUrl, mime: result.mime } : img,
+          );
+
+          updateBlockMeta(blockId, {
+            subImages: nextImages,
+            imageDataUrl: undefined,
+            imageMime: undefined,
+          });
+        }
+
+        setFileAdvisoriesByBlock((prev) => ({
+          ...prev,
+          [blockId]: (prev[blockId] ?? []).filter((entry) => entry.imageId !== imageId),
+        }));
+
+        setOptimizationFeedbackByBlock((prev) => ({
+          ...prev,
+          [blockId]: {
+            imageId,
+            originalBytes: result.originalBytes,
+            optimizedBytes: result.optimizedBytes,
+            savedBytes: result.savedBytes,
+            wasOptimized: result.wasOptimized,
+            wasResized: result.wasResized,
+            width: result.width,
+            height: result.height,
+          },
+        }));
+      } catch {
+        toast.error('Não foi possível otimizar a imagem. O arquivo original foi mantido.');
+      } finally {
+        setOptimizingImageByBlock((prev) => ({ ...prev, [blockId]: null }));
+      }
+    },
+    [updateBlockMeta],
+  );
+
+  const handleCancelBatchOptimization = useCallback(() => {
+    batchOptAbortRef.current?.abort();
+  }, []);
+
+  const handleOptimizeProjectImagesBatch = useCallback(async () => {
+    if (readOnlyRef.current || batchOptAbortRef.current) return;
+
+    const MIN_BATCH_CANDIDATE_BYTES = 250 * 1024;
+    const items: BatchImageOptimizationItem[] = [];
+
+    for (const block of blocksRef.current) {
+      if (block.type !== 'image') continue;
+      for (const img of getBlockImages(block)) {
+        const estimatedBytes = isAssetReference(img.dataUrl)
+          ? (assetByteSizesByHashRef.current[img.dataUrl] ?? null)
+          : getDataUrlByteSize(img.dataUrl);
+
+        if (estimatedBytes !== null && estimatedBytes < MIN_BATCH_CANDIDATE_BYTES) {
+          continue;
+        }
+
+        const capturedDataUrl = img.dataUrl;
+        items.push({
+          blockId: block.id,
+          imageId: img.id,
+          loadBlob: async () => {
+            if (isAssetReference(capturedDataUrl)) {
+              const blobs = await getProjectAssetBlobs([capturedDataUrl]);
+              return blobs[capturedDataUrl] ?? null;
+            }
+            return dataUrlToBlob(capturedDataUrl).blob;
+          },
+        });
+      }
+    }
+
+    if (items.length === 0) {
+      toast.info('Todas as figuras do projeto já são leves (abaixo de 250 KB).');
+      return;
+    }
+
+    const controller = new AbortController();
+    batchOptAbortRef.current = controller;
+
+    try {
+      const summary = await optimizeProjectImagesBatch(items, {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          setBatchOptProgress(progress);
+        },
+        onItemOptimized: async (item, result) => {
+          const nextDataUrl = await blobToDataUrl(result.blob, result.mime);
+          const latestBlock = blocksRef.current.find((b) => b.id === item.blockId);
+          if (!latestBlock) return;
+          const latestImages = getBlockImages(latestBlock);
+          const nextImages = latestImages.map((img) =>
+            img.id === item.imageId ? { ...img, dataUrl: nextDataUrl, mime: result.mime } : img,
+          );
+          updateBlockMeta(item.blockId, {
+            subImages: nextImages,
+            imageDataUrl: undefined,
+            imageMime: undefined,
+          });
+          setFileAdvisoriesByBlock((prev) => ({
+            ...prev,
+            [item.blockId]: (prev[item.blockId] ?? []).filter(
+              (entry) => entry.imageId !== item.imageId,
+            ),
+          }));
+        },
+      });
+
+      if (summary.optimizedCount > 0) {
+        const figLabel =
+          summary.optimizedCount === 1 ? 'figura otimizada' : 'figuras otimizadas';
+        if (summary.cancelled) {
+          toast.info(
+            `Otimização interrompida: ${summary.optimizedCount} ${figLabel} (−${formatBytes(summary.totalSavedBytes)}).`,
+          );
+        } else {
+          toast.success(
+            `Otimização concluída: ${summary.optimizedCount} ${figLabel} (−${formatBytes(summary.totalSavedBytes)}).`,
+          );
+        }
+      } else if (!summary.cancelled) {
+        toast.info(
+          'As figuras do projeto já estão bem compactadas — os arquivos originais foram mantidos.',
+        );
+      }
+    } finally {
+      batchOptAbortRef.current = null;
+      setBatchOptProgress(null);
+    }
+  }, [updateBlockMeta]);
 
   const handleFocusRow = useCallback((blockId: string) => {
     setFocusedBlockId(blockId);
@@ -819,6 +1186,123 @@ export const Editor = React.memo<EditorProps>(({
             </div>
           )}
 
+          {/* Progresso da otimização local em lote (Web Worker sequencial, cancelável) */}
+          {batchOptProgress && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="project-batch-optimization-progress"
+              className="mb-3 px-3 py-2 rounded-xl border border-brand-200 bg-brand-50/90 dark:bg-brand-950/30 dark:border-brand-800/60 text-xs flex flex-wrap items-center justify-between gap-2 text-brand-950 dark:text-brand-200"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Loader2 className="w-3.5 h-3.5 text-brand-700 dark:text-brand-400 animate-spin shrink-0" aria-hidden="true" />
+                <span>
+                  Otimizando figuras para impressão em segundo plano (
+                  <strong>
+                    {batchOptProgress.completed}/{batchOptProgress.total}
+                  </strong>
+                  )
+                  {batchOptProgress.totalSavedBytes > 0 && (
+                    <>
+                      {' '}
+                      • economia parcial:{' '}
+                      <strong>−{formatBytes(batchOptProgress.totalSavedBytes)}</strong>
+                    </>
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelBatchOptimization}
+                data-testid="cancel-batch-optimization-button"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium shrink-0 transition-colors"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+                <span>Cancelar</span>
+              </button>
+            </div>
+          )}
+
+          {/* Avisos acumulados de mídia do projeto (contagem / MB totais — não bloqueante) */}
+          {visibleProjectMediaAdvisories.length > 0 && (
+            <div className="mb-3 space-y-2" data-testid="project-media-advisories">
+              {visibleProjectMediaAdvisories.map((advisory, idx) => {
+                const isWarning = advisory.severity === 'warning';
+                return (
+                  <div
+                    key={advisory.id}
+                    role="status"
+                    data-testid={`project-media-advisory-${advisory.id}`}
+                    className={`px-3 py-2 rounded-xl border text-xs flex flex-wrap sm:flex-nowrap items-start justify-between gap-2.5 ${
+                      isWarning
+                        ? 'bg-amber-50/90 border-amber-200 text-amber-950 dark:bg-amber-950/30 dark:border-amber-800/60 dark:text-amber-200'
+                        : 'bg-sky-50/90 border-sky-200 text-sky-950 dark:bg-sky-950/30 dark:border-sky-800/60 dark:text-sky-200'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      {isWarning ? (
+                        <AlertTriangle
+                          className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Info
+                          className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="space-y-0.5 leading-relaxed">
+                        <div className="font-semibold flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {isWarning ? 'Volume alto de mídia no projeto' : 'Uso de mídia no projeto'}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                              isWarning
+                                ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100'
+                                : 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-100'
+                            }`}
+                          >
+                            {formatBytes(totalProjectImageBytes)} / 250 MB
+                          </span>
+                        </div>
+                        <p className="text-slate-700 dark:text-slate-300">{advisory.message}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {idx === 0 && !readOnly && hasAnyImageBlock && !batchOptProgress && (
+                        <button
+                          type="button"
+                          onClick={() => void handleOptimizeProjectImagesBatch()}
+                          data-testid="optimize-project-images-batch-button"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold text-xs transition-colors ${
+                            isWarning
+                              ? 'bg-amber-700 hover:bg-amber-800 text-white'
+                              : 'bg-brand-700 hover:bg-brand-800 text-white'
+                          }`}
+                          title="Otimizar localmente figuras pesadas deste projeto em segundo plano"
+                        >
+                          <Sparkles className="w-3 h-3" aria-hidden="true" />
+                          <span>Otimizar figuras pesadas</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDismissProjectAdvisory(advisory.id)}
+                        data-testid={`dismiss-project-advisory-${advisory.id}`}
+                        aria-label="Dispensar aviso de mídia do projeto"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/80 hover:bg-white dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium shrink-0 transition-colors"
+                      >
+                        <span>Dispensar</span>
+                        <X className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* Estado inicial quando Defesa ou Pôster ainda não foi criado neste projeto */}
           {isVariantEmpty && (activeFormat === 'defense' || activeFormat === 'poster') && (
             <div
@@ -1082,6 +1566,9 @@ export const Editor = React.memo<EditorProps>(({
               }
               totalProjectImageBytes={totalProjectImageBytes}
               imageError={imageErrorByBlock[block.id]}
+              imageFileAdvisories={fileAdvisoriesByBlock[block.id]}
+              optimizingImageId={optimizingImageByBlock[block.id]}
+              imageOptimizationFeedback={optimizationFeedbackByBlock[block.id]}
               onFocusRow={handleFocusRow}
               onMoveBlock={moveBlock}
               onMoveUp={moveBlockUp}
@@ -1102,6 +1589,9 @@ export const Editor = React.memo<EditorProps>(({
               onUploadImages={handleUploadImages}
               onRemoveSubImage={handleRemoveSubImage}
               onClearImage={handleClearImage}
+              onOptimizeImage={handleOptimizeBlockImage}
+              onDismissFileAdvisory={handleDismissFileAdvisory}
+              onDismissOptimizationFeedback={handleDismissOptimizationFeedback}
               onTriggerDictation={handleTriggerDictation}
               onOpenReferenceModal={onOpenReferenceModal}
               onDragStart={handleDragStart}
