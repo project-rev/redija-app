@@ -109,7 +109,7 @@ describe('formatImportWarnings', () => {
     ];
     const text = formatImportWarnings(warnings)!;
     expect(text.split('\n')).toEqual([
-      'Alguns itens não puderam ser importados:',
+      'A importação pode não estar 100% igual ao original. Confira:',
       '• Imagem não encontrada no upload: a.png',
       '• Formato de imagem não suportado: fig0.pdf',
       '• Formato de imagem não suportado: fig1.pdf',

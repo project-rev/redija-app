@@ -1,0 +1,92 @@
+{
+  "slug": "uneb-tcc",
+  "institutionName": "Universidade do Estado da Bahia",
+  "institutionAcronym": "UNEB",
+  "cityState": "Salvador / BA",
+  "workTypes": ["TCC", "Monografia"],
+  "displayTitle": "TCC UNEB",
+  "description": "Modelo oficial de monografia da Universidade do Estado da Bahia (UNEB — DCET Campus I, baseado no template abnTeX2/cchetex e ABNT NBR 14724), com capa com brasão, folha de rosto, folha de aprovação, resumo, abstract, listas e sumário.",
+  "manualUrl": "https://portal.uneb.br/sistemasdeinformacao/wp-content/uploads/sites/110/2024/01/Template_TCC_UNEB.pdf",
+  "manualVersion": "Template TCC UNEB v4 (2024)",
+  "author": "Comunidade RedijaApp",
+  "aliases": [
+    "UNEB",
+    "Universidade do Estado da Bahia",
+    "DCET",
+    "DCET-I",
+    "Salvador",
+    "Bahia",
+    "Sistemas de Informacao",
+    "cchetex"
+  ],
+  "basePreset": "abnt_classic",
+  "baseTemplateType": "tcc",
+  "templateConfigOverrides": {
+    "fontFamily": "serif",
+    "fontSizePt": 12,
+    "lineSpacing": "1.5",
+    "paragraphIndentCm": 1.3,
+    "marginTopCm": 3,
+    "marginLeftCm": 3,
+    "marginBottomCm": 2,
+    "marginRightCm": 2,
+    "includeCoverPage": true,
+    "includeTitlePage": true,
+    "includeToc": true
+  },
+  "cover": {
+    "showLogo": true,
+    "logoPosition": "top",
+    "logoHeightCm": 2.4,
+    "uppercaseInstitution": true,
+    "uppercaseTitle": true,
+    "showCourse": true
+  },
+  "titlePage": {
+    "natureWidthPct": 50,
+    "showInstitution": false,
+    "showAdvisor": true,
+    "showCoadvisor": true
+  },
+  "preTextualOrder": [
+    "approval_page",
+    "dedicatory",
+    "acknowledgments",
+    "epigraph",
+    "abstract",
+    "foreign_abstract",
+    "figures_list",
+    "tables_list",
+    "boxes_list",
+    "abbreviations",
+    "symbols",
+    "toc"
+  ],
+  "defaultMetadata": {
+    "institution": "UNIVERSIDADE DO ESTADO DA BAHIA (UNEB), DEPARTAMENTO DE CIÊNCIAS EXATAS E DA TERRA, CAMPUS I",
+    "course": "CURSO DE BACHARELADO EM SISTEMAS DE INFORMAÇÃO",
+    "location": "Salvador",
+    "nature": "Monografia apresentada ao Curso de Bacharelado em Sistemas de Informação do Departamento de Ciências Exatas e da Terra (DCET) - Campus I, da Universidade do Estado da Bahia (UNEB), como requisito à obtenção do grau de bacharel em Sistemas de Informação.",
+    "includeApprovalPage": true,
+    "includeFiguresList": true,
+    "includeTablesList": true,
+    "includeBoxesList": true
+  },
+  "requiredFields": [
+    "title",
+    "author",
+    "institution",
+    "course",
+    "advisor",
+    "nature",
+    "abstract",
+    "keywords",
+    "foreignAbstract",
+    "includeApprovalPage"
+  ],
+  "linterOverrides": {
+    "requireApprovalPage": true,
+    "requireForeignAbstract": true,
+    "requireKeywords": true
+  }
+}

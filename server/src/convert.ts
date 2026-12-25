@@ -27,7 +27,21 @@ export interface ConvertResponse {
   bibliography: unknown[];
   /** Fonte do arquivo principal (LaTeX/Typst) para extração de metadados de template no front. */
   mainSource?: string;
+  /** Contagem de ambientes no fonte LaTeX (tabelas, figuras…), para o relatório de compatibilidade. */
+  sourceStats?: SourceStats;
+  /** Pacotes `.sty` do próprio projeto carregados no documento (ex.: `cchetex`). */
+  localPackages?: string[];
+  /** Siglas declaradas com `\newacronym`/`\newabbreviation` ("SIGLA: descrição"). */
+  acronyms?: string[];
   warnings: string[];
+}
+
+export interface SourceStats {
+  tables: number;
+  figures: number;
+  subfigures: number;
+  acronyms: number;
+  listings: number;
 }
 
 const PANDOC_READER: Record<SourceFormat, string> = {
@@ -189,7 +203,16 @@ export function normalizeAbntexEnvironments(source: string): string {
     // \setlength antes do primeiro \item impede o Pandoc de reconhecer a lista
     .replace(/\\setlength\s*\{\\(?:parskip|itemsep|parsep|topsep)\}\s*\{[^}]*\}/g, '')
     // Linha-modelo de tabulação (`xxxx \= xxxx \kill`) do ambiente tabbing não é conteúdo
-    .replace(/^[^\n%]*\\kill[ \t]*$/gm, '');
+    .replace(/^[^\n%]*\\kill[ \t]*$/gm, '')
+    // `\centering{...}`: o Pandoc descarta o argumento (a linha "Fonte:" some). Vira um grupo `{...}`
+    .replace(/\\centering\s*\{/g, '{')
+    // `\resizebox{L}{A}{<tabela>}` e similares são só ajuste de tamanho: o Pandoc perderia a tabela
+    .replace(/\\(?:resizebox\*?|scalebox|adjustbox)\s*\{[^{}]*\}\s*(?:\{[^{}]*\}\s*)?\{/g, '{')
+    // Opções do `lstlisting` (literate, basicstyle…) vazam para o código: mantém só a linguagem
+    .replace(/\\begin\{lstlisting\}\s*\[((?:[^[\]]|\[[^\]]*\])*)\]/g, (_w, opts: string) => {
+      const lang = opts.match(/language\s*=\s*\{?([A-Za-z+#]+)\}?/)?.[1];
+      return lang ? `\\begin{lstlisting}[language=${lang}]` : '\\begin{lstlisting}';
+    });
 
   out = out.replace(TABLE_ENV, (env) =>
     env
@@ -197,6 +220,137 @@ export function normalizeAbntexEnvironments(source: string): string {
       .replace(/\\end(?:firsthead|head|foot|lastfoot)\b/g, ''),
   );
   return out;
+}
+
+/** Ambientes de pré-texto cujo conteúdo costuma vir de `\input{...}` e que o Pandoc não expande bem. */
+const INPUT_IN_ENV = /\\begin\{(siglas|simbolos|epigrafe|dedicatoria)\}([\s\S]*?)\\end\{\1\}/g;
+
+const NEWACRONYM = new RegExp(
+  String.raw`\\(?:newacronym|newabbreviation)\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*(${BRACED_ARG})\s*(${BRACED_ARG})(?:\s*${BRACED_ARG})?`,
+  'g',
+);
+
+/** Converte `\newacronym{chave}{SIGLA}{descrição}` (glossaries) em `\item[SIGLA] descrição`. */
+export function acronymsToItems(text: string): string {
+  return text.replace(
+    NEWACRONYM,
+    (_w, short: string, long: string) => `\n\\item[${short.slice(1, -1)}] ${long.slice(1, -1)}\n`,
+  );
+}
+
+/** Deixa o conteúdo da epígrafe só com o texto (sem minipage, flushright, vspace, \textit{…} externo). */
+function simplifyEpigraph(body: string): string {
+  let out = body
+    .replace(/\\(?:begin|end)\{(?:flushright|flushleft|center|minipage)\}(?:\s*\{[^{}]*\})?/g, ' ')
+    .replace(/\\vspace\*?\s*\{[^{}]*\}/g, '')
+    .trim();
+  const wrapped = out.match(/^\\(?:textit|emph)\s*\{([\s\S]*)\}$/);
+  if (wrapped) out = wrapped[1].trim();
+  return out;
+}
+
+/**
+ * Traz o conteúdo de `\input{arquivo}` para dentro dos ambientes siglas/simbolos/epigrafe/dedicatoria
+ * (o Pandoc os deixaria como `Div` vazia) e ajusta o texto para virar lista/parágrafos.
+ */
+export function inlineEnvironmentInputs(
+  source: string,
+  mainFile: string,
+  readText: (f: string) => string | undefined,
+): string {
+  const mainDir = path.posix.dirname(mainFile);
+  const read = (name: string): string | undefined => {
+    const clean = name.trim().replace(/^"|"$/g, '');
+    const base = path.posix.normalize(path.posix.join(mainDir === '.' ? '' : mainDir, clean));
+    for (const candidate of [base, `${base}.tex`]) {
+      const text = readText(candidate);
+      if (text !== undefined) return text;
+    }
+    return undefined;
+  };
+  return source.replace(INPUT_IN_ENV, (whole, env: string, body: string) => {
+    const expanded = stripLatexComments(body).replace(/\\(?:input|include)\s*\{([^}]+)\}/g, (_w, name: string) =>
+      stripLatexComments(read(name) ?? ''),
+    );
+    if (expanded === stripLatexComments(body)) return whole;
+    const content = env === 'epigrafe' ? simplifyEpigraph(expanded) : acronymsToItems(expanded);
+    return `\\begin{${env}}\n${content}\n\\end{${env}}`;
+  });
+}
+
+/**
+ * Coleta os textos `.tex` efetivamente incluídos a partir de `mainFile` (seguindo `\input`/`\include`
+ * não comentados). Evita contar arquivos órfãos/comentados no `.zip` nas estatísticas de compatibilidade.
+ */
+export function collectIncludedTexTexts(
+  mainFile: string,
+  readText: (f: string) => string | undefined,
+): string[] {
+  const mainDir = path.posix.dirname(mainFile);
+  const resolve = (name: string, fromDir: string): string | undefined => {
+    const clean = name.trim().replace(/^"|"$/g, '');
+    if (!clean || clean.includes('\\')) return undefined;
+    for (const baseDir of [fromDir, mainDir]) {
+      const joined = path.posix.normalize(path.posix.join(baseDir === '.' ? '' : baseDir, clean));
+      for (const candidate of [joined, `${joined}.tex`]) {
+        if (readText(candidate) !== undefined) return candidate;
+      }
+    }
+    return undefined;
+  };
+
+  const seen = new Set<string>([mainFile]);
+  const queue = [mainFile];
+  const texts: string[] = [];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const text = readText(current);
+    if (text === undefined) continue;
+    texts.push(text);
+    const currentDir = path.posix.dirname(current);
+    for (const m of stripLatexComments(text).matchAll(/\\(?:input|include|subfile)\s*\{([^}]+)\}/g)) {
+      const target = resolve(m[1], currentDir);
+      if (target && !seen.has(target)) {
+        seen.add(target);
+        queue.push(target);
+      }
+    }
+  }
+  return texts;
+}
+
+/** Siglas de `\newacronym{chave}{SIGLA}{descrição}` nos arquivos incluídos, como "SIGLA: descrição". */
+export function extractAcronyms(texts: string[]): string[] {
+  const seen = new Set<string>();
+  for (const raw of texts) {
+    for (const m of stripLatexComments(raw).matchAll(NEWACRONYM)) {
+      seen.add(`${m[1].slice(1, -1).trim()}: ${m[2].slice(1, -1).trim()}`);
+    }
+  }
+  return [...seen];
+}
+
+/** Totais de ambientes no fonte, para comparar com o que chegou ao projeto (relatório de compatibilidade). */
+export function countSourceStructures(texts: string[]): SourceStats {
+  const stats: SourceStats = { tables: 0, figures: 0, subfigures: 0, acronyms: 0, listings: 0 };
+  for (const raw of texts) {
+    const t = stripLatexComments(raw);
+    // Conta `table`/`quadro` que contêm `tabular`/`longtable` (ignora floats `table` usados só para código)
+    const tableFloats = t.match(/\\begin\{(?:table|quadro)\*?\}[\s\S]*?\\end\{(?:table|quadro)\*?\}/g) ?? [];
+    for (const env of tableFloats) {
+      if (/\\begin\{(?:tabular|tabularx|tabulary|longtable|array)\b/.test(env)) {
+        stats.tables += 1;
+      }
+    }
+    // `longtable` solto fora de `table`/`quadro`
+    const outsideFloats = t.replace(/\\begin\{(?:table|quadro)\*?\}[\s\S]*?\\end\{(?:table|quadro)\*?\}/g, '');
+    stats.tables += (outsideFloats.match(/\\begin\{longtable\}/g) ?? []).length;
+    stats.figures += (t.match(/\\begin\{figure\*?\}/g) ?? []).length;
+    stats.subfigures += (t.match(/\\begin\{subfigure\}/g) ?? []).length;
+    stats.acronyms += (t.match(/\\(?:newacronym|newabbreviation)\b/g) ?? []).length;
+    stats.listings += (t.match(/\\begin\{(?:lstlisting|verbatim|minted)\}/g) ?? []).length;
+  }
+  return stats;
 }
 
 /** Nomes pelos quais os .sty enviados no upload podem ser carregados (`style/ucsal` e `ucsal`). */
@@ -209,6 +363,21 @@ export function localPackageNames(files: string[]): Set<string> {
     names.add(path.posix.basename(withoutExt).toLowerCase());
   }
   return names;
+}
+
+/** Pacotes `.sty` do upload que o documento principal carrega (`\usepackage{./nao_editar/config/cchetex}`). */
+export function usedLocalPackages(mainSource: string, files: string[]): Set<string> {
+  const local = localPackageNames(files);
+  const used = new Set<string>();
+  for (const m of stripLatexComments(mainSource).matchAll(/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)) {
+    for (const raw of m[1].split(',')) {
+      const name = raw.trim().replace(/^\.\//, '').replace(/\.sty$/i, '');
+      if (name && (local.has(name.toLowerCase()) || local.has(path.posix.basename(name).toLowerCase()))) {
+        used.add(path.posix.basename(name));
+      }
+    }
+  }
+  return used;
 }
 
 /** Remove `\usepackage`/`\RequirePackage` de pacotes locais, mantendo os demais da mesma lista. */
@@ -600,7 +769,9 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
       let mainAdjusted = textCache.get(mainFile) ?? '';
       for (const f of files.filter((name) => /\.(tex|latex)$/i.test(name))) {
         const original = textCache.get(f) ?? '';
-        let adjusted = moveTableNotesOutside(normalizeAbntexEnvironments(original));
+        let adjusted = moveTableNotesOutside(
+          normalizeAbntexEnvironments(inlineEnvironmentInputs(original, f, (name) => textCache.get(name))),
+        );
         if (ignoreLocalPackages) adjusted = removeLocalPackages(adjusted, localPackages);
         if (adjusted !== original) await writeFile(path.join(root, f), adjusted, 'utf8');
         if (f === mainFile) mainAdjusted = adjusted;
@@ -657,8 +828,10 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
     const bibliography = await convertBibliographies(bibFiles, root, warnings);
 
     let mainSource: string | undefined;
+    let includedTexTexts: string[] | undefined;
     if (format === 'latex') {
       mainSource = expandLatexPreamble(mainFile, (f) => textCache.get(f)).slice(0, config.maxSourceEchoBytes);
+      includedTexTexts = collectIncludedTexTexts(mainFile, (f) => textCache.get(f));
     } else if (format === 'typst') {
       mainSource = (textCache.get(mainFile) ?? '').slice(0, config.maxSourceEchoBytes);
     }
@@ -671,6 +844,9 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
       media,
       bibliography,
       mainSource,
+      sourceStats: includedTexTexts ? countSourceStructures(includedTexTexts) : undefined,
+      localPackages: format === 'latex' ? [...usedLocalPackages(textCache.get(mainFile) ?? '', files)] : undefined,
+      acronyms: includedTexTexts ? extractAcronyms(includedTexTexts) : undefined,
       warnings,
     };
   } finally {

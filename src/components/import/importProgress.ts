@@ -106,5 +106,5 @@ export function formatImportWarnings(warnings: string[]): string | null {
   const listed = unique.slice(0, MAX_LISTED_WARNINGS).map((w) => `• ${w}`);
   const rest = unique.length - listed.length;
   if (rest > 0) listed.push(`• e mais ${rest} ${rest === 1 ? 'aviso' : 'avisos'}.`);
-  return `Alguns itens não puderam ser importados:\n${listed.join('\n')}`;
+  return `A importação pode não estar 100% igual ao original. Confira:\n${listed.join('\n')}`;
 }
