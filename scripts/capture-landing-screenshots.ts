@@ -19,6 +19,7 @@ import { chromium, type Page } from '@playwright/test';
 const BASE_URL = 'http://localhost:3000';
 const PUBLIC_IMAGES = path.resolve(process.cwd(), 'public', 'images');
 const LINTERS_DIR = path.join(PUBLIC_IMAGES, 'linters');
+const HIGHLIGHTS_DIR = path.join(PUBLIC_IMAGES, 'highlights');
 
 async function isServerUp(url: string): Promise<boolean> {
   try {
@@ -228,6 +229,7 @@ async function captureLinterPanel(page: Page, outputPath: string) {
 
 async function main() {
   await fs.mkdir(LINTERS_DIR, { recursive: true });
+  await fs.mkdir(HIGHLIGHTS_DIR, { recursive: true });
   const devServer = await ensureDevServer();
 
   const browser = await chromium.launch({ headless: true });
@@ -266,6 +268,40 @@ async function main() {
 
     await setTheme(page, 'dark');
     await page.screenshot({ path: path.join(PUBLIC_IMAGES, 'workspace-real-dark.png') });
+
+    // 2.1. Highlight: Modal "Verificar antes de entregar" (Light + Dark)
+    console.log('[screenshots] Capturando highlight readiness-modal...');
+    await setTheme(page, 'light');
+    await page.getByRole('button', { name: 'Verificar antes de entregar' }).first().click();
+    const readinessDialog = page.getByRole('dialog', { name: /Verificar antes de entregar/i });
+    await readinessDialog.waitFor({ state: 'visible', timeout: 10_000 });
+    await page.waitForTimeout(300);
+    const readinessCard = readinessDialog.locator('> div').first();
+    await readinessCard.screenshot({ path: path.join(HIGHLIGHTS_DIR, 'readiness-modal-light.png') });
+    await setTheme(page, 'dark');
+    await readinessCard.screenshot({ path: path.join(HIGHLIGHTS_DIR, 'readiness-modal-dark.png') });
+    await page.keyboard.press('Escape');
+    await readinessDialog.waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // 2.2. Highlight: Slides de Defesa gerados em 1 clique a partir do TCC (Light + Dark)
+    console.log('[screenshots] Capturando highlight defense-slides...');
+    await setTheme(page, 'light');
+    await page.getByRole('tab', { name: /Defesa/i }).first().click();
+    const generateSlidesBtn = page.getByRole('button', { name: /Gerar slides a partir do trabalho/i });
+    if (await generateSlidesBtn.isVisible().catch(() => false)) {
+      await generateSlidesBtn.click();
+      await page.waitForTimeout(800);
+    }
+    await waitForPdfRendered(page);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(HIGHLIGHTS_DIR, 'defense-slides-light.png') });
+    await setTheme(page, 'dark');
+    await page.screenshot({ path: path.join(HIGHLIGHTS_DIR, 'defense-slides-dark.png') });
+
+    // Volta para a aba Trabalho antes dos recortes de linter
+    await setTheme(page, 'light');
+    await page.getByRole('tab', { name: /Trabalho/i }).first().click();
+    await page.waitForTimeout(300);
 
     // 3. Linter ABNT (Light + Dark)
     console.log('[screenshots] Capturando linter-abnt...');
@@ -325,7 +361,7 @@ async function main() {
     await setTheme(page, 'dark');
     await captureLinterPanel(page, path.join(LINTERS_DIR, 'linter-universe-dark.png'));
 
-    console.log('[screenshots] Todas as 14 imagens foram geradas com sucesso!');
+    console.log('[screenshots] Todas as 18 imagens foram geradas com sucesso!');
   } finally {
     await browser.close();
     if (devServer) {

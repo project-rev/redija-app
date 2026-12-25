@@ -135,7 +135,7 @@ export const LandingComparison: React.FC<LandingComparisonProps> = ({ isDark }) 
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0 mt-0.5" />
                   <span className="text-slate-900 dark:text-white">
-                    Interface em blocos estilo Notion: zero código obrigatório
+                    Blocos estilo Notion com figuras multi-imagem otimizadas que nunca quebram o layout
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
