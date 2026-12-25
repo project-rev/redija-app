@@ -151,6 +151,9 @@ export const LandingMockup: React.FC<LandingMockupProps> = ({ isDark }) => {
                   ? 'Captura real do RedijaApp no modo escuro com barra lateral de estrutura, editor visual em blocos e prévia PDF clara lado a lado'
                   : 'Captura real do RedijaApp no modo claro com barra lateral de estrutura, editor visual em blocos e prévia PDF lado a lado'
               }
+              width={1440}
+              height={780}
+              decoding="async"
               className="w-full h-auto block select-none"
             />
           )}
@@ -229,7 +232,7 @@ export const LandingMockup: React.FC<LandingMockupProps> = ({ isDark }) => {
                         isDark ? 'text-brand-400' : 'text-brand-700'
                       }`}
                     >
-                      (SILVA; PEREIRA, 2024, p. 87)
+                      (Silva; Pereira, 2024, p. 87)
                     </p>
                   </div>
 
@@ -321,7 +324,7 @@ export const LandingMockup: React.FC<LandingMockupProps> = ({ isDark }) => {
 
                   {/* Citação Recuada na Folha A4 */}
                   <div className="ml-8 text-xs leading-snug text-slate-700 text-justify">
-                    A capacidade de um sistema distribuído manter sua responsividade sob condições adversas não depende unicamente do provisionamento de recursos elásticos, mas da descentralização inteligente de seu fluxo de controle e da minimização do estado compartilhado entre os nós de processamento. (SILVA; PEREIRA, 2024, p. 87).
+                    A capacidade de um sistema distribuído manter sua responsividade sob condições adversas não depende unicamente do provisionamento de recursos elásticos, mas da descentralização inteligente de seu fluxo de controle e da minimização do estado compartilhado entre os nós de processamento. (Silva; Pereira, 2024, p. 87).
                   </div>
                 </div>
 

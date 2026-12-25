@@ -76,10 +76,10 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                 <CheckCircle2 className="w-5 h-5 text-brand-500 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Busca de Referências por DOI, ISBN e BibTeX (.bib)
+                    Biblioteca de Referências (DOI, ISBN, .bib, .ris e CSL-JSON)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Preencha automaticamente os campos bibliográficos via DOI ou ISBN e importe lotes .bib em 1 clique.
+                    Preencha automaticamente via DOI/ISBN, importe lotes do Zotero/Mendeley (.bib, .ris, CSL-JSON) e reutilize sua biblioteca entre trabalhos.
                   </p>
                 </div>
               </div>
@@ -142,7 +142,7 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                     O editor adapta automaticamente recuo, fonte e formato da chamada quando o pesquisador troca o trabalho de TCC ABNT para artigo SBC, IEEE Conference ou periódicos APA.
                   </p>
                   <p className="text-xs text-right font-medium text-slate-500 dark:text-slate-400 mt-1">
-                    (SANTOS; OLIVEIRA, 2024, p. 89)
+                    (Santos; Oliveira, 2024, p. 89)
                   </p>
                 </div>
 
@@ -471,7 +471,7 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                   <span className="text-brand-500">📤</span> Exporte
                 </span>
                 <p className="text-slate-500 dark:text-slate-400 text-xs">
-                  PDF vetorial pronto para publicação e pacote ZIP completo do código Typst.
+                  PDF vetorial, Word (.docx) e pacote ZIP completo com código Typst e referências.
                 </p>
               </div>
             </div>

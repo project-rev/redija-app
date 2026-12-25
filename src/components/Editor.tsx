@@ -1233,70 +1233,70 @@ export const Editor = React.memo<EditorProps>(({
                     key={advisory.id}
                     role="status"
                     data-testid={`project-media-advisory-${advisory.id}`}
-                    className={`px-3 py-2 rounded-xl border text-xs flex flex-wrap sm:flex-nowrap items-start justify-between gap-2.5 ${
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs flex flex-col gap-2 overflow-hidden ${
                       isWarning
                         ? 'bg-amber-50/90 border-amber-200 text-amber-950 dark:bg-amber-950/30 dark:border-amber-800/60 dark:text-amber-200'
                         : 'bg-sky-50/90 border-sky-200 text-sky-950 dark:bg-sky-950/30 dark:border-sky-800/60 dark:text-sky-200'
                     }`}
                   >
-                    <div className="flex items-start gap-2 min-w-0">
-                      {isWarning ? (
-                        <AlertTriangle
-                          className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Info
-                          className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <div className="space-y-0.5 leading-relaxed">
-                        <div className="font-semibold flex flex-wrap items-center gap-1.5">
-                          <span>
-                            {isWarning ? 'Volume alto de mídia no projeto' : 'Uso de mídia no projeto'}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
-                              isWarning
-                                ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100'
-                                : 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-100'
-                            }`}
-                          >
-                            {formatBytes(totalProjectImageBytes)} / 250 MB
-                          </span>
-                        </div>
-                        <p className="text-slate-700 dark:text-slate-300">{advisory.message}</p>
+                    <div className="flex justify-between items-center gap-3 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        {isWarning ? (
+                          <AlertTriangle
+                            className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Info
+                            className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="font-semibold">
+                          {isWarning ? 'Volume alto de mídia no projeto' : 'Uso de mídia no projeto'}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-medium shrink-0 ${
+                            isWarning
+                              ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100'
+                              : 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-100'
+                          }`}
+                        >
+                          {formatBytes(totalProjectImageBytes)} / 250 MB
+                        </span>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {idx === 0 && !readOnly && hasAnyImageBlock && !batchOptProgress && (
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                        {idx === 0 && !readOnly && hasAnyImageBlock && !batchOptProgress && (
+                          <button
+                            type="button"
+                            onClick={() => void handleOptimizeProjectImagesBatch()}
+                            data-testid="optimize-project-images-batch-button"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold text-xs transition-colors ${
+                              isWarning
+                                ? 'bg-amber-700 hover:bg-amber-800 text-white'
+                                : 'bg-brand-700 hover:bg-brand-800 text-white'
+                            }`}
+                            title="Otimizar localmente figuras pesadas deste projeto em segundo plano"
+                          >
+                            <Sparkles className="w-3 h-3" aria-hidden="true" />
+                            <span>Otimizar figuras pesadas</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => void handleOptimizeProjectImagesBatch()}
-                          data-testid="optimize-project-images-batch-button"
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold text-xs transition-colors ${
-                            isWarning
-                              ? 'bg-amber-700 hover:bg-amber-800 text-white'
-                              : 'bg-brand-700 hover:bg-brand-800 text-white'
-                          }`}
-                          title="Otimizar localmente figuras pesadas deste projeto em segundo plano"
+                          onClick={() => handleDismissProjectAdvisory(advisory.id)}
+                          data-testid={`dismiss-project-advisory-${advisory.id}`}
+                          aria-label="Dispensar aviso de mídia do projeto"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/80 hover:bg-white dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium shrink-0 transition-colors"
                         >
-                          <Sparkles className="w-3 h-3" aria-hidden="true" />
-                          <span>Otimizar figuras pesadas</span>
+                          <span>Dispensar</span>
+                          <X className="w-3 h-3" aria-hidden="true" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleDismissProjectAdvisory(advisory.id)}
-                        data-testid={`dismiss-project-advisory-${advisory.id}`}
-                        aria-label="Dispensar aviso de mídia do projeto"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/80 hover:bg-white dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-medium shrink-0 transition-colors"
-                      >
-                        <span>Dispensar</span>
-                        <X className="w-3 h-3" aria-hidden="true" />
-                      </button>
+                      </div>
                     </div>
+                    <p className="w-full text-slate-700 dark:text-slate-300 leading-relaxed break-words">
+                      {advisory.message}
+                    </p>
                   </div>
                 );
               })}

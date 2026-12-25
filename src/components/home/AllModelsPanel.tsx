@@ -294,15 +294,16 @@ export const AllModelsPanel: React.FC<AllModelsPanelProps> = ({
       </li>
     </ul>
 
-    <div className="mt-5 border-t border-line pt-3">
+    <div className="mt-5 border-t border-line pt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
       <button
         type="button"
         onClick={onImport}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-brand-400"
+        className="touch-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-brand-800"
       >
-        <Upload className="w-4 h-4" />
-        Importar arquivo <span className="text-fg-muted font-normal">(.docx, .tex, .typ, .zip)</span>
+        <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+        Importar arquivo
       </button>
+      <span className="text-xs sm:text-sm text-fg-muted">(.docx, .tex, .typ, .zip)</span>
     </div>
   </section>
   );

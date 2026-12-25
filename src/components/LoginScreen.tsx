@@ -5,6 +5,7 @@ import { LandingComparison } from './landing/LandingComparison';
 import { LandingFeatures } from './landing/LandingFeatures';
 import { LandingTemplates } from './landing/LandingTemplates';
 import { LandingLinters } from './landing/LandingLinters';
+import { LandingHighlights } from './landing/LandingHighlights';
 import { LandingWorkflow } from './landing/LandingWorkflow';
 import { LandingFaq } from './landing/LandingFaq';
 import { LandingCtaBanner } from './landing/LandingCtaBanner';
@@ -133,6 +134,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <LandingLinters
         isDark={isDark}
         onSelectTemplate={handleScrollToAuth}
+        onOpenFullDocs={onOpenFullDocs}
+      />
+
+      {/* 5.8. Recursos de Destaque: Do Rascunho à Banca */}
+      <LandingHighlights
+        isDark={isDark}
+        onStartNow={handleScrollToAuth}
         onOpenFullDocs={onOpenFullDocs}
       />
 

@@ -13,7 +13,7 @@ import {
   FileEdit,
   Eye,
   CloudCheck,
-  Cloud,
+  CloudOff,
   Share2,
   LogOut,
   Settings,
@@ -285,7 +285,8 @@ export const Header = React.memo<HeaderProps>(({
     </div>
   );
 
-  // Status de salvamento: visível em todas as larguras (texto a partir de xl)
+  // Status de salvamento: compacto e limpo no mobile (sem círculo/borda artificial),
+  // com ícone semântico + indicador de estado e rótulo textual em telas maiores.
   const isSaving = driveSyncStatus === 'syncing' || saveStatus === 'saving';
   const statusText = isSaving
     ? 'Salvando alterações…'
@@ -295,50 +296,70 @@ export const Header = React.memo<HeaderProps>(({
         ? 'Sessão do Drive expirada: reconecte sua conta Google'
         : 'Salvo neste navegador';
 
+  const statusMeta = isSaving
+    ? {
+        icon: <Loader2 className="w-4 h-4 animate-spin text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />,
+        dotClass: 'bg-amber-500 motion-safe:animate-pulse',
+        desktopLabel: 'Salvando…',
+        desktopLabelClass: 'hidden 2xl:inline text-amber-800 dark:text-amber-300',
+        buttonClass:
+          'text-amber-800 dark:text-amber-300 hover:bg-surface-sunken 2xl:bg-amber-50 2xl:dark:bg-amber-950/40 2xl:border 2xl:border-amber-200 2xl:dark:border-amber-800/60',
+        ariaLabel: statusText,
+        onClick: undefined as (() => void) | undefined,
+      }
+    : driveSyncStatus === 'synced'
+      ? {
+          icon: <CloudCheck className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" aria-hidden="true" />,
+          dotClass: 'bg-emerald-500',
+          desktopLabel: 'Salvo no Drive',
+          desktopLabelClass: 'hidden 2xl:inline text-brand-800 dark:text-brand-300',
+          buttonClass: 'text-brand-800 dark:text-brand-300 hover:bg-surface-sunken',
+          ariaLabel: statusText,
+          onClick: undefined as (() => void) | undefined,
+        }
+      : driveSyncStatus === 'error'
+        ? {
+            icon: <CloudOff className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" aria-hidden="true" />,
+            dotClass: 'bg-red-500',
+            desktopLabel: 'Reconectar Drive',
+            desktopLabelClass: 'hidden md:inline text-amber-900 dark:text-amber-200',
+            buttonClass:
+              'text-amber-900 dark:text-amber-200 hover:bg-amber-500/10 md:bg-amber-50 md:dark:bg-amber-950/40 md:hover:bg-amber-100 md:dark:hover:bg-amber-900/60 md:border md:border-amber-300 md:dark:border-amber-800 md:px-2.5',
+            ariaLabel: 'Reconectar Google Drive',
+            onClick: onLogin,
+          }
+        : {
+            icon: <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" aria-hidden="true" />,
+            dotClass: 'bg-emerald-500',
+            desktopLabel: 'Salvo local',
+            desktopLabelClass: 'hidden 2xl:inline text-slate-600 dark:text-slate-300',
+            buttonClass: 'text-slate-600 dark:text-slate-300 hover:bg-surface-sunken',
+            ariaLabel: statusText,
+            onClick: undefined as (() => void) | undefined,
+          };
+
   const saveStatusIndicator = (
     <div className="flex items-center">
       <span role="status" aria-live="polite" className="sr-only">
         {statusText}
       </span>
-      {isSaving ? (
-        <div
-          className="flex items-center gap-1 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 rounded-full border border-amber-200 dark:border-amber-800/60"
-          title={statusText}
-          aria-hidden="true"
-        >
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          <span className="hidden 2xl:inline">Salvando…</span>
-        </div>
-      ) : driveSyncStatus === 'synced' ? (
-        <div
-          className="flex items-center gap-1 text-xs text-brand-800 dark:text-brand-300 px-1.5 py-1"
-          title={statusText}
-          aria-hidden="true"
-        >
-          <CloudCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden 2xl:inline">Salvo no Drive</span>
-        </div>
-      ) : driveSyncStatus === 'error' ? (
-        <button
-          type="button"
-          onClick={onLogin}
-          className="touch-target flex items-center gap-1 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 px-2 py-1 rounded-full border border-amber-300 dark:border-amber-800 transition-colors"
-          title={statusText}
-        >
-          <Cloud className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
-          <span className="hidden md:inline">Reconectar Drive</span>
-          <span className="sr-only md:hidden">Reconectar Drive</span>
-        </button>
-      ) : (
-        <div
-          className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 px-1.5 py-1"
-          title={statusText}
-          aria-hidden="true"
-        >
-          <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden 2xl:inline">Salvo local</span>
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={statusMeta.onClick}
+        data-testid="drive-sync-status-button"
+        className={`touch-target min-h-9 min-w-9 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-transparent text-xs font-medium transition-colors ${statusMeta.buttonClass}`}
+        title={statusText}
+        aria-label={statusMeta.ariaLabel}
+      >
+        <span className="relative inline-flex items-center justify-center">
+          {statusMeta.icon}
+          <span
+            aria-hidden="true"
+            className={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-surface ${statusMeta.dotClass}`}
+          />
+        </span>
+        <span className={statusMeta.desktopLabelClass}>{statusMeta.desktopLabel}</span>
+      </button>
     </div>
   );
 
