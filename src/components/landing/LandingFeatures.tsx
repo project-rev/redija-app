@@ -142,7 +142,7 @@ export const LandingFeatures: React.FC<LandingFeaturesProps> = ({ isDark, onOpen
                     O editor adapta automaticamente recuo, fonte e formato da chamada quando o pesquisador troca o trabalho de TCC ABNT para artigo SBC, IEEE Conference ou periódicos APA.
                   </p>
                   <p className="text-xs text-right font-medium text-slate-500 dark:text-slate-400 mt-1">
-                    (SANTOS; OLIVEIRA, 2024, p. 89)
+                    (Santos; Oliveira, 2024, p. 89)
                   </p>
                 </div>
 
