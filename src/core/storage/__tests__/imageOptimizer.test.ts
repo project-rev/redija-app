@@ -248,3 +248,148 @@ describe('optimizeImageForPrint', () => {
     expect(result.blob).toBe(originalBlob);
   });
 });
+
+describe('imageOptimizerClient (Web Worker fallback & otimização em lote)', () => {
+  it('faz fallback automático para main thread quando Worker não está disponível', async () => {
+    const { optimizeImageForPrintOffThread } = await import('../imageOptimizerClient');
+    Object.defineProperty(globalThis, 'createImageBitmap', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+
+    const originalBlob = new Blob([new Uint8Array(300)], { type: 'image/png' });
+    const result = await optimizeImageForPrintOffThread(originalBlob);
+
+    expect(result.wasOptimized).toBe(false);
+    expect(result.blob).toBe(originalBlob);
+  });
+
+  it('processa lote sequencialmente, reporta progresso e contabiliza economia e itens pulados', async () => {
+    const { optimizeProjectImagesBatch } = await import('../imageOptimizerClient');
+    const order: string[] = [];
+    const progressSnapshots: Array<{ completed: number; total: number; totalSavedBytes: number }> =
+      [];
+    const appliedIds: string[] = [];
+
+    const items = [
+      {
+        blockId: 'b1',
+        imageId: 'img1',
+        loadBlob: async () => {
+          order.push('load:img1');
+          return new Blob([new Uint8Array(1000)], { type: 'image/png' });
+        },
+      },
+      {
+        blockId: 'b2',
+        imageId: 'img2',
+        loadBlob: async () => {
+          order.push('load:img2');
+          return new Blob([new Uint8Array(500)], { type: 'image/jpeg' });
+        },
+      },
+      {
+        blockId: 'b3',
+        imageId: 'img3',
+        loadBlob: async () => {
+          order.push('load:img3');
+          return null;
+        },
+      },
+    ];
+
+    const summary = await optimizeProjectImagesBatch(items, {
+      optimizer: async (blob) => {
+        if (blob.size === 1000) {
+          return {
+            blob: new Blob([new Uint8Array(300)], { type: 'image/webp' }),
+            mime: 'image/webp',
+            originalBytes: 1000,
+            optimizedBytes: 300,
+            savedBytes: 700,
+            wasOptimized: true,
+            wasResized: true,
+            reason: 'optimized',
+          };
+        }
+        return {
+          blob,
+          mime: blob.type,
+          originalBytes: blob.size,
+          optimizedBytes: blob.size,
+          savedBytes: 0,
+          wasOptimized: false,
+          wasResized: false,
+          reason: 'no_size_reduction',
+        };
+      },
+      onItemOptimized: (item) => {
+        order.push(`apply:${item.imageId}`);
+        appliedIds.push(item.imageId);
+      },
+      onProgress: (p) => {
+        progressSnapshots.push({
+          completed: p.completed,
+          total: p.total,
+          totalSavedBytes: p.totalSavedBytes,
+        });
+      },
+    });
+
+    expect(order).toEqual(['load:img1', 'apply:img1', 'load:img2', 'load:img3']);
+    expect(appliedIds).toEqual(['img1']);
+    expect(summary).toEqual({
+      total: 3,
+      processed: 3,
+      optimizedCount: 1,
+      skippedCount: 2,
+      totalSavedBytes: 700,
+      cancelled: false,
+    });
+    expect(progressSnapshots[0]).toEqual({ completed: 0, total: 3, totalSavedBytes: 0 });
+    expect(progressSnapshots[progressSnapshots.length - 1]).toEqual({
+      completed: 3,
+      total: 3,
+      totalSavedBytes: 700,
+    });
+  });
+
+  it('interrompe imediatamente ao receber AbortSignal preservando imagens já otimizadas', async () => {
+    const { optimizeProjectImagesBatch } = await import('../imageOptimizerClient');
+    const controller = new AbortController();
+    const appliedIds: string[] = [];
+
+    const items = ['img1', 'img2', 'img3'].map((id) => ({
+      blockId: `b-${id}`,
+      imageId: id,
+      loadBlob: async () => new Blob([new Uint8Array(800)], { type: 'image/png' }),
+    }));
+
+    const summary = await optimizeProjectImagesBatch(items, {
+      signal: controller.signal,
+      optimizer: async () => ({
+        blob: new Blob([new Uint8Array(200)], { type: 'image/webp' }),
+        mime: 'image/webp',
+        originalBytes: 800,
+        optimizedBytes: 200,
+        savedBytes: 600,
+        wasOptimized: true,
+        wasResized: false,
+        reason: 'optimized',
+      }),
+      onItemOptimized: (item) => {
+        appliedIds.push(item.imageId);
+        // Cancela após a primeira imagem ser aplicada
+        controller.abort();
+      },
+    });
+
+    expect(appliedIds).toEqual(['img1']);
+    expect(summary.cancelled).toBe(true);
+    expect(summary.optimizedCount).toBe(1);
+    expect(summary.processed).toBe(1);
+    expect(summary.totalSavedBytes).toBe(600);
+  });
+});
+
