@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Grid2X2, Image as ImageIcon, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  Grid2X2,
+  Image as ImageIcon,
+  Info,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { Block, ImageGridLayout } from '@/types/document';
 import {
   calculateBlockImageBytes,
@@ -7,9 +20,31 @@ import {
   getBlockImages,
   MAX_IMAGES_PER_BLOCK,
   MAX_PROJECT_IMAGE_BYTES,
+  MEDIA_ADVISORY_THRESHOLDS,
+  type MediaAdvisory,
 } from '@/core/storage/imageQuota';
 import { isAssetReference } from '@/core/collaboration/yjsDocument';
 import { getCachedAssetObjectUrl, resolveAssetObjectUrl } from '@/core/storage/db';
+
+export interface FileImageAdvisoryEntry {
+  imageId: string;
+  byteSize: number;
+  width?: number;
+  height?: number;
+  mime?: string;
+  advisories: MediaAdvisory[];
+}
+
+export interface ImageOptimizationFeedback {
+  imageId: string;
+  originalBytes: number;
+  optimizedBytes: number;
+  savedBytes: number;
+  wasOptimized: boolean;
+  wasResized: boolean;
+  width?: number;
+  height?: number;
+}
 
 interface ResolvedAssetImageProps {
   src: string;
@@ -57,24 +92,36 @@ interface ImageBlockItemProps {
   block: Block;
   totalProjectImageBytes: number;
   imageError?: string | null;
+  fileAdvisories?: FileImageAdvisoryEntry[];
+  optimizingImageId?: string | null;
+  optimizationFeedback?: ImageOptimizationFeedback | null;
   isBlockReorderDragging: boolean;
   onUpdateMeta: (id: string, meta: NonNullable<Block['meta']>) => void;
   onUploadImage: (blockId: string, file: File) => void;
   onUploadImages?: (blockId: string, files: File[], replaceIndex?: number) => void;
   onRemoveSubImage?: (blockId: string, index: number) => void;
   onClearImage: (blockId: string) => void;
+  onOptimizeImage?: (blockId: string, imageId: string) => void;
+  onDismissFileAdvisory?: (blockId: string, imageId: string) => void;
+  onDismissOptimizationFeedback?: (blockId: string) => void;
 }
 
 export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
   block,
   totalProjectImageBytes,
   imageError,
+  fileAdvisories,
+  optimizingImageId,
+  optimizationFeedback,
   isBlockReorderDragging,
   onUpdateMeta,
   onUploadImage,
   onUploadImages,
   onRemoveSubImage,
   onClearImage,
+  onOptimizeImage,
+  onDismissFileAdvisory,
+  onDismissOptimizationFeedback,
 }) => {
   const [isDragOverFile, setIsDragOverFile] = useState(false);
   const images = getBlockImages(block);
@@ -258,7 +305,7 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
       <div className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs">
         <span className="text-slate-500">
           Uso de imagens no projeto:{' '}
-          <strong className="text-slate-800">{formatBytes(totalProjectImageBytes)}</strong> / 150
+          <strong className="text-slate-800">{formatBytes(totalProjectImageBytes)}</strong> / 250
           MB
           {images.length > 0 && (
             <span className="text-slate-500 ml-1.5">
@@ -271,7 +318,9 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
             className={`h-full rounded-full transition-all ${
               totalProjectImageBytes / MAX_PROJECT_IMAGE_BYTES > 0.85
                 ? 'bg-red-500'
-                : 'bg-brand-500'
+                : totalProjectImageBytes >= MEDIA_ADVISORY_THRESHOLDS.project.totalBytesInfo
+                  ? 'bg-amber-500'
+                  : 'bg-brand-500'
             }`}
             style={{
               width: `${Math.min(
@@ -286,6 +335,164 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
       {imageError && (
         <div className="p-2 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
           {imageError}
+        </div>
+      )}
+
+      {/* Avisos unitários não bloqueantes de mídia (tamanho / resolução) */}
+      {fileAdvisories && fileAdvisories.length > 0 && (
+        <div className="space-y-2" data-testid="image-file-advisories">
+          {fileAdvisories.map((entry) => {
+            const hasWarning = entry.advisories.some((adv) => adv.severity === 'warning');
+            const isOptimizing = optimizingImageId === entry.imageId;
+            const dimensionsLabel =
+              entry.width && entry.height ? `${entry.width}×${entry.height} px` : null;
+
+            return (
+              <div
+                key={entry.imageId}
+                role="status"
+                data-testid="image-file-advisory-banner"
+                className={`p-2.5 rounded-lg border text-xs space-y-2 ${
+                  hasWarning
+                    ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                    : 'bg-sky-50/90 border-sky-200 text-sky-950'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {hasWarning ? (
+                    <AlertTriangle
+                      className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Info
+                      className="w-4 h-4 text-sky-600 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                      <span>{hasWarning ? 'Imagem pesada detectada' : 'Dica de desempenho'}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                          hasWarning
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-sky-100 text-sky-900'
+                        }`}
+                      >
+                        {formatBytes(entry.byteSize)}
+                        {dimensionsLabel ? ` • ${dimensionsLabel}` : ''}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 text-slate-700 leading-relaxed">
+                      {entry.advisories.map((adv) => (
+                        <p key={adv.id}>{adv.message}</p>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  {onOptimizeImage && (
+                    <button
+                      type="button"
+                      disabled={Boolean(optimizingImageId)}
+                      onClick={() => onOptimizeImage(block.id, entry.imageId)}
+                      data-testid="optimize-image-for-print-button"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold text-xs transition-colors disabled:opacity-60 ${
+                        hasWarning
+                          ? 'bg-amber-700 hover:bg-amber-800 text-white'
+                          : 'bg-brand-700 hover:bg-brand-800 text-white'
+                      }`}
+                    >
+                      {isOptimizing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>{isOptimizing ? 'Otimizando...' : 'Otimizar para impressão'}</span>
+                    </button>
+                  )}
+
+                  {onDismissFileAdvisory && (
+                    <button
+                      type="button"
+                      disabled={isOptimizing}
+                      onClick={() => onDismissFileAdvisory(block.id, entry.imageId)}
+                      data-testid="keep-original-image-button"
+                      className="inline-flex items-center px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-medium text-xs transition-colors disabled:opacity-60"
+                    >
+                      Manter original
+                    </button>
+                  )}
+
+                  <a
+                    href="https://squoosh.app/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2 ml-auto"
+                    title="Abrir ferramenta gratuita open-source Squoosh em nova aba para compressão manual"
+                  >
+                    <span>Compressão manual (Squoosh)</span>
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Feedback discreto pós-otimização */}
+      {optimizationFeedback && (
+        <div
+          role="status"
+          data-testid="image-optimization-feedback"
+          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
+            optimizationFeedback.wasOptimized
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-slate-100 border-slate-200 text-slate-700'
+          }`}
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            <CheckCircle2
+              className={`w-3.5 h-3.5 shrink-0 ${
+                optimizationFeedback.wasOptimized ? 'text-emerald-600' : 'text-slate-500'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {optimizationFeedback.wasOptimized ? (
+                <>
+                  Otimizada para impressão:{' '}
+                  <strong>{formatBytes(optimizationFeedback.originalBytes)}</strong> →{' '}
+                  <strong>{formatBytes(optimizationFeedback.optimizedBytes)}</strong> (redução de{' '}
+                  <strong>{formatBytes(optimizationFeedback.savedBytes)}</strong>
+                  {optimizationFeedback.wasResized &&
+                  optimizationFeedback.width &&
+                  optimizationFeedback.height
+                    ? ` • ${optimizationFeedback.width}×${optimizationFeedback.height} px`
+                    : ''}
+                  ).
+                </>
+              ) : (
+                <>
+                  A imagem já está bem compactada — mantivemos o arquivo original (
+                  {formatBytes(optimizationFeedback.originalBytes)}).
+                </>
+              )}
+            </span>
+          </span>
+          {onDismissOptimizationFeedback && (
+            <button
+              type="button"
+              onClick={() => onDismissOptimizationFeedback(block.id)}
+              aria-label="Fechar aviso de otimização"
+              className="p-0.5 rounded text-slate-500 hover:text-slate-800 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       )}
 
