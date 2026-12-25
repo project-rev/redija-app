@@ -6,8 +6,13 @@ import {
   ProjectTemplateType,
 } from '@/types/document';
 import { createProjectFromTemplate } from '../../projectTemplates';
+import {
+  createProjectFromInstitutionalTemplate,
+  getInstitutionalTemplateBySlug,
+} from '@/core/templates/institutions';
 import { cslToReference } from './cslToReference';
 import { extractLatexMetadata } from './latexMetadata';
+import { texToPlain } from './texToPlain';
 import {
   detectDocxTemplate,
   detectLatexTemplate,
@@ -77,7 +82,7 @@ export function inlinesToText(inlines: PandocInline[]): string {
         out += node.c[1];
         break;
       case 'Math':
-        out += node.c[1];
+        out += texToPlain(node.c[1]);
         break;
       case 'Link':
       case 'Image':
@@ -329,6 +334,14 @@ const SPECIAL_HEADINGS: Record<string, SpecialSection> = {
   'lista de simbolos': 'skip',
 };
 
+/** Ambientes de capa/folha de rosto/folha de aprovação dos modelos (abntex2 e variantes institucionais). */
+const COVER_DIV_CLASSES = new Set(['capa', 'folhadeaprovacao', 'folhaderosto', 'folhaderostoo', 'titlepage', 'frontcover']);
+
+/** Verdadeiro se o HTML tem texto ou imagem (descarta `<strong></strong>` e similares). */
+function hasVisibleContent(html: string): boolean {
+  return /<img\b/i.test(html) || /\S/.test(html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' '));
+}
+
 const DIV_SECTIONS: Record<string, SpecialSection> = {
   resumo: 'resumo',
   abstract: 'abstract',
@@ -473,6 +486,33 @@ class BlockMapper {
 
   get blocks(): Block[] {
     return this.out;
+  }
+
+  /** Dentro de `apendicesenv`/`anexosenv`: prefixo dos títulos de capítulo. */
+  private appendixKind: 'APÊNDICE' | 'ANEXO' | null = null;
+  private appendixCount = 0;
+
+  /** Logotipo encontrado na capa do modelo (data URL), usado como brasão da instituição. */
+  coverLogo?: string;
+
+  private captureCoverLogo(blocks: PandocBlock[]): void {
+    if (this.coverLogo) return;
+    const visit = (node: unknown): void => {
+      if (this.coverLogo || !node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        node.forEach(visit);
+        return;
+      }
+      const n = node as { t?: string; c?: unknown };
+      if (n.t === 'Image') {
+        const target = (n.c as [unknown, unknown, [string, string]])[2]?.[0];
+        const data = target ? this.ctx.media[target] : undefined;
+        if (data) this.coverLogo = data;
+        return;
+      }
+      if (n.c) visit(n.c);
+    };
+    visit(blocks);
   }
 
   private emit(block: Block): void {
@@ -621,6 +661,12 @@ class BlockMapper {
   private processHeader(level: number, attr: [string, string[], unknown], inlines: PandocInline[]): void {
     const plain = inlinesToText(inlines);
     if (!plain) return;
+    if (this.appendixKind && level === 1) {
+      const letter = String.fromCharCode(65 + (this.appendixCount++ % 26));
+      this.seenHeading = true;
+      this.emit({ id: newId(), type: 'unnumbered_heading', content: `${this.appendixKind} ${letter} – ${plain}` });
+      return;
+    }
     const unnumbered = attr[1].includes('unnumbered');
     const type: Block['type'] = unnumbered
       ? 'unnumbered_heading'
@@ -635,7 +681,9 @@ class BlockMapper {
     let current: PandocInline[] = [];
     const flushParagraph = () => {
       const html = inlinesToHtml(current, this.ctx);
-      if (html) this.out.push({ id: newId(), type: 'paragraph', content: `<p>${html}</p>` });
+      if (html && hasVisibleContent(html)) {
+        this.out.push({ id: newId(), type: 'paragraph', content: `<p>${html}</p>` });
+      }
       flushPending(this.ctx, this.out);
       current = [];
     };
@@ -796,6 +844,27 @@ class BlockMapper {
           for (const b of this.out.slice(before)) if (b.type === 'table') b.type = 'box';
           return;
         }
+        // Apêndices/anexos (abntex2): capítulos viram títulos "APÊNDICE A – …", sem numeração de capítulo
+        const appendixKind = classes.includes('apendicesenv')
+          ? 'APÊNDICE'
+          : classes.includes('anexosenv')
+            ? 'ANEXO'
+            : null;
+        if (appendixKind) {
+          const previous = this.appendixKind;
+          this.appendixKind = appendixKind;
+          this.appendixCount = 0;
+          this.section = 'none';
+          this.processBlocks(block.c[1]);
+          this.appendixKind = previous;
+          return;
+        }
+        // Capa, folha de rosto e folha de aprovação vêm do modelo: o Redija gera as suas a partir dos
+        // metadados. Só aproveitamos o brasão/logotipo da capa.
+        if (classes.some((c) => COVER_DIV_CLASSES.has(c))) {
+          this.captureCoverLogo(block.c[1]);
+          return;
+        }
         const listTarget = classes.includes('redijasiglas') || classes.includes('siglas')
           ? this.sections.abbreviations
           : classes.includes('redijasimbolos') || classes.includes('simbolos')
@@ -923,8 +992,19 @@ function metadataFromAst(meta: Record<string, PandocMetaValue>): {
 /* Projeto base (template + metadados do preâmbulo)                            */
 /* -------------------------------------------------------------------------- */
 
+function isUnebLatex(response: ConvertResponse): boolean {
+  if (response.format !== 'latex') return false;
+  if ((response.localPackages ?? []).some((p) => /cchetex/i.test(p))) return true;
+  const source = response.mainSource ?? '';
+  return /universidade\s+do\s+estado\s+da\s+bahia|\bUNEB\b/i.test(source);
+}
+
 function baseProjectFor(response: ConvertResponse, projectName: string, plainText: string): DocumentProject {
   const source = response.mainSource ?? '';
+  if (isUnebLatex(response)) {
+    const unebModel = getInstitutionalTemplateBySlug('uneb-tcc');
+    if (unebModel) return createProjectFromInstitutionalTemplate(unebModel, { customName: projectName });
+  }
   let template: ProjectTemplateType;
   if (response.format === 'latex') template = detectLatexTemplate(source);
   else if (response.format === 'typst') template = detectTypstTemplate(source);
@@ -955,6 +1035,7 @@ function sourceMetadataFor(response: ConvertResponse): Partial<DocumentMetadata>
  */
 const CONTENT_PLACEHOLDER_FIELDS = [
   'subtitle',
+  'course',
   'nature',
   'abstract',
   'keywords',
@@ -968,13 +1049,22 @@ const CONTENT_PLACEHOLDER_FIELDS = [
   'symbols',
 ] as const;
 
-function clearTemplatePlaceholders(metadata: DocumentMetadata, template?: ProjectTemplateType): void {
-  const defaults = createProjectFromTemplate(template ?? 'tcc').metadata;
+function clearTemplatePlaceholders(
+  metadata: DocumentMetadata,
+  template?: ProjectTemplateType,
+  institutionalSlug?: string,
+): void {
+  const instModel = institutionalSlug ? getInstitutionalTemplateBySlug(institutionalSlug) : undefined;
+  const defaults = instModel
+    ? createProjectFromInstitutionalTemplate(instModel).metadata
+    : createProjectFromTemplate(template ?? 'tcc').metadata;
   const record = metadata as unknown as Record<string, unknown>;
   const defaultRecord = defaults as unknown as Record<string, unknown>;
   for (const field of CONTENT_PLACEHOLDER_FIELDS) {
     const current = record[field];
     if (current === undefined || JSON.stringify(current) !== JSON.stringify(defaultRecord[field])) continue;
+    // Para modelos institucionais (ex.: UNEB), mantém curso e natureza padrão se coincidirem com o original
+    if (instModel && (field === 'course' || field === 'nature')) continue;
     record[field] = Array.isArray(current) ? [] : '';
   }
 }
@@ -1025,6 +1115,7 @@ export function pandocResponseToProject(response: ConvertResponse, projectName: 
   if (sections.dedicatory.length > 0) metadata.dedicatory = sections.dedicatory.join('\n');
   if (sections.epigraph.length > 0) metadata.epigraph = sections.epigraph.join('\n');
   if (sections.abbreviations.length > 0) metadata.abbreviations = sections.abbreviations.join('\n');
+  else if (response.acronyms?.length) metadata.abbreviations = response.acronyms.join('\n');
   if (sections.symbols.length > 0) metadata.symbols = sections.symbols.join('\n');
 
   // Word/Markdown sem estilo "Título": usa o primeiro h1 como título do trabalho
@@ -1033,7 +1124,10 @@ export function pandocResponseToProject(response: ConvertResponse, projectName: 
     if (firstH1) metadata.title = firstH1.content;
   }
 
-  clearTemplatePlaceholders(metadata, base.templateType);
+  clearTemplatePlaceholders(metadata, base.templateType, base.institutionalTemplateSlug);
+
+  // Aproveita o brasão/logotipo encontrado na capa do documento original
+  if (mapper.coverLogo) metadata.institutionLogoDataUrl = mapper.coverLogo;
 
   let references: AcademicReference[] = bibRefs.map(({ ref }) => ref);
   if (references.length === 0) {

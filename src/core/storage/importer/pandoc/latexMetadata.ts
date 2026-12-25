@@ -40,6 +40,9 @@ function commandArg(
   return undefined;
 }
 
+const LINE_SEP = '\u0001';
+const COURSE_LINE = /^(?:curso|programa\s+de\s+p[óo]s|bacharelado|licenciatura)\b/i;
+
 /** Marcador interno de quebra de linha (caractere de uso privado, nunca presente no texto). */
 const BREAK = '';
 
@@ -90,8 +93,17 @@ export function extractLatexMetadata(source: string): Partial<DocumentMetadata> 
   set('author', author?.replace(/\s+and\s+/g, '; '));
   set('advisor', commandArg(source, ['orientador', 'orientadora']));
   set('coadvisor', commandArg(source, ['coorientador', 'coorientadora']));
-  set('institution', commandArg(source, ['instituicao', 'institution']));
-  set('course', commandArg(source, ['curso', 'programa', 'departamento']));
+  // `\instituicao{UNIVERSIDADE \par DEPARTAMENTO \par CURSO DE …}`: a linha do curso vai para `course`
+  const institutionLines = commandArg(source, ['instituicao', 'institution'], { lineSep: LINE_SEP })
+    ?.split(LINE_SEP)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (institutionLines && institutionLines.length > 0) {
+    const courseLine = institutionLines.length > 1 ? institutionLines.find((l) => COURSE_LINE.test(l)) : undefined;
+    set('institution', institutionLines.filter((l) => l !== courseLine).join(', '));
+    set('course', courseLine);
+  }
+  set('course', commandArg(source, ['curso', 'programa', 'departamento']) ?? meta.course);
   set('location', commandArg(source, ['local']));
   set('nature', commandArg(source, ['preambulo']));
 
@@ -104,6 +116,38 @@ export function extractLatexMetadata(source: string): Partial<DocumentMetadata> 
   set('dedicatory', commandArg(source, ['dedicatoria'], { keepParagraphs: true }));
   set('acknowledgments', commandArg(source, ['agradecimentos'], { keepParagraphs: true }));
   set('epigraph', commandArg(source, ['epigrafe'], { keepParagraphs: true }));
+
+  // Folha de aprovação (modelos institucionais): examinadores, data da defesa e listas habilitadas
+  const examiners = [
+    ['primeiroexaminador', 'dadosprimeiroexaminador'],
+    ['segundoexaminador', 'dadossegundoexaminador'],
+    ['terceiroexaminador', 'dadosterceiroexaminador'],
+  ]
+    .map(([name, role]) => {
+      const who = commandArg(source, [name]);
+      const what = commandArg(source, [role]);
+      return who ? (what ? `${who} (${what})` : who) : undefined;
+    })
+    .filter((m): m is string => Boolean(m));
+  if (examiners.length > 0) {
+    meta.committeeMembers = examiners;
+    meta.includeApprovalPage = true;
+  }
+  set('approvalDate', commandArg(source, ['datadefesa']));
+  const uncommented = source.replace(/(^|[^\\])%.*$/gm, '$1');
+  const listFlag = (flag: string, listCommand: string): boolean | undefined => {
+    // `\newif\iffiguras` + `\figurastrue`: a lista só existe se o modelo habilitou a flag
+    if (new RegExp(String.raw`\\newif\s*\\if${flag}\b`).test(uncommented)) {
+      return new RegExp(String.raw`\\${flag}true\b`).test(uncommented);
+    }
+    return new RegExp(String.raw`\\${listCommand}\b`).test(uncommented) ? true : undefined;
+  };
+  const figures = listFlag('figuras', 'listoffigures');
+  const tables = listFlag('tabelas', 'listoftables');
+  const boxes = listFlag('quadros', 'listofquadros');
+  if (figures !== undefined) meta.includeFiguresList = figures;
+  if (tables !== undefined) meta.includeTablesList = tables;
+  if (boxes !== undefined) meta.includeBoxesList = boxes;
 
   const date = commandArg(source, ['data', 'date']);
   const year = date?.match(/\b(1[5-9]\d{2}|20\d{2})\b/)?.[1];
