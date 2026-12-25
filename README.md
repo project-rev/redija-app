@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.5.0--beta-059669?style=flat-square" alt="Versão 0.5.0-beta" />
+  <img src="https://img.shields.io/badge/version-0.6.0--beta-059669?style=flat-square" alt="Versão 0.6.0-beta" />
   <a href="https://github.com/project-rev/redija-app/actions/workflows/ci.yml"><img src="https://github.com/project-rev/redija-app/actions/workflows/ci.yml/badge.svg?branch=develop" alt="CI & Guardrails" /></a>
   <img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/TypeScript-6.0-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 6.0" />
@@ -36,7 +36,16 @@ O **RedijaApp** combina uma interface visual em blocos (estilo Notion, baseada e
 
 ---
 
-## Novidades da versão 0.5.0-beta
+## Novidades da versão 0.6.0-beta
+
+- **Performance e abertura instantânea:** virtualização estável da prévia PDF sem flicker com orçamento LRU de VRAM, abertura instantânea de trabalhos com hidratação por formato ativo e ObjectURL, montagem sob demanda de editores TipTap (Lazy TipTap), click-to-edit em tabelas e sincronização adaptativa com Drive Asset Store content-addressed.
+- **Modelos institucionais e importação LaTeX:** adição do modelo institucional **UNEB**, maior fidelidade na importação de projetos LaTeX e avisos claros de incompatibilidades detectadas.
+- **Mídia e otimização local:** avisos não bloqueantes de uso de mídia no projeto e otimização local opcional de imagens pesadas em segundo plano.
+- **Segurança no conversor Pandoc:** endurecimento contra RCE, LFI, SSRF e bypass de rate-limit no serviço de importação/exportação.
+- **Polimento de UI/UX e nova vitrine da landing page:** destaque no botão "Importar arquivo" na Home, indicador de salvamento limpo no mobile, banner de mídia em duas faixas, "Verificar antes de entregar" convertido para modal/popup, capturas reais atualizadas e nova seção de destaques na landing page (Checklist 0–100, Slides de Defesa em 1 clique, Modelos por Universidade, Link `/ler/`, IA privada, Ditado por voz e Prazos/Metas & Jornada).
+
+<details>
+<summary>Novidades da versão 0.5.0-beta</summary>
 
 - **Nova tela inicial:** substitui a lista de projetos em modal. Traz o cartão "Continuar de onde parou", os trabalhos em grade ou lista com capas ilustradas, ações rápidas (abrir, baixar PDF, duplicar, renomear, mover para a Lixeira) e busca com Ctrl/⌘K. O endereço `/` abre a tela inicial e `/?p=<id>` abre o trabalho direto no editor.
 - **Modelos do Typst Universe na tela inicial:** "Mais modelos" mostra todos os modelos sem sair da tela, e "Buscar novos modelos" explica o Typst Universe, valida o pacote e o guarda em "Seus modelos", com a capa oficial do pacote. Com login Google, os modelos acompanham a conta em todos os aparelhos (arquivo `redija-modelos.json` na pasta `RedijaApp` do Drive); no perfil local, ficam só neste navegador.
@@ -44,6 +53,8 @@ O **RedijaApp** combina uma interface visual em blocos (estilo Notion, baseada e
 - **Cabeçalho e barra do PDF mais enxutos:** "Relatar problema ou sugestão" passa para o menu do perfil, o login segue o padrão do Google ("Conectar") e a barra do PDF fica só com ícones. "Baixar" oferece PDF, projeto completo (`.zip`) e código Typst (`.typ`).
 - **Acessibilidade:** modais com foco preso e Esc, contraste AA, alvos de toque de 44 px, divisores ajustáveis pelo teclado, mover blocos com Ctrl+Shift+↑/↓ e respeito a `prefers-reduced-motion` e ao tema do sistema, sem piscar ao abrir.
 - **Menos interrupções:** avisos e confirmações em dois passos no lugar de `alert()`/`confirm()`, e o tema claro ganhou a mesma hierarquia de tons do escuro.
+
+</details>
 
 <details>
 <summary>Novidades da versão 0.4.0-beta</summary>
