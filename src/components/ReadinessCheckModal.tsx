@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
+import { Modal } from '@/components/ui/Modal';
 import {
   AlertCircle,
   AlertTriangle,
@@ -30,11 +31,11 @@ interface ReadinessCheckModalProps {
 }
 
 /**
- * Tela cheia "Verificar antes de entregar" (RDJ-05.4):
+ * Modal "Verificar antes de entregar" (RDJ-05.4):
  * - Exibe a nota (0–100) com ícone, cor e rótulo acessível;
  * - Agrupa todos os itens em Estrutura, Conteúdo, Citações e referências, e Formatação;
- * - Clicar em uma pendência fecha a tela e rola até o bloco/campo relacionado destacando-o;
- * - Navegável inteiramente por teclado (`Esc` fecha e restaura o foco);
+ * - Clicar em uma pendência fecha o modal e rola até o bloco/campo relacionado destacando-o;
+ * - Navegável inteiramente por teclado (`Esc` ou clique fora fecha e restaura o foco);
  * - Orientativa: nunca bloqueia a exportação do PDF.
  */
 export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
@@ -46,27 +47,6 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
   onDownloadPdf,
   onNavigateToTarget,
 }) => {
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    requestAnimationFrame(() => closeButtonRef.current?.focus());
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      previousFocusRef.current?.focus?.();
-    };
-  }, [isOpen, onClose]);
-
   if (!isOpen) return null;
 
   const { scoreResult, groups, pendingCount, isReadyToDeliver } = report;
@@ -102,23 +82,21 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="readiness-modal-title"
-      className="fixed inset-0 z-50 flex flex-col bg-surface-muted text-fg animate-in fade-in duration-150"
-    >
-      {/* Cabeçalho fixo */}
-      <header className="shrink-0 border-b border-line bg-surface px-4 sm:px-6 py-3.5">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
+    <Modal onClose={onClose} labelledBy="readiness-modal-title" closeOnBackdrop>
+      <div
+        className="relative w-full max-w-4xl max-h-[85vh] flex flex-col rounded-xl bg-surface text-fg shadow-2xl border border-line overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Cabeçalho fixo */}
+        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-line bg-surface-muted/70 px-4 sm:px-6 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-400 shrink-0">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-100 dark:bg-brand-950/60 text-brand-700 dark:text-brand-400 shrink-0">
               <ClipboardCheck className="w-5 h-5" />
             </span>
             <div className="min-w-0">
-              <h1 id="readiness-modal-title" className="text-base sm:text-lg font-bold text-fg truncate">
+              <h2 id="readiness-modal-title" className="text-base font-semibold text-fg truncate">
                 Verificar antes de entregar
-              </h1>
+              </h2>
               <p className="text-xs text-fg-muted truncate">{projectName}</p>
             </div>
           </div>
@@ -128,7 +106,7 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
               type="button"
               onClick={onDownloadPdf}
               disabled={isExportingPdf}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors"
+              className="touch-target inline-flex items-center gap-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 px-3 py-1.5 text-xs sm:text-sm font-semibold text-white transition-colors"
             >
               {isExportingPdf ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -138,31 +116,28 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
               <span>Baixar PDF</span>
             </button>
             <button
-              ref={closeButtonRef}
               type="button"
               onClick={onClose}
               aria-label="Fechar verificação"
-              className="touch-target inline-flex items-center justify-center rounded-lg border border-line bg-surface p-2 text-slate-600 dark:text-slate-300 hover:bg-surface-sunken"
+              className="touch-target inline-flex items-center justify-center rounded-lg p-1.5 text-slate-500 hover:bg-surface-sunken hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
-      </header>
 
-      {/* Conteúdo rolável */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 sm:py-8">
-        <div className="mx-auto max-w-5xl space-y-6">
+        {/* Conteúdo rolável */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
           {/* Resumo da nota */}
-          <section className={`rounded-2xl border p-5 sm:p-6 ${scoreTone.panel}`}>
+          <section className={`rounded-xl border p-4 sm:p-5 ${scoreTone.panel}`}>
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 {scoreTone.icon}
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-bold">
+                    <h3 className="text-base sm:text-lg font-bold">
                       {scoreResult.isPaused ? 'Verificação pausada' : scoreResult.label}
-                    </h2>
+                    </h3>
                     {!scoreResult.isPaused && scoreResult.score !== null && (
                       <span className={`rounded-lg px-2.5 py-0.5 font-mono text-sm font-bold ${scoreTone.pill}`}>
                         {scoreResult.score}/100
@@ -184,7 +159,7 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
                   type="button"
                   onClick={onDownloadPdf}
                   disabled={isExportingPdf}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors"
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors"
                 >
                   <Sparkles className="w-4 h-4" />
                   <span>Baixar PDF agora</span>
@@ -193,7 +168,7 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
             </div>
 
             {!scoreResult.isPaused && (
-              <div className="mt-4 flex flex-wrap gap-3 text-xs opacity-90">
+              <div className="mt-3.5 flex flex-wrap gap-3 text-xs opacity-90">
                 <span>
                   Estruturais ausentes: <strong>{scoreResult.counts.missingStructural}</strong> (−15 pts cada)
                 </span>
@@ -210,17 +185,17 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
           </section>
 
           {/* 4 grupos com contadores */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {groups.map((group) => (
               <section
                 key={group.id}
                 aria-labelledby={`readiness-group-${group.id}`}
-                className="rounded-2xl border border-line bg-surface p-5 shadow-xs flex flex-col gap-3"
+                className="rounded-xl border border-line bg-surface-muted/40 dark:bg-surface-muted/30 p-4 shadow-xs flex flex-col gap-3"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
-                  <h2 id={`readiness-group-${group.id}`} className="text-sm font-bold text-fg">
+                <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
+                  <h3 id={`readiness-group-${group.id}`} className="text-sm font-bold text-fg">
                     {group.label}
-                  </h2>
+                  </h3>
                   <div className="flex items-center gap-1.5 text-xs">
                     {group.pendingCount > 0 ? (
                       <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 px-2.5 py-0.5 font-semibold text-amber-900 dark:text-amber-300">
@@ -332,10 +307,10 @@ export const ReadinessCheckModal: React.FC<ReadinessCheckModalProps> = ({
             <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px]">
               Esc
             </kbd>{' '}
-            para voltar ao editor.
+            ou clique fora para voltar ao editor.
           </p>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
