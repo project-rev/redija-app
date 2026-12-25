@@ -14,7 +14,11 @@ import { SlashCommandMenu } from './SlashCommandMenu';
 import { HeadingBlockItem } from './blocks/HeadingBlockItem';
 import { RichTextBlockItems } from './blocks/RichTextBlockItems';
 import { CodeAndMathBlockItems } from './blocks/CodeAndMathBlockItems';
-import { ImageBlockItem } from './blocks/ImageBlockItem';
+import {
+  ImageBlockItem,
+  type FileImageAdvisoryEntry,
+  type ImageOptimizationFeedback,
+} from './blocks/ImageBlockItem';
 import { TableGridBlockItem } from './blocks/TableGridBlockItem';
 
 export interface EditorBlockRowProps {
@@ -43,6 +47,9 @@ export interface EditorBlockRowProps {
   interimDictationText: string;
   totalProjectImageBytes: number;
   imageError?: string | null;
+  imageFileAdvisories?: FileImageAdvisoryEntry[];
+  optimizingImageId?: string | null;
+  imageOptimizationFeedback?: ImageOptimizationFeedback | null;
   onFocusRow: (blockId: string) => void;
   onMoveBlock: (blockId: string, direction: -1 | 1) => void;
   onMoveUp: (blockId: string) => void;
@@ -63,6 +70,9 @@ export interface EditorBlockRowProps {
   onUploadImages: (blockId: string, files: File[], replaceIndex?: number) => void;
   onRemoveSubImage: (blockId: string, index: number) => void;
   onClearImage: (blockId: string) => void;
+  onOptimizeImage?: (blockId: string, imageId: string) => void;
+  onDismissFileAdvisory?: (blockId: string, imageId: string) => void;
+  onDismissOptimizationFeedback?: (blockId: string) => void;
   onTriggerDictation: (blockId: string) => void;
   onOpenReferenceModal?: () => void;
   onDragStart: (blockId: string) => void;
@@ -98,6 +108,9 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
   interimDictationText,
   totalProjectImageBytes,
   imageError,
+  imageFileAdvisories,
+  optimizingImageId,
+  imageOptimizationFeedback,
   onFocusRow,
   onMoveBlock,
   onMoveUp,
@@ -118,6 +131,9 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
   onUploadImages,
   onRemoveSubImage,
   onClearImage,
+  onOptimizeImage,
+  onDismissFileAdvisory,
+  onDismissOptimizationFeedback,
   onTriggerDictation,
   onOpenReferenceModal,
   onDragStart,
@@ -185,12 +201,18 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
           block={block}
           totalProjectImageBytes={totalProjectImageBytes}
           imageError={imageError}
+          fileAdvisories={imageFileAdvisories}
+          optimizingImageId={optimizingImageId}
+          optimizationFeedback={imageOptimizationFeedback}
           isBlockReorderDragging={isAnyBlockDragging}
           onUpdateMeta={onUpdateMeta}
           onUploadImage={onUploadImage}
           onUploadImages={onUploadImages}
           onRemoveSubImage={onRemoveSubImage}
           onClearImage={onClearImage}
+          onOptimizeImage={onOptimizeImage}
+          onDismissFileAdvisory={onDismissFileAdvisory}
+          onDismissOptimizationFeedback={onDismissOptimizationFeedback}
         />
       );
     }
