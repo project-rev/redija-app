@@ -192,9 +192,12 @@ export function createHybridTokenCoordinator(options: HybridTokenCoordinatorOpti
         return null;
       }
 
-      // Apenas 401 com session_revoked desloga o usuário.
-      // Erros de rede/offline/5xx preservam o usuário local (IndexedDB).
-      if (result.status === 401 && result.errorCode === 'session_revoked') {
+      // 401 com session_revoked ou session_invalid (cookie expirado/adulterado) desloga o usuário.
+      // Erros de rede/offline/5xx e session_missing preservam modo offline/guest local.
+      if (
+        result.status === 401 &&
+        (result.errorCode === 'session_revoked' || result.errorCode === 'session_invalid')
+      ) {
         clearToken();
         options.onSessionRevoked?.();
       }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  COOKIE_MAX_AGE_SECONDS,
   REFRESH_COOKIE_NAME,
   decryptSessionCookie,
   encryptSessionCookie,
@@ -69,22 +70,29 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
         })) as Response;
         expect(badOriginRes.status).toBe(403);
 
-        // Localhost é bloqueado em produção
-        const localhostInProdRes = (await handler({
-          method: 'POST',
-          headers: {
-            origin: 'http://localhost:3000',
-            'x-requested-with': 'redija-app',
-          },
-          json: async () => ({ code: 'abc' }),
-        })) as Response;
-        expect(localhostInProdRes.status).toBe(403);
+        // Localhost, dev e preview são bloqueados em produção
+        for (const blockedOrigin of [
+          'http://localhost:3000',
+          'https://dev.redija.com.br',
+          'https://redija-app-git-preview.vercel.app',
+        ]) {
+          const blockedRes = (await handler({
+            method: 'POST',
+            headers: {
+              origin: blockedOrigin,
+              'x-requested-with': 'redija-app',
+            },
+            json: async () => ({ code: 'abc' }),
+          })) as Response;
+          expect(blockedRes.status).toBe(403);
+        }
       }
     });
   });
 
   describe('POST /api/auth/google/exchange', () => {
     it('troca code válido, retorna { accessToken, expiresIn, user } e emite Set-Cookie redija_rt', async () => {
+      const fixedNow = Date.now();
       const fetchMock = vi.fn<typeof fetch>(async (url) => {
         if (String(url).includes('oauth2.googleapis.com/token')) {
           return new Response(
@@ -110,7 +118,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
       const handler = createExchangeHandler({
         fetchFn: fetchMock,
         env: TEST_ENV,
-        now: () => 1_760_000_000_000,
+        now: () => fixedNow,
       });
 
       const res = (await handler({
@@ -148,12 +156,14 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
       const decrypted = decryptSessionCookie(
         extractCookieValueFromSetCookie(setCookie),
         TEST_ENV.cookieSecret,
+        fixedNow,
       );
       expect(decrypted?.rt).toBe('1//0gFreshRefreshToken');
       expect(decrypted?.sub).toBe('user_sub_1');
     });
 
     it('reaproveita refresh_token do cookie existente se Google omitir refresh_token para o mesmo sub', async () => {
+      const fixedNow = Date.now();
       const existingCookie = encryptSessionCookie(
         {
           v: 1,
@@ -162,7 +172,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
           email: 'ana@ufba.br',
           name: 'Ana',
           picture: '',
-          iat: 1_750_000_000_000,
+          iat: fixedNow - 60_000,
         },
         TEST_ENV.cookieSecret,
       );
@@ -188,7 +198,11 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
         );
       });
 
-      const handler = createExchangeHandler({ fetchFn: fetchMock, env: TEST_ENV });
+      const handler = createExchangeHandler({
+        fetchFn: fetchMock,
+        env: TEST_ENV,
+        now: () => fixedNow,
+      });
       const res = (await handler({
         method: 'POST',
         headers: {
@@ -205,6 +219,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
       const decrypted = decryptSessionCookie(
         extractCookieValueFromSetCookie(res.headers.get('Set-Cookie')),
         TEST_ENV.cookieSecret,
+        fixedNow,
       );
       expect(decrypted?.rt).toBe('1//0gExistingRefreshToken');
       expect(decrypted?.name).toBe('Ana Atualizada');
@@ -230,7 +245,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
       for (let i = 0; i < 2; i++) {
         const res = (await handler({
           method: 'POST',
-          headers: { ...VALID_HEADERS, 'x-forwarded-for': '203.0.113.10' },
+          headers: { ...VALID_HEADERS, 'x-vercel-forwarded-for': '203.0.113.10' },
           json: async () => ({ code: `code_${i}` }),
         })) as Response;
         expect(res.status).toBe(200);
@@ -238,7 +253,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
 
       const blocked = (await handler({
         method: 'POST',
-        headers: { ...VALID_HEADERS, 'x-forwarded-for': '203.0.113.10' },
+        headers: { ...VALID_HEADERS, 'x-vercel-forwarded-for': '203.0.113.10' },
         json: async () => ({ code: 'code_blocked' }),
       })) as Response;
       expect(blocked.status).toBe(429);
@@ -247,6 +262,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
 
   describe('POST /api/auth/google/refresh', () => {
     it('renova accessToken lendo cookie redija_rt e preserva dados do usuário', async () => {
+      const fixedNow = Date.now();
       const validCookie = encryptSessionCookie(
         {
           v: 1,
@@ -255,7 +271,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
           email: 'carlos@unicamp.br',
           name: 'Carlos',
           picture: 'https://lh3.googleusercontent.com/carlos',
-          iat: 1_760_000_000_000,
+          iat: fixedNow,
         },
         TEST_ENV.cookieSecret,
       );
@@ -270,7 +286,11 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
         );
       });
 
-      const handler = createRefreshHandler({ fetchFn: fetchMock, env: TEST_ENV });
+      const handler = createRefreshHandler({
+        fetchFn: fetchMock,
+        env: TEST_ENV,
+        now: () => fixedNow,
+      });
       const res = (await handler({
         method: 'POST',
         headers: {
@@ -294,6 +314,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
     });
 
     it('responde 401 session_revoked e limpa cookie (Max-Age=0) quando Google retorna invalid_grant', async () => {
+      const fixedNow = Date.now();
       const validCookie = encryptSessionCookie(
         {
           v: 1,
@@ -302,7 +323,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
           email: 'carlos@unicamp.br',
           name: 'Carlos',
           picture: '',
-          iat: 1_760_000_000_000,
+          iat: fixedNow,
         },
         TEST_ENV.cookieSecret,
       );
@@ -314,7 +335,11 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
         );
       });
 
-      const handler = createRefreshHandler({ fetchFn: fetchMock, env: TEST_ENV });
+      const handler = createRefreshHandler({
+        fetchFn: fetchMock,
+        env: TEST_ENV,
+        now: () => fixedNow,
+      });
       const res = (await handler({
         method: 'POST',
         headers: {
@@ -331,8 +356,9 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
       expect(res.headers.get('Set-Cookie')).toContain('Max-Age=0');
     });
 
-    it('responde 401 e limpa cookie quando redija_rt está corrompido', async () => {
-      const handler = createRefreshHandler({ env: TEST_ENV });
+    it('responde 401 e limpa cookie quando redija_rt está corrompido ou expirado (> 30 dias)', async () => {
+      const fixedNow = Date.now();
+      const handler = createRefreshHandler({ env: TEST_ENV, now: () => fixedNow });
       const res = (await handler({
         method: 'POST',
         headers: {
@@ -344,11 +370,60 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
 
       expect(res.status).toBe(401);
       expect(res.headers.get('Set-Cookie')).toContain('Max-Age=0');
+
+      const expiredCookie = encryptSessionCookie(
+        {
+          v: 1,
+          rt: '1//0gExpiredRefreshToken',
+          sub: 'user_sub_9',
+          email: 'carlos@unicamp.br',
+          name: 'Carlos',
+          picture: '',
+          iat: fixedNow - COOKIE_MAX_AGE_SECONDS * 1000 - 1000,
+        },
+        TEST_ENV.cookieSecret,
+      );
+
+      const expiredRes = (await handler({
+        method: 'POST',
+        headers: {
+          ...VALID_HEADERS,
+          cookie: `${REFRESH_COOKIE_NAME}=${expiredCookie}`,
+        },
+        json: async () => ({}),
+      })) as Response;
+
+      expect(expiredRes.status).toBe(401);
+      expect(expiredRes.headers.get('Set-Cookie')).toContain('Max-Age=0');
+    });
+
+    it('aplica rate limit por IP no /refresh retornando 429', async () => {
+      const handler = createRefreshHandler({
+        env: TEST_ENV,
+        rateLimitMax: 2,
+        rateLimitWindowMs: 60_000,
+      });
+
+      for (let i = 0; i < 2; i++) {
+        const res = (await handler({
+          method: 'POST',
+          headers: { ...VALID_HEADERS, 'x-vercel-forwarded-for': '203.0.113.20' },
+          json: async () => ({}),
+        })) as Response;
+        expect(res.status).toBe(401);
+      }
+
+      const blocked = (await handler({
+        method: 'POST',
+        headers: { ...VALID_HEADERS, 'x-vercel-forwarded-for': '203.0.113.20' },
+        json: async () => ({}),
+      })) as Response;
+      expect(blocked.status).toBe(429);
     });
   });
 
   describe('POST /api/auth/google/logout', () => {
-    it('limpa o cookie redija_rt e chama endpoint de revogação do Google quando revoke: true', async () => {
+    it('limpa o cookie redija_rt e envia token no body (form-urlencoded) ao revogar no Google', async () => {
       const validCookie = encryptSessionCookie(
         {
           v: 1,
@@ -357,7 +432,7 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
           email: 'maria@ufrj.br',
           name: 'Maria',
           picture: '',
-          iat: 1_760_000_000_000,
+          iat: Date.now(),
         },
         TEST_ENV.cookieSecret,
       );
@@ -379,8 +454,9 @@ describe('Vercel Serverless Functions: /api/auth/google/*', () => {
       expect(res.headers.get('Set-Cookie')).toContain(`${REFRESH_COOKIE_NAME}=;`);
       expect(res.headers.get('Set-Cookie')).toContain('Max-Age=0');
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
-        `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent('1//0gTokenToRevoke')}`,
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://oauth2.googleapis.com/revoke');
+      expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
+        `token=${encodeURIComponent('1//0gTokenToRevoke')}`,
       );
 
       const body = (await res.json()) as { success: boolean };

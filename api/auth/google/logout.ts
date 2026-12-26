@@ -44,15 +44,14 @@ export function createLogoutHandler(options: LogoutHandlerOptions = {}) {
       const session = decryptSessionCookie(rawCookie, env.cookieSecret);
       if (session?.rt) {
         try {
-          await fetchFn(
-            `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(session.rt)}`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-              },
+          const revokeBody = new URLSearchParams({ token: session.rt });
+          await fetchFn('https://oauth2.googleapis.com/revoke', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
             },
-          );
+            body: revokeBody.toString(),
+          });
         } catch {
           // Best-effort: nunca impede a limpeza do cookie e o logout local
         }

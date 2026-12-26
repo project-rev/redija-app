@@ -194,7 +194,7 @@ export function createExchangeHandler(options: ExchangeHandlerOptions = {}) {
     if (!refreshTokenToPersist) {
       const existingCookie = readRefreshCookieFromRequest(req);
       if (existingCookie) {
-        const existingSession = decryptSessionCookie(existingCookie, env.cookieSecret);
+        const existingSession = decryptSessionCookie(existingCookie, env.cookieSecret, now());
         if (existingSession && existingSession.sub === user.id) {
           refreshTokenToPersist = existingSession.rt;
         } else {

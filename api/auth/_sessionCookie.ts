@@ -9,9 +9,13 @@ const COOKIE_VERSION = 'v1';
 const IV_LENGTH_BYTES = 12;
 const AUTH_TAG_LENGTH_BYTES = 16;
 const MIN_SECRET_LENGTH = 32;
+const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const BASE64URL_REGEX = /^[A-Za-z0-9_-]+$/;
 const REDIJA_VERCEL_PREVIEW_ORIGIN_REGEX = /^https:\/\/redija-app-[a-z0-9-]+\.vercel\.app$/;
-const DEFAULT_ALLOWED_ORIGINS = new Set([
+const PRODUCTION_ALLOWED_ORIGINS = new Set([
+  'https://app.redija.com.br',
+]);
+const NON_PROD_ALLOWED_ORIGINS = new Set([
   'https://app.redija.com.br',
   'https://dev.redija.com.br',
 ]);
@@ -125,6 +129,7 @@ export function encryptSessionCookie(
 export function decryptSessionCookie(
   cookieValue: string | null | undefined,
   secret: string,
+  nowMs: number = Date.now(),
 ): EncryptedSessionPayload | null {
   if (!cookieValue || typeof cookieValue !== 'string') {
     return null;
@@ -194,6 +199,11 @@ export function decryptSessionCookie(
       typeof candidate.iat !== 'number' ||
       !Number.isFinite(candidate.iat)
     ) {
+      return null;
+    }
+
+    const maxAgeMs = COOKIE_MAX_AGE_SECONDS * 1000;
+    if (candidate.iat > nowMs + MAX_FUTURE_SKEW_MS || nowMs - candidate.iat > maxAgeMs) {
       return null;
     }
 
@@ -318,12 +328,18 @@ export function isOriginAllowed(
   const vercelEnv = options.vercelEnv ?? process.env.VERCEL_ENV ?? '';
   const isProduction = vercelEnv === 'production';
 
-  if (DEFAULT_ALLOWED_ORIGINS.has(trimmed)) {
-    return true;
-  }
+  if (isProduction) {
+    if (PRODUCTION_ALLOWED_ORIGINS.has(trimmed)) {
+      return true;
+    }
+  } else {
+    if (NON_PROD_ALLOWED_ORIGINS.has(trimmed)) {
+      return true;
+    }
 
-  if (REDIJA_VERCEL_PREVIEW_ORIGIN_REGEX.test(trimmed)) {
-    return true;
+    if (REDIJA_VERCEL_PREVIEW_ORIGIN_REGEX.test(trimmed)) {
+      return true;
+    }
   }
 
   const extraRaw = options.allowedOriginsRaw ?? process.env.AUTH_ALLOWED_ORIGINS ?? '';
@@ -378,13 +394,19 @@ export function assertValidAuthOrigin(
 }
 
 export function extractClientIp(req: NodeLikeRequest): string {
+  const vercelForwarded = getHeaderValue(req.headers, 'x-vercel-forwarded-for');
+  if (vercelForwarded) {
+    const first = vercelForwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = getHeaderValue(req.headers, 'x-real-ip')?.trim();
+  if (realIp) return realIp;
   const forwarded = getHeaderValue(req.headers, 'x-forwarded-for');
   if (forwarded) {
     const first = forwarded.split(',')[0]?.trim();
     if (first) return first;
   }
-  const realIp = getHeaderValue(req.headers, 'x-real-ip')?.trim();
-  return realIp || 'unknown';
+  return 'unknown';
 }
 
 export async function parseJsonBody<T = Record<string, unknown>>(

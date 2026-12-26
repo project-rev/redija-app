@@ -8,11 +8,16 @@ import {
   buildSetRefreshCookieHeader,
   decryptSessionCookie,
   encryptSessionCookie,
+  extractClientIp,
   readRefreshCookieFromRequest,
   resolveAuthEnvConfig,
   sendAuthJsonResponse,
   shouldUseSecureCookie,
 } from '../_sessionCookie.ts';
+
+const DEFAULT_RATE_LIMIT_MAX = 60;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const MAX_RATE_LIMIT_ENTRIES = 1000;
 
 interface GoogleRefreshResponse {
   access_token?: string;
@@ -25,12 +30,34 @@ interface GoogleRefreshResponse {
 export interface RefreshHandlerOptions {
   fetchFn?: typeof fetch;
   env?: Partial<AuthEnvConfig>;
+  rateLimitMax?: number;
+  rateLimitWindowMs?: number;
   now?: () => number;
 }
 
 export function createRefreshHandler(options: RefreshHandlerOptions = {}) {
   const fetchFn = options.fetchFn ?? fetch;
+  const rateLimitMax = options.rateLimitMax ?? DEFAULT_RATE_LIMIT_MAX;
+  const rateLimitWindowMs = options.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS;
   const now = options.now ?? (() => Date.now());
+  const rateBuckets = new Map<string, number[]>();
+
+  const checkRateLimit = (ip: string): boolean => {
+    const currentTime = now();
+    const windowStart = currentTime - rateLimitWindowMs;
+    const recent = (rateBuckets.get(ip) ?? []).filter((ts) => ts > windowStart);
+    if (recent.length >= rateLimitMax) {
+      rateBuckets.set(ip, recent);
+      return false;
+    }
+    recent.push(currentTime);
+    rateBuckets.set(ip, recent);
+    if (rateBuckets.size > MAX_RATE_LIMIT_ENTRIES) {
+      const oldestKey = rateBuckets.keys().next().value;
+      if (oldestKey) rateBuckets.delete(oldestKey);
+    }
+    return true;
+  };
 
   return async function googleRefreshHandler(
     req: NodeLikeRequest,
@@ -44,6 +71,12 @@ export function createRefreshHandler(options: RefreshHandlerOptions = {}) {
     if (!originCheck.ok) {
       return sendAuthJsonResponse(req, res, originCheck.status, {
         error: originCheck.error || 'Requisição não autorizada.',
+      });
+    }
+
+    if (!checkRateLimit(extractClientIp(req))) {
+      return sendAuthJsonResponse(req, res, 429, {
+        error: 'Muitas tentativas de renovação de sessão. Aguarde alguns minutos.',
       });
     }
 
@@ -61,7 +94,7 @@ export function createRefreshHandler(options: RefreshHandlerOptions = {}) {
       });
     }
 
-    const session = decryptSessionCookie(rawCookie, env.cookieSecret);
+    const session = decryptSessionCookie(rawCookie, env.cookieSecret, now());
     if (!session) {
       return sendAuthJsonResponse(
         req,
