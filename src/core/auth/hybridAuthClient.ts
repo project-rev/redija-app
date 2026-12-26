@@ -182,9 +182,13 @@ export function createHybridTokenCoordinator(options: HybridTokenCoordinatorOpti
     const promise = (async () => {
       const result = await options.refreshSession();
       if (result.ok) {
-        setToken(result.data.accessToken, result.data.expiresIn);
-        options.onSessionRestored?.(result.data);
-        return result.data.accessToken;
+        if (result.data?.accessToken && result.data?.user) {
+          setToken(result.data.accessToken, result.data.expiresIn);
+          options.onSessionRestored?.(result.data);
+          return result.data.accessToken;
+        }
+        options.onEndpointNotFound?.();
+        return null;
       }
 
       if (result.isNotFound) {

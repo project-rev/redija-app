@@ -15,11 +15,20 @@ async function openAuthorDevice(
 ): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext();
   await drive.attach(context, 'author');
+  await context.route('**/api/auth/google/refresh', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        accessToken: 'e2e_author_token',
+        expiresIn: 3600,
+        user: AUTHOR_ACCOUNT,
+      }),
+    }),
+  );
   await context.addInitScript((profile) => {
     localStorage.setItem('redija:beta_notice_dismissed', 'true');
     localStorage.setItem('redija:userProfile', JSON.stringify(profile));
-    localStorage.setItem('redija:accessToken', 'e2e_author_token');
-    localStorage.setItem('redija:tokenExpiresAt', String(Date.now() + 3_600_000));
   }, AUTHOR_ACCOUNT);
 
   const page = await context.newPage();
@@ -35,6 +44,13 @@ async function openAnonymousReaderDevice(
   // Contexto limpo (janela anônima real): sem cookies, sem localStorage, sem conta Google
   const context = await browser.newContext();
   await drive.attach(context, 'anonymous_reader');
+  await context.route('**/api/auth/google/refresh', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'session_missing' }),
+    }),
+  );
   // Intercepta o preview embarcado do Drive para validar o Plano B sem rede externa
   await context.route('https://drive.google.com/**', (route) =>
     route.fulfill({
