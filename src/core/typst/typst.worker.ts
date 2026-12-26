@@ -37,6 +37,7 @@ import {
 } from './packageRegistry';
 import {
   createSerializedCompileQueue,
+  createSerializedTaskQueue,
   storeWorkerBinaryAssets,
 } from './workerQueueHelpers';
 import { normalizeSyncAnchors, type SyncAnchor } from './syncAnchors';
@@ -137,6 +138,7 @@ const workerAccessModel = createTypstMemoryAccessModel();
 const workerPackageRegistry = new WorkerPackageRegistry(workerAccessModel);
 const binaryAssetCache = new Map<string, Uint8Array>();
 const compileQueue = createSerializedCompileQueue();
+const renderQueue = createSerializedTaskQueue();
 const MAX_RETAINED_VECTOR_ARTIFACTS = 4;
 const compiledVectorArtifacts = new Map<number, Uint8Array>();
 
@@ -478,14 +480,16 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
               storeCompiledVectorArtifact(id, artifact);
             }
             try {
-              const renderer = await getRenderer();
-              pages = await renderer.runWithSession(
-                {
-                  format: 'vector',
-                  artifactContent: artifact,
-                },
-                async (session: RenderSession) => session.retrievePagesInfo(),
-              );
+              pages = await renderQueue.enqueue(async () => {
+                const renderer = await getRenderer();
+                return renderer.runWithSession(
+                  {
+                    format: 'vector',
+                    artifactContent: artifact,
+                  },
+                  async (session: RenderSession) => session.retrievePagesInfo(),
+                );
+              });
             } catch (pageErr) {
               console.warn('Erro ao obter metadados de páginas no compilador:', pageErr);
             }
@@ -538,7 +542,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
   if (data.type === 'get-pages-info') {
     const { id, artifact, artifactId } = data;
-    void (async () => {
+    void renderQueue.enqueue(async () => {
       try {
         const resolved = resolveVectorArtifact(artifact, artifactId);
         if (!resolved) {
@@ -562,7 +566,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         };
         self.postMessage(res);
       }
-    })();
+    });
     return;
   }
 
@@ -582,7 +586,11 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     } = data;
     latestRenderRequestId = id;
 
-    void (async () => {
+    void renderQueue.enqueue(async () => {
+      // Descarta imediatamente se já chegou um pedido mais recente ou cancelamento enquanto aguardava na fila
+      if (latestRenderRequestId !== id) {
+        return;
+      }
       try {
         const resolved = resolveVectorArtifact(artifact, artifactId);
         if (!resolved) {
@@ -675,6 +683,6 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           self.postMessage(doneMsg);
         }
       }
-    })();
+    });
   }
 };
