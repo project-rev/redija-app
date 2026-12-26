@@ -13,7 +13,7 @@ import {
   resolveAuthEnvConfig,
   sendAuthJsonResponse,
   shouldUseSecureCookie,
-} from '../_sessionCookie.ts';
+} from '../_sessionCookie.js';
 
 const DEFAULT_RATE_LIMIT_MAX = 60;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;

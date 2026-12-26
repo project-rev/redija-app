@@ -10,7 +10,7 @@ import {
   resolveAuthEnvConfig,
   sendAuthJsonResponse,
   shouldUseSecureCookie,
-} from '../_sessionCookie.ts';
+} from '../_sessionCookie.js';
 
 export interface LogoutHandlerOptions {
   fetchFn?: typeof fetch;
