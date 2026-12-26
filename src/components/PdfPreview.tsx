@@ -22,14 +22,27 @@ import {
   computeVisibleRenderWindow,
   createCanvasVramLruBudget,
 } from '@/core/typst/previewViewportHelpers';
+import {
+  findAnchorAtPdfPoint,
+  findAnchorForTarget,
+  formatPageSyncChipLabel,
+  getPrimaryAnchorForPage,
+  resolveSyncAnchorToNavigation,
+  type PdfJumpTarget,
+  type SyncAnchor,
+  type SyncNavigationTarget,
+} from '@/core/typst/syncAnchors';
+import { scrollBehavior } from '@/core/motion';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { FriendlyDiagnostic } from '@/core/typst/diagnostics';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
 import {
+  ArrowUpLeft,
   Eye,
   FileCode,
   Check,
   Copy,
+  Link2,
   Loader2,
   AlertTriangle,
   ZoomIn,
@@ -98,6 +111,13 @@ interface PdfPreviewProps {
   onExportTypst?: () => void;
   isExportingProject?: boolean;
   onCompiledPagesChange?: (pageCount: number) => void;
+  /** Solicitação externa para rolar e destacar um bloco ou seção no PDF. */
+  jumpTarget?: PdfJumpTarget | null;
+  /** Quando ativo, o PDF acompanha automaticamente o bloco/seção em edição. */
+  autoSyncEnabled?: boolean;
+  onToggleAutoSync?: () => void;
+  /** Navega do PDF de volta para o bloco, seção da Sidebar ou configuração correspondente. */
+  onNavigateToEditor?: (target: SyncNavigationTarget) => void;
 }
 
 export const PdfPreview = React.memo<PdfPreviewProps>(({
@@ -119,6 +139,10 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   onExportTypst,
   isExportingProject = false,
   onCompiledPagesChange,
+  jumpTarget = null,
+  autoSyncEnabled = false,
+  onToggleAutoSync,
+  onNavigateToEditor,
 }) => {
   const onCompiledPagesChangeRef = useRef(onCompiledPagesChange);
   useEffect(() => {
@@ -154,6 +178,14 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   const isInitializedRef = useRef(false);
   const [compileTimeMs, setCompileTimeMs] = useState<number | null>(null);
   const [pages, setPages] = useState<PageDimension[]>([]);
+  const [syncAnchors, setSyncAnchors] = useState<SyncAnchor[]>([]);
+  const [activeHighlight, setActiveHighlight] = useState<{
+    pageIndex: number;
+    yRatio: number;
+    label: string;
+  } | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const lastHandledJumpNonceRef = useRef<number>(0);
   const [diagnostics, setDiagnostics] = useState<FriendlyDiagnostic[]>([]);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(100);
@@ -252,7 +284,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
             : project;
         if (currentId !== latestCompileId.current) return;
 
-        const files = generateTypstFiles(compileTarget, extraFiles);
+        const files = generateTypstFiles(compileTarget, extraFiles, { includeSyncAnchors: true });
         const binaryAssetManifest = extractBinaryAssetManifest(compileTarget);
         const result = await compileToVector(
           files,
@@ -262,7 +294,7 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
             customFontFamily: compileTarget.templateConfig?.customFontFamily,
           },
           packageArchives,
-          { keepArtifactInWorker: true },
+          { keepArtifactInWorker: true, extractSyncAnchors: true },
         );
 
         if (currentId !== latestCompileId.current || result.superseded) return;
@@ -281,6 +313,9 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
           if (currentId !== latestCompileId.current) return;
           setArtifactId(result.artifactId);
           setPages(pageInfos);
+          if (Array.isArray(result.syncAnchors)) {
+            setSyncAnchors(result.syncAnchors);
+          }
           onCompiledPagesChangeRef.current?.(pageInfos.length);
           isInitializedRef.current = true;
           setIsInitialized(true);
@@ -439,6 +474,100 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     };
   }, [artifactId, pages.length, showCode, renderPixelPerPt, priorityOrder, vramBudget]);
 
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flashHighlight = useCallback(
+    (pageIndex: number, yRatio: number, label: string, durationMs = 2200) => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      setActiveHighlight({
+        pageIndex,
+        yRatio: Math.max(0.03, Math.min(0.92, yRatio)),
+        label,
+      });
+      highlightTimerRef.current = window.setTimeout(() => {
+        setActiveHighlight(null);
+        highlightTimerRef.current = null;
+      }, durationMs);
+    },
+    [],
+  );
+
+  // Salto Texto / Sidebar -> PDF (com destaque visual suave na região correspondente)
+  useEffect(() => {
+    if (!jumpTarget || showCode || pages.length === 0 || syncAnchors.length === 0) return;
+    if (jumpTarget.nonce <= lastHandledJumpNonceRef.current) return;
+
+    const anchor = findAnchorForTarget(
+      syncAnchors,
+      jumpTarget.kind,
+      jumpTarget.id,
+      jumpTarget.fallbackSectionIds,
+    );
+    if (!anchor) return;
+
+    lastHandledJumpNonceRef.current = jumpTarget.nonce;
+    const pageIndex = Math.max(0, Math.min(pages.length - 1, anchor.page - 1));
+    const pageInfo = pages[pageIndex];
+    const yRatio =
+      pageInfo && pageInfo.height > 0 ? Math.max(0, Math.min(1, anchor.y / pageInfo.height)) : 0.15;
+
+    const scrollContainer = scrollContainerRef.current;
+    const pageWrapper = pageContainerRefs.current.get(pageIndex);
+    if (scrollContainer && pageWrapper) {
+      const containerRect = scrollContainer.getBoundingClientRect();
+      const pageRect = pageWrapper.getBoundingClientRect();
+      const pageTopInScroll = pageRect.top - containerRect.top + scrollContainer.scrollTop;
+      const targetOffsetInPage = pageRect.height * yRatio;
+      const desiredTop = Math.max(
+        0,
+        pageTopInScroll + targetOffsetInPage - scrollContainer.clientHeight * 0.35,
+      );
+      scrollContainer.scrollTo({
+        top: desiredTop,
+        behavior: scrollBehavior(),
+      });
+    } else if (pageWrapper) {
+      pageWrapper.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+    }
+
+    flashHighlight(pageIndex, yRatio, anchor.label);
+  }, [jumpTarget, showCode, pages, syncAnchors, flashHighlight]);
+
+  const handlePageDoubleClick = useCallback(
+    (pageIndex: number, page: PageDimension, event: React.MouseEvent<HTMLDivElement>) => {
+      if (!onNavigateToEditor || syncAnchors.length === 0) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const yRatio = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+      const yPt = yRatio * page.height;
+      const anchor = findAnchorAtPdfPoint(syncAnchors, pageIndex + 1, yPt);
+      if (!anchor) return;
+      const target = resolveSyncAnchorToNavigation(anchor);
+      if (!target) return;
+      flashHighlight(pageIndex, yRatio, anchor.label, 900);
+      onNavigateToEditor(target);
+    },
+    [onNavigateToEditor, syncAnchors, flashHighlight],
+  );
+
+  const handlePageChipClick = useCallback(
+    (anchor: SyncAnchor) => {
+      if (!onNavigateToEditor) return;
+      const target = resolveSyncAnchorToNavigation(anchor);
+      if (!target) return;
+      onNavigateToEditor(target);
+    },
+    [onNavigateToEditor],
+  );
+
   return (
     <aside
       aria-label="Prévia do PDF"
@@ -478,6 +607,27 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
         <div className="flex flex-wrap items-center justify-end gap-1 min-w-0">
           {!showCode && (
             <>
+              {onToggleAutoSync && !isCompact && (
+                <button
+                  type="button"
+                  onClick={onToggleAutoSync}
+                  aria-pressed={autoSyncEnabled}
+                  aria-label="Acompanhar edição automaticamente"
+                  className={`touch-target flex items-center justify-center p-1.5 rounded-md border transition-colors ${
+                    autoSyncEnabled
+                      ? 'bg-brand-50 text-brand-700 border-brand-300'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                  title={
+                    autoSyncEnabled
+                      ? 'Sincronização automática ativa (o PDF acompanha o bloco ou seção em edição)'
+                      : 'Ativar sincronização automática (acompanhar o bloco/seção em edição no PDF)'
+                  }
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setNightPaper(!nightPaper)}
@@ -795,6 +945,8 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
           pages.map((page, index) => {
             const aspectRatio = page.height / page.width;
             const pageHeightPx = Math.round(scaledWidthPx * aspectRatio);
+            const primaryAnchor = getPrimaryAnchorForPage(syncAnchors, index + 1);
+            const isHighlighted = activeHighlight?.pageIndex === index;
 
             return (
               <div
@@ -810,9 +962,15 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
                 className="flex flex-col items-center gap-1.5"
               >
                 <div
-                  className={`bg-white rounded-sm shadow-md border border-slate-200 overflow-hidden transition-colors ${
+                  onDoubleClick={(e) => handlePageDoubleClick(index, page, e)}
+                  title={
+                    onNavigateToEditor && syncAnchors.length > 0
+                      ? 'Clique duas vezes em qualquer trecho para editar no texto ou estrutura'
+                      : undefined
+                  }
+                  className={`relative bg-white rounded-sm shadow-md border border-slate-200 overflow-hidden transition-colors ${
                     nightPaper ? 'pdf-paper-night' : ''
-                  }`}
+                  } ${onNavigateToEditor && syncAnchors.length > 0 ? 'cursor-pointer' : ''}`}
                   style={{
                     width: `${scaledWidthPx}px`,
                     height: `${pageHeightPx}px`,
@@ -823,12 +981,39 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
                     canvasRefs={canvasRefs}
                     onUnmountCanvas={handleUnmountCanvas}
                   />
+                  {isHighlighted && activeHighlight && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 z-10 border-y border-brand-500/70 bg-brand-500/15 transition-opacity duration-300 animate-pulse"
+                      style={{
+                        top: `calc(${(activeHighlight.yRatio * 100).toFixed(2)}% - 14px)`,
+                        height: '32px',
+                      }}
+                    >
+                      <span className="absolute left-0 top-0 bottom-0 w-1 bg-brand-600" />
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-1 text-xs text-slate-600">
-                  <FileText className="w-3 h-3" aria-hidden="true" />
-                  <span>
-                    Página {index + 1} de {pages.length}
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1">
+                    <FileText className="w-3 h-3" aria-hidden="true" />
+                    <span>
+                      Página {index + 1} de {pages.length}
+                    </span>
                   </span>
+                  {onNavigateToEditor && primaryAnchor && (
+                    <button
+                      type="button"
+                      onClick={() => handlePageChipClick(primaryAnchor)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-200 bg-white hover:bg-brand-50 hover:border-brand-300 text-slate-600 hover:text-brand-800 transition-colors shadow-2xs"
+                      title={`Ir para "${primaryAnchor.label}" na edição (ou clique duas vezes na página)`}
+                    >
+                      <ArrowUpLeft className="w-3 h-3 text-brand-700 shrink-0" />
+                      <span className="max-w-[180px] truncate">
+                        {formatPageSyncChipLabel(primaryAnchor)}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             );

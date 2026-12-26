@@ -46,6 +46,12 @@ import sbcTemplate from '@/core/templates/sbc.typ?raw';
 import ieeeTemplate from '@/core/templates/ieee.typ?raw';
 import posterTemplate from '@/core/templates/poster.typ?raw';
 import presentationTemplate from '@/core/templates/presentation.typ?raw';
+import {
+  attachBlockSyncAnchor,
+  formatSectionAnchor,
+  injectTemplateSyncAnchors,
+  REDIJA_SYNC_HELPER_TYPST,
+} from './syncAnchorInjector';
 
 export {
   buildBibKeyMap,
@@ -183,6 +189,11 @@ export interface GeneratedTypstBundle {
   binaryFiles: Record<string, Uint8Array>;
 }
 
+export interface GenerateTypstOptions {
+  /** Injeta marcadores invisíveis `<redija-sync>` para navegação bidirecional na prévia (nunca usado em exportações). */
+  includeSyncAnchors?: boolean;
+}
+
 /**
  * Transpilador RedijaApp: converte o documento estruturado (metadados + blocos
  * + referências) em um projeto Typst com arquivos virtuais carregados no compilador,
@@ -191,7 +202,9 @@ export interface GeneratedTypstBundle {
 export function generateTypstFiles(
   project: DocumentProject,
   extraFiles?: Record<string, string>,
+  options?: GenerateTypstOptions,
 ): Record<string, string> {
+  const includeSyncAnchors = Boolean(options?.includeSyncAnchors);
   const capabilities = getTemplateCapabilities(project);
   const effectiveType = capabilities.effectiveType;
   const cfg = getEffectiveCfg(project);
@@ -201,7 +214,10 @@ export function generateTypstFiles(
     project.blocks,
   );
   const currentTemplateFile = getTemplateFileName(effectiveType);
-  const currentTemplateContent = getTemplateRawContent(effectiveType);
+  const rawTemplateContent = getTemplateRawContent(effectiveType);
+  const currentTemplateContent = includeSyncAnchors
+    ? injectTemplateSyncAnchors(effectiveType, rawTemplateContent)
+    : rawTemplateContent;
   const useTypstCsl = cfg.bibliographyEngine === 'typst_csl' && orderedRefs.length > 0;
 
   const templateFiles: Record<string, string> = {
@@ -209,14 +225,16 @@ export function generateTypstFiles(
   };
   // Adaptadores do Typst Universe importam utilitários compartilhados de abnt.typ
   if (effectiveType === 'universe_custom' && currentTemplateFile !== 'abnt.typ') {
-    templateFiles['abnt.typ'] = abntTemplate;
+    templateFiles['abnt.typ'] = includeSyncAnchors
+      ? injectTemplateSyncAnchors('tcc', abntTemplate)
+      : abntTemplate;
   }
 
   return {
     ...templateFiles,
     ...(useTypstCsl ? { 'refs.bib': exportToBibtex(orderedRefs) } : {}),
     ...(extraFiles || {}),
-    [MAIN_FILE]: generateMain(project, true),
+    [MAIN_FILE]: generateMain(project, true, options),
   };
 }
 
@@ -390,7 +408,12 @@ export function generateStandaloneTypst(project: DocumentProject): string {
 }
 
 /** Gera apenas o conteúdo do main.typ. */
-export function generateMain(project: DocumentProject, includeBinaryImages = false): string {
+export function generateMain(
+  project: DocumentProject,
+  includeBinaryImages = false,
+  options?: GenerateTypstOptions,
+): string {
+  const includeSyncAnchors = Boolean(options?.includeSyncAnchors);
   const cfg = getEffectiveCfg(project);
   const capabilities = getTemplateCapabilities(project);
   const effectiveType = capabilities.effectiveType;
@@ -426,17 +449,28 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
 
   const parts: string[] = [
     importLine,
+    ...(includeSyncAnchors ? [REDIJA_SYNC_HELPER_TYPST] : []),
     generateShowRule(project, cfg, includeBinaryImages, capabilities),
     '',
   ];
 
   for (const block of project.blocks) {
     const code = transpileBlock(block, includeBinaryImages, cfg, orderedRefs, refIndexMap, richCtx);
-    if (code !== null) parts.push(code, '');
+    if (code !== null) {
+      parts.push(includeSyncAnchors ? attachBlockSyncAnchor(block, code) : code, '');
+    }
   }
 
   if (orderedRefs.length > 0) {
-    parts.push(transpileReferences(orderedRefs, cfg, effectiveType));
+    const refsCode = transpileReferences(orderedRefs, cfg, effectiveType);
+    if (
+      includeSyncAnchors &&
+      (cfg.bibliographyEngine === 'typst_csl' || getTemplateFileName(effectiveType) !== 'abnt.typ')
+    ) {
+      parts.push(refsCode, formatSectionAnchor('references', 'Referências'));
+    } else {
+      parts.push(refsCode);
+    }
   }
 
   // Elementos Pós-Textuais Opcionais (NBR 14724): Glossário, Apêndices e Anexos
@@ -457,6 +491,7 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
       parts.push(
         '',
         '#pagebreak(weak: true)',
+        ...(includeSyncAnchors ? [formatSectionAnchor('glossary', 'Glossário')] : []),
         `#heading(numbering: none)[${labels.glossary}]`,
         escapeMarkup(project.metadata.glossary.trim()),
       );
@@ -466,6 +501,7 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
       parts.push(
         '',
         '#pagebreak(weak: true)',
+        ...(includeSyncAnchors ? [formatSectionAnchor('appendices', 'Apêndices')] : []),
         `#heading(numbering: none)[${labels.appendices}]`,
         escapeMarkup(project.metadata.appendices.trim()),
       );
@@ -475,6 +511,7 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
       parts.push(
         '',
         '#pagebreak(weak: true)',
+        ...(includeSyncAnchors ? [formatSectionAnchor('annexes', 'Anexos')] : []),
         `#heading(numbering: none)[${labels.annexes}]`,
         escapeMarkup(project.metadata.annexes.trim()),
       );

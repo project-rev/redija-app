@@ -80,6 +80,7 @@ export interface EditorBlockRowProps {
   onDragOverBlock: (blockId: string, e: React.DragEvent<HTMLDivElement>) => void;
   onDragLeaveBlock: (blockId: string) => void;
   onDropOnBlock: (blockId: string, e: React.DragEvent<HTMLDivElement>) => void;
+  onLocateInPdf?: (blockId: string) => void;
 }
 
 export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
@@ -141,6 +142,7 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
   onDragOverBlock,
   onDragLeaveBlock,
   onDropOnBlock,
+  onLocateInPdf,
 }) => {
   const renderBlockContent = () => {
     if (
@@ -246,6 +248,12 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
         ) {
           e.preventDefault();
           onMoveBlock(block.id, e.key === 'ArrowUp' ? -1 : 1);
+          return;
+        }
+        // Alt + P: localizar este bloco na prévia do PDF
+        if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'p' && onLocateInPdf) {
+          e.preventDefault();
+          onLocateInPdf(block.id);
         }
       }}
       onDragOver={(e) => onDragOverBlock(block.id, e)}
@@ -285,6 +293,7 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
         onAddBelow={onAddBelow}
         onToggleMenu={onToggleMenu}
         onRemove={onRemoveBlock}
+        onLocateInPdf={onLocateInPdf}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
       />

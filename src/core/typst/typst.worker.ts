@@ -39,6 +39,7 @@ import {
   createSerializedCompileQueue,
   storeWorkerBinaryAssets,
 } from './workerQueueHelpers';
+import { normalizeSyncAnchors, type SyncAnchor } from './syncAnchors';
 
 export interface PageDimension {
   pageOffset: number;
@@ -54,6 +55,7 @@ export interface WorkerCompileRequest {
   binaryAssetManifest?: Record<string, string>;
   newBinaryAssets?: Record<string, Uint8Array>;
   keepArtifactInWorker?: boolean;
+  extractSyncAnchors?: boolean;
   requestedFont?: RequestedFontDescriptor;
   packageArchives?: Record<string, Uint8Array>;
 }
@@ -92,6 +94,7 @@ export interface WorkerCompileResponse {
   artifact?: Uint8Array;
   artifactId?: number;
   pages?: PageDimension[];
+  syncAnchors?: SyncAnchor[];
   diagnostics: TypstDiagnostic[];
   compileTimeMs: number;
   superseded?: boolean;
@@ -349,6 +352,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       binaryAssetManifest,
       newBinaryAssets,
       keepArtifactInWorker,
+      extractSyncAnchors,
       requestedFont,
       packageArchives,
     } = data;
@@ -425,10 +429,25 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
             diagnostics: 'full',
           });
 
-          const compileTimeMs = Math.round(performance.now() - start);
-          await evictCompilerCache(compiler);
           const artifact = compileResult.result;
           const diagnostics = (compileResult.diagnostics ?? []) as TypstDiagnostic[];
+
+          let syncAnchors: SyncAnchor[] | undefined = undefined;
+          if (type === 'compile-vector' && artifact && extractSyncAnchors) {
+            try {
+              const rawAnchors = await compiler.query({
+                mainFilePath: '/main.typ',
+                selector: '<redija-sync>',
+                field: 'value',
+              });
+              syncAnchors = normalizeSyncAnchors(rawAnchors);
+            } catch (syncErr) {
+              console.warn('[TypstSync] Falha ao consultar âncoras de sincronização:', syncErr);
+            }
+          }
+
+          const compileTimeMs = Math.round(performance.now() - start);
+          await evictCompilerCache(compiler);
 
           let pages: PageDimension[] | undefined = undefined;
 
@@ -457,6 +476,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
               type,
               artifactId: id,
               pages,
+              syncAnchors,
               diagnostics,
               compileTimeMs,
             };
@@ -469,6 +489,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
             type,
             artifact,
             pages,
+            syncAnchors,
             diagnostics,
             compileTimeMs,
           };

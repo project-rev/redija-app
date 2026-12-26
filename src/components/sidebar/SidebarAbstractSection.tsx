@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Languages,
   Loader2,
+  LocateFixed,
   Sparkles,
 } from 'lucide-react';
 import { DocumentMetadata, DocumentProject } from '@/types/document';
@@ -37,6 +38,9 @@ interface SidebarAbstractSectionProps {
     value: DocumentMetadata[K],
   ) => void;
   onUpdateFields?: (patch: Partial<DocumentMetadata>) => void;
+  forceOpenNonce?: number;
+  onLocateInPdf?: () => void;
+  onFocusSection?: () => void;
 }
 
 export const SidebarAbstractSection: React.FC<SidebarAbstractSectionProps> = ({
@@ -45,8 +49,16 @@ export const SidebarAbstractSection: React.FC<SidebarAbstractSectionProps> = ({
   capabilities,
   onUpdateField,
   onUpdateFields,
+  forceOpenNonce,
+  onLocateInPdf,
+  onFocusSection,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [handledForceNonce, setHandledForceNonce] = useState(forceOpenNonce);
+  if (forceOpenNonce !== handledForceNonce) {
+    setHandledForceNonce(forceOpenNonce);
+    if (forceOpenNonce) setIsOpen(true);
+  }
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [isSuggestingAbstract, setIsSuggestingAbstract] = useState(false);
   const [isSuggestingKeywords, setIsSuggestingKeywords] = useState(false);
@@ -196,28 +208,42 @@ export const SidebarAbstractSection: React.FC<SidebarAbstractSectionProps> = ({
 
   return (
     <div className="p-3">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        aria-expanded={isOpen}
-        className="w-full flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
-      >
-        <span className="flex items-center gap-2">
-          <BookOpen className="w-3.5 h-3.5 text-slate-500" />
-          {capabilities.isAbntFamily
-            ? 'Resumo & Abstract (NBR 6028)'
-            : capabilities.effectiveType === 'ieee'
-              ? 'Abstract & Index Terms'
-              : 'Resumo & Palavras-chave'}
-        </span>
-        {isOpen ? (
-          <ChevronDown className="w-3.5 h-3.5" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5" />
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          aria-expanded={isOpen}
+          className="flex-1 flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
+        >
+          <span className="flex items-center gap-2">
+            <BookOpen className="w-3.5 h-3.5 text-slate-500" />
+            {capabilities.isAbntFamily
+              ? 'Resumo & Abstract (NBR 6028)'
+              : capabilities.effectiveType === 'ieee'
+                ? 'Abstract & Index Terms'
+                : 'Resumo & Palavras-chave'}
+          </span>
+          {isOpen ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+        {onLocateInPdf && (
+          <button
+            type="button"
+            onClick={onLocateInPdf}
+            className="p-1 rounded text-slate-400 hover:text-brand-700 hover:bg-brand-50 transition-colors"
+            title="Ver resumo no PDF"
+            aria-label="Ver resumo no PDF"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </button>
         )}
-      </button>
+      </div>
 
       {isOpen && (
-        <div className="space-y-2.5 mt-2 pl-2">
+        <div className="space-y-2.5 mt-2 pl-2" onFocusCapture={() => onFocusSection?.()}>
           {aiError && (
             <div
               role="alert"

@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Globe,
   ImagePlus,
+  LocateFixed,
   Palette,
   Presentation,
   Trash2,
@@ -33,6 +34,9 @@ interface SidebarIdentificationSectionProps {
     value: DocumentMetadata[K],
   ) => void;
   onOpenTemplateCustomizer?: () => void;
+  forceOpenNonce?: number;
+  onLocateInPdf?: () => void;
+  onFocusSection?: () => void;
 }
 
 export const SidebarIdentificationSection: React.FC<SidebarIdentificationSectionProps> = ({
@@ -42,8 +46,16 @@ export const SidebarIdentificationSection: React.FC<SidebarIdentificationSection
   capabilities,
   onUpdateField,
   onOpenTemplateCustomizer,
+  forceOpenNonce,
+  onLocateInPdf,
+  onFocusSection,
 }) => {
   const [isOpen, setIsOpen] = useState(true);
+  const [handledForceNonce, setHandledForceNonce] = useState(forceOpenNonce);
+  if (forceOpenNonce !== handledForceNonce) {
+    setHandledForceNonce(forceOpenNonce);
+    if (forceOpenNonce) setIsOpen(true);
+  }
   const [logoError, setLogoError] = useState<string | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const hasField = (fieldId: IdentificacaoFieldId) =>
@@ -107,24 +119,38 @@ export const SidebarIdentificationSection: React.FC<SidebarIdentificationSection
 
   return (
     <div className="p-3">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        aria-expanded={isOpen}
-        className="w-full flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
-      >
-        <span className="flex items-center gap-2">
-          <Building className="w-3.5 h-3.5 text-slate-500" />
-          {capabilities.identificacaoTitle}
-        </span>
-        {isOpen ? (
-          <ChevronDown className="w-3.5 h-3.5" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5" />
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          aria-expanded={isOpen}
+          className="flex-1 flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
+        >
+          <span className="flex items-center gap-2">
+            <Building className="w-3.5 h-3.5 text-slate-500" />
+            {capabilities.identificacaoTitle}
+          </span>
+          {isOpen ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+        {onLocateInPdf && (
+          <button
+            type="button"
+            onClick={onLocateInPdf}
+            className="p-1 rounded text-slate-400 hover:text-brand-700 hover:bg-brand-50 transition-colors"
+            title="Ver capa e folha de rosto no PDF"
+            aria-label="Ver capa e folha de rosto no PDF"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </button>
         )}
-      </button>
+      </div>
 
       {isOpen && (
-        <div className="space-y-2.5 mt-2.5 pl-2">
+        <div className="space-y-2.5 mt-2.5 pl-2" onFocusCapture={() => onFocusSection?.()}>
           {capabilities.effectiveType === 'poster' && onOpenTemplateCustomizer && (
             <div className="p-2.5 rounded-lg bg-brand-50/60 border border-brand-200 space-y-1.5">
               <div className="text-xs font-medium text-brand-900 flex items-center justify-between">

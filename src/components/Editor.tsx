@@ -129,6 +129,7 @@ interface EditorProps {
   }) => void;
   onOpenSourceProject?: (sourceProject: DocumentProject) => void;
   onFocusBlock?: (blockId: string) => void;
+  onLocateBlockInPdf?: (blockId: string) => void;
   onMinimize?: () => void;
   /** Deixa só este painel visível (desktop). */
   onMaximize?: () => void;
@@ -168,6 +169,7 @@ export const Editor = React.memo<EditorProps>(({
   onChangePresentationSettings,
   onOpenSourceProject,
   onFocusBlock,
+  onLocateBlockInPdf,
   onMinimize,
   onMaximize,
   onRestoreLayout,
@@ -1599,6 +1601,7 @@ export const Editor = React.memo<EditorProps>(({
               onDragOverBlock={handleDragOverBlock}
               onDragLeaveBlock={handleDragLeaveBlock}
               onDropOnBlock={handleDropOnBlock}
+              onLocateInPdf={onLocateBlockInPdf}
             />
           ))}
 

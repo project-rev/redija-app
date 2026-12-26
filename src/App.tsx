@@ -61,6 +61,13 @@ import {
   buildReadinessReport,
   type ChecklistNavigationTarget,
 } from '@/core/transpiler/readiness';
+import type { CustomizerTabId } from '@/components/customizer/presets';
+import type {
+  PdfJumpTarget,
+  SidebarAccordionId,
+  SyncNavigationTarget,
+  SyncSectionId,
+} from '@/core/typst/syncAnchors';
 import { scrollBehavior } from '@/core/motion';
 import { useAppRoute } from '@/hooks/useAppRoute';
 import { MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH, usePaneLayout } from '@/hooks/usePaneLayout';
@@ -102,6 +109,15 @@ export const App: React.FC = () => {
     'overview',
   );
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
+  const [customizerInitialTab, setCustomizerInitialTab] = useState<CustomizerTabId>('presets');
+  const [pdfJumpTarget, setPdfJumpTarget] = useState<PdfJumpTarget | null>(null);
+  const pdfJumpNonceRef = useRef(0);
+  const [autoSyncPreview, setAutoSyncPreview] = useState(false);
+  const [sidebarOpenSectionRequest, setSidebarOpenSectionRequest] = useState<{
+    accordion: SidebarAccordionId;
+    nonce: number;
+  } | null>(null);
+  const sidebarAccordionNonceRef = useRef(0);
   const [isReadinessCheckOpen, setIsReadinessCheckOpen] = useState(false);
   const [isBugReportOpen, setIsBugReportOpen] = useState(false);
   const [isHelpAssistantOpen, setIsHelpAssistantOpen] = useState(false);
@@ -707,7 +723,126 @@ export const App: React.FC = () => {
     [isCompact, selectPane, showEditor, toggleEditor, showSidebar, toggleSidebar],
   );
 
-  const handleOpenTemplateCustomizer = useCallback(() => setIsCustomizerOpen(true), []);
+  const handleOpenTemplateCustomizer = useCallback(() => {
+    setCustomizerInitialTab('presets');
+    setIsCustomizerOpen(true);
+  }, []);
+
+  const handleLocateBlockInPdf = useCallback(
+    (blockId: string) => {
+      if (isCompact) selectPane('preview');
+      else if (!showPreview) togglePreview();
+      if (showCode) setShowCode(false);
+      setPdfJumpTarget({
+        kind: 'block',
+        id: blockId,
+        nonce: ++pdfJumpNonceRef.current,
+      });
+    },
+    [isCompact, selectPane, showPreview, togglePreview, showCode],
+  );
+
+  const handleLocateSectionInPdf = useCallback(
+    (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => {
+      if (isCompact) selectPane('preview');
+      else if (!showPreview) togglePreview();
+      if (showCode) setShowCode(false);
+      setPdfJumpTarget({
+        kind: 'section',
+        id: sectionId,
+        fallbackSectionIds,
+        nonce: ++pdfJumpNonceRef.current,
+      });
+    },
+    [isCompact, selectPane, showPreview, togglePreview, showCode],
+  );
+
+  const handleFocusBlockWithSync = useCallback(
+    (blockId: string) => {
+      broadcastCursor(blockId);
+      if (autoSyncPreview && showPreview && !showCode && !isCompact) {
+        setPdfJumpTarget({
+          kind: 'block',
+          id: blockId,
+          nonce: ++pdfJumpNonceRef.current,
+        });
+      }
+    },
+    [broadcastCursor, autoSyncPreview, showPreview, showCode, isCompact],
+  );
+
+  const handleFocusSidebarSectionWithSync = useCallback(
+    (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => {
+      if (autoSyncPreview && showPreview && !showCode && !isCompact) {
+        setPdfJumpTarget({
+          kind: 'section',
+          id: sectionId,
+          fallbackSectionIds,
+          nonce: ++pdfJumpNonceRef.current,
+        });
+      }
+    },
+    [autoSyncPreview, showPreview, showCode, isCompact],
+  );
+
+  const handleNavigateFromPdf = useCallback(
+    (target: SyncNavigationTarget) => {
+      if (target.kind === 'customizer') {
+        setCustomizerInitialTab(target.tab);
+        setIsCustomizerOpen(true);
+        return;
+      }
+
+      if (target.kind === 'block') {
+        if (isCompact) selectPane('editor');
+        else if (!showEditor) toggleEditor();
+      } else {
+        if (isCompact) selectPane('sidebar');
+        else if (!showSidebar) toggleSidebar();
+        if (target.kind === 'sidebar-field') {
+          setSidebarOpenSectionRequest({
+            accordion: target.accordion,
+            nonce: ++sidebarAccordionNonceRef.current,
+          });
+        }
+      }
+
+      const highlightAndFocus = (el: HTMLElement | null) => {
+        if (!el) return;
+        el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+        el.classList.add('ring-2', 'ring-brand-600', 'ring-offset-2', 'rounded-md');
+        const focusable =
+          el.matches('input, textarea, select, button, [contenteditable="true"]')
+            ? el
+            : el.querySelector<HTMLElement>(
+                '[contenteditable="true"], textarea, input, select, button',
+              );
+        if (focusable && typeof focusable.focus === 'function') {
+          focusable.focus({ preventScroll: true });
+        } else if (typeof el.focus === 'function') {
+          el.focus({ preventScroll: true });
+        }
+        window.setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-brand-600', 'ring-offset-2', 'rounded-md');
+        }, 2200);
+      };
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (target.kind === 'block') {
+            const el = document.querySelector<HTMLElement>(`[data-block-id="${target.blockId}"]`);
+            highlightAndFocus(el);
+          } else if (target.kind === 'sidebar-field') {
+            const el = document.getElementById(target.elementId);
+            highlightAndFocus(el);
+          } else if (target.kind === 'references') {
+            highlightAndFocus(document.getElementById('sidebar-references'));
+          }
+        });
+      });
+    },
+    [isCompact, selectPane, showEditor, toggleEditor, showSidebar, toggleSidebar],
+  );
   const handleOpenReadinessCheck = useCallback(() => setIsReadinessCheckOpen(true), []);
   const handleOpenBugReportModal = useCallback(() => setIsBugReportOpen(true), []);
   const handleOpenBetaNoticeModal = useCallback(() => setIsBetaNoticeOpen(true), []);
@@ -1030,6 +1165,9 @@ export const App: React.FC = () => {
                 unlockedAchievementsCount={unlockedAchievementsCount}
                 totalAchievementsCount={achievements.length}
                 onOpenJourneyModal={handleOpenJourneyModal}
+                openSectionRequest={sidebarOpenSectionRequest}
+                onLocateInPdf={handleLocateSectionInPdf}
+                onFocusSection={handleFocusSidebarSectionWithSync}
                 readOnly={isReadOnly}
               />
             </ErrorBoundary>
@@ -1108,7 +1246,8 @@ export const App: React.FC = () => {
                 onChangeBlocks={handleBlocksChange}
                 onChangePresentationSettings={handleChangePresentationSettings}
                 onOpenSourceProject={openProject}
-                onFocusBlock={broadcastCursor}
+                onFocusBlock={handleFocusBlockWithSync}
+                onLocateBlockInPdf={handleLocateBlockInPdf}
                 onMinimize={isCompact || (!showSidebar && !showPreview) ? undefined : toggleEditor}
                 onMaximize={isCompact ? undefined : handleFocusEditorPane}
                 onRestoreLayout={restoreAllPanes}
@@ -1161,6 +1300,10 @@ export const App: React.FC = () => {
                 onExportTypst={handleExportTypst}
                 isExportingProject={isExportingProject}
                 onCompiledPagesChange={handleCompiledPagesChange}
+                jumpTarget={pdfJumpTarget}
+                autoSyncEnabled={autoSyncPreview}
+                onToggleAutoSync={() => setAutoSyncPreview((prev) => !prev)}
+                onNavigateToEditor={handleNavigateFromPdf}
                 widthPx={previewWidth}
                 isFullWidth={isCompact || !showEditor}
                 isCompact={isCompact}
@@ -1348,6 +1491,7 @@ export const App: React.FC = () => {
       <TemplateCustomizerModal
         isOpen={isCustomizerOpen}
         onClose={() => setIsCustomizerOpen(false)}
+        initialTab={customizerInitialTab}
         config={effectiveProject.templateConfig ?? DEFAULT_TEMPLATE_CONFIG}
         metadata={project.metadata}
         templateType={effectiveProject.templateType}

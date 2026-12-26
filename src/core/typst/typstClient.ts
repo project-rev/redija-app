@@ -9,6 +9,7 @@ import { filterErrors, type FriendlyDiagnostic, type TypstDiagnostic } from './d
 import type { RequestedFontDescriptor } from './fontCatalog';
 import { computeUnsentBinaryAssets } from './workerQueueHelpers';
 import type { BinaryAssetManifestResult } from '@/core/transpiler/typstGenerator';
+import type { SyncAnchor } from './syncAnchors';
 
 export interface PageDimension {
   pageOffset: number;
@@ -20,6 +21,7 @@ export interface VectorCompileOutput {
   artifact?: Uint8Array;
   artifactId?: number;
   pages?: PageDimension[];
+  syncAnchors?: SyncAnchor[];
   diagnostics: FriendlyDiagnostic[];
   compileTimeMs: number;
   superseded?: boolean;
@@ -40,6 +42,7 @@ interface PendingCompileRequest {
     artifact?: Uint8Array;
     artifactId?: number;
     pages?: PageDimension[];
+    syncAnchors?: SyncAnchor[];
     diagnostics: TypstDiagnostic[];
     compileTimeMs: number;
     superseded?: boolean;
@@ -162,6 +165,7 @@ function getWorker(): Worker {
             artifact: data.artifact,
             artifactId: data.artifactId,
             pages: data.pages,
+            syncAnchors: data.syncAnchors,
             diagnostics: data.diagnostics ?? [],
             compileTimeMs: data.compileTimeMs,
             superseded: data.superseded,
@@ -255,7 +259,7 @@ export async function compileToVector(
   binaryInput?: Record<string, Uint8Array> | BinaryAssetManifestResult,
   requestedFont?: RequestedFontDescriptor,
   packageArchives?: Record<string, Uint8Array>,
-  options?: { keepArtifactInWorker?: boolean },
+  options?: { keepArtifactInWorker?: boolean; extractSyncAnchors?: boolean },
 ): Promise<VectorCompileOutput> {
   const worker = getWorker();
   const id = ++requestCounter;
@@ -267,11 +271,13 @@ export async function compileToVector(
     : undefined;
   const binaryFiles = usesManifest ? undefined : binaryInput;
   const keepArtifactInWorker = options?.keepArtifactInWorker ?? usesManifest;
+  const extractSyncAnchors = Boolean(options?.extractSyncAnchors);
 
   const raw = await new Promise<{
     artifact?: Uint8Array;
     artifactId?: number;
     pages?: PageDimension[];
+    syncAnchors?: SyncAnchor[];
     diagnostics: TypstDiagnostic[];
     compileTimeMs: number;
     superseded?: boolean;
@@ -293,6 +299,7 @@ export async function compileToVector(
       binaryAssetManifest,
       newBinaryAssets,
       keepArtifactInWorker,
+      extractSyncAnchors,
       requestedFont,
       packageArchives,
     });
@@ -302,6 +309,7 @@ export async function compileToVector(
     artifact: raw.artifact,
     artifactId: raw.artifactId,
     pages: raw.pages,
+    syncAnchors: raw.syncAnchors,
     diagnostics: filterErrors(raw.diagnostics),
     compileTimeMs: raw.compileTimeMs,
     superseded: raw.superseded,
