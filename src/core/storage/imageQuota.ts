@@ -108,6 +108,9 @@ export function calculateProjectImageBytes(
   if (metadata?.institutionLogoDataUrl) {
     total += getDataUrlByteSize(metadata.institutionLogoDataUrl);
   }
+  if (metadata?.coverBackgroundImageDataUrl) {
+    total += getDataUrlByteSize(metadata.coverBackgroundImageDataUrl);
+  }
 
   for (const block of blocks) {
     if (excludeBlockId && block.id === excludeBlockId) continue;
@@ -125,6 +128,7 @@ export function calculateProjectImageBytes(
 export function countProjectImages(blocks: Block[], metadata?: DocumentMetadata): number {
   let count = 0;
   if (metadata?.institutionLogoDataUrl) count += 1;
+  if (metadata?.coverBackgroundImageDataUrl) count += 1;
   for (const block of blocks) {
     if (block.type === 'image') {
       count += getBlockImages(block).length;

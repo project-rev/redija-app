@@ -41,6 +41,14 @@ import {
   WritingReminderConfig,
   ProjectFormat,
   ProjectFormatsMap,
+  HeadingLevelKey,
+  HeadingStylesMap,
+  DocumentPreTextualElementId,
+  HorizontalAlign,
+  BlockAlignment,
+  ListMarkerStyle,
+  TableFontSizeScale,
+  TableMergeRange,
 } from '@/types/document';
 import { VALID_FONT_FAMILY_IDS, sanitizeCustomFontFamily } from '@/core/typst/fontCatalog';
 
@@ -144,6 +152,10 @@ export function normalizeProject(raw: unknown): DocumentProject {
     institutionLogoDataUrl:
       typeof rawMeta.institutionLogoDataUrl === 'string'
         ? rawMeta.institutionLogoDataUrl
+        : undefined,
+    coverBackgroundImageDataUrl:
+      typeof rawMeta.coverBackgroundImageDataUrl === 'string'
+        ? rawMeta.coverBackgroundImageDataUrl
         : undefined,
   };
 
@@ -428,6 +440,109 @@ export function normalizeProject(raw: unknown): DocumentProject {
       SAFE_IDENT_REGEX.test(rawConfig.universeEntrypoint.trim())
         ? rawConfig.universeEntrypoint.trim()
         : undefined,
+    ...(typeof rawConfig.coverLogoHeightCm === 'number' &&
+    Number.isFinite(rawConfig.coverLogoHeightCm)
+      ? {
+          coverLogoHeightCm: Math.round(
+            Math.min(8, Math.max(1, rawConfig.coverLogoHeightCm)) * 10,
+          ) / 10,
+        }
+      : {}),
+    ...(rawConfig.coverLogoPosition === 'top' || rawConfig.coverLogoPosition === 'below_institution'
+      ? { coverLogoPosition: rawConfig.coverLogoPosition }
+      : {}),
+    ...(rawConfig.coverLogoAlign === 'left' ||
+    rawConfig.coverLogoAlign === 'center' ||
+    rawConfig.coverLogoAlign === 'right'
+      ? { coverLogoAlign: rawConfig.coverLogoAlign as HorizontalAlign }
+      : {}),
+    ...(typeof rawConfig.coverUppercaseInstitution === 'boolean'
+      ? { coverUppercaseInstitution: rawConfig.coverUppercaseInstitution }
+      : {}),
+    ...(typeof rawConfig.coverUppercaseTitle === 'boolean'
+      ? { coverUppercaseTitle: rawConfig.coverUppercaseTitle }
+      : {}),
+    ...(typeof rawConfig.coverShowCourse === 'boolean'
+      ? { coverShowCourse: rawConfig.coverShowCourse }
+      : {}),
+    ...(typeof rawConfig.coverBackgroundOpacity === 'number' &&
+    Number.isFinite(rawConfig.coverBackgroundOpacity)
+      ? {
+          coverBackgroundOpacity:
+            Math.round(Math.min(1, Math.max(0.05, rawConfig.coverBackgroundOpacity)) * 100) / 100,
+        }
+      : {}),
+    ...(typeof rawConfig.titlePageNatureWidthPct === 'number' &&
+    Number.isFinite(rawConfig.titlePageNatureWidthPct)
+      ? {
+          titlePageNatureWidthPct: Math.round(
+            Math.min(80, Math.max(35, rawConfig.titlePageNatureWidthPct)),
+          ),
+        }
+      : {}),
+    ...(rawConfig.figureCaptionPosition === 'top' || rawConfig.figureCaptionPosition === 'bottom'
+      ? { figureCaptionPosition: rawConfig.figureCaptionPosition }
+      : {}),
+    ...(rawConfig.tableCaptionPosition === 'top' || rawConfig.tableCaptionPosition === 'bottom'
+      ? { tableCaptionPosition: rawConfig.tableCaptionPosition }
+      : {}),
+    ...(typeof rawConfig.customAccentColor === 'string' &&
+    /^#[0-9a-fA-F]{6}$/.test(rawConfig.customAccentColor.trim())
+      ? { customAccentColor: rawConfig.customAccentColor.trim().toLowerCase() }
+      : {}),
+    ...(() => {
+      if (!rawConfig.headingStyles || typeof rawConfig.headingStyles !== 'object') return {};
+      const src = rawConfig.headingStyles as Record<string, unknown>;
+      const validLevels: HeadingLevelKey[] = ['h1', 'h2', 'h3', 'h4', 'h5'];
+      const cleaned: HeadingStylesMap = {};
+      for (const lvl of validLevels) {
+        const entry = src[lvl];
+        if (!entry || typeof entry !== 'object') continue;
+        const e = entry as Record<string, unknown>;
+        const lvlStyle: HeadingStylesMap[HeadingLevelKey] = {};
+        if (typeof e.sizePt === 'number' && Number.isFinite(e.sizePt)) {
+          lvlStyle.sizePt = Math.round(Math.min(36, Math.max(8, e.sizePt)) * 2) / 2;
+        }
+        if (typeof e.bold === 'boolean') lvlStyle.bold = e.bold;
+        if (typeof e.italic === 'boolean') lvlStyle.italic = e.italic;
+        if (typeof e.underline === 'boolean') lvlStyle.underline = e.underline;
+        if (typeof e.uppercase === 'boolean') lvlStyle.uppercase = e.uppercase;
+        if (Object.keys(lvlStyle).length > 0) {
+          cleaned[lvl] = lvlStyle;
+        }
+      }
+      return Object.keys(cleaned).length > 0 ? { headingStyles: cleaned } : {};
+    })(),
+    ...(() => {
+      if (!Array.isArray(rawConfig.preTextualOrder)) return {};
+      const validIds = new Set<DocumentPreTextualElementId>([
+        'approval_page',
+        'dedicatory',
+        'acknowledgments',
+        'epigraph',
+        'abstract',
+        'foreign_abstract',
+        'figures_list',
+        'boxes_list',
+        'tables_list',
+        'abbreviations',
+        'symbols',
+        'toc',
+      ]);
+      const seen = new Set<DocumentPreTextualElementId>();
+      const cleaned: DocumentPreTextualElementId[] = [];
+      for (const item of rawConfig.preTextualOrder) {
+        if (
+          typeof item === 'string' &&
+          validIds.has(item as DocumentPreTextualElementId) &&
+          !seen.has(item as DocumentPreTextualElementId)
+        ) {
+          seen.add(item as DocumentPreTextualElementId);
+          cleaned.push(item as DocumentPreTextualElementId);
+        }
+      }
+      return cleaned.length > 0 ? { preTextualOrder: cleaned } : {};
+    })(),
   };
 
   // Blocos de Conteúdo
@@ -453,6 +568,16 @@ export function normalizeProject(raw: unknown): DocumentProject {
       'footnote',
       'pagebreak',
     ];
+    const validHorizontalAligns = new Set<HorizontalAlign>(['left', 'center', 'right']);
+    const validBlockAligns = new Set<BlockAlignment>([
+      'inherit',
+      'left',
+      'center',
+      'right',
+      'justify',
+    ]);
+    const validListMarkers = new Set<ListMarkerStyle>(['default', 'dash', 'alpha_paren', 'roman']);
+    const validTableScales = new Set<TableFontSizeScale>([100, 90, 80, 75]);
 
     blocks = data.blocks
       .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
@@ -461,6 +586,46 @@ export function normalizeProject(raw: unknown): DocumentProject {
           Record<string, unknown> | undefined;
         let sanitizedMeta: Block['meta'] = undefined;
         if (rawMeta) {
+          const headers = Array.isArray(rawMeta.headers)
+            ? rawMeta.headers.filter((h): h is string => typeof h === 'string')
+            : undefined;
+          const rows = Array.isArray(rawMeta.rows)
+            ? rawMeta.rows
+                .filter((row): row is unknown[] => Array.isArray(row))
+                .map((row) =>
+                  row.map((cell) => (typeof cell === 'string' ? cell : String(cell ?? ''))),
+                )
+            : undefined;
+          const colCount = headers?.length ?? 0;
+          const rowCount = rows?.length ?? 0;
+
+          const tableMerges: TableMergeRange[] | undefined = Array.isArray(rawMeta.tableMerges)
+            ? rawMeta.tableMerges
+                .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+                .map((m) => ({
+                  row: typeof m.row === 'number' && Number.isInteger(m.row) ? m.row : 0,
+                  col: typeof m.col === 'number' && Number.isInteger(m.col) ? m.col : 0,
+                  rowspan:
+                    typeof m.rowspan === 'number' && Number.isInteger(m.rowspan)
+                      ? Math.max(1, m.rowspan)
+                      : 1,
+                  colspan:
+                    typeof m.colspan === 'number' && Number.isInteger(m.colspan)
+                      ? Math.max(1, m.colspan)
+                      : 1,
+                }))
+                .filter(
+                  (m) =>
+                    (m.rowspan > 1 || m.colspan > 1) &&
+                    m.row >= -1 &&
+                    m.col >= 0 &&
+                    (colCount === 0 || m.col + m.colspan <= colCount) &&
+                    (m.row === -1
+                      ? m.rowspan === 1
+                      : rowCount === 0 || m.row + m.rowspan <= rowCount),
+                )
+            : undefined;
+
           sanitizedMeta = {
             author: typeof rawMeta.author === 'string' ? rawMeta.author : undefined,
             year: typeof rawMeta.year === 'string' ? rawMeta.year : undefined,
@@ -471,15 +636,27 @@ export function normalizeProject(raw: unknown): DocumentProject {
               typeof rawMeta.imageDataUrl === 'string' ? rawMeta.imageDataUrl : undefined,
             imageMime: typeof rawMeta.imageMime === 'string' ? rawMeta.imageMime : undefined,
             imageWidthPct:
-              rawMeta.imageWidthPct === 50 ||
-              rawMeta.imageWidthPct === 75 ||
-              rawMeta.imageWidthPct === 100
-                ? rawMeta.imageWidthPct
-                : typeof rawMeta.imageWidthPct === 'number' &&
-                    Number.isFinite(rawMeta.imageWidthPct)
-                  ? (Math.min(100, Math.max(10, Math.round(rawMeta.imageWidthPct))) as
-                      50 | 75 | 100)
-                  : undefined,
+              typeof rawMeta.imageWidthPct === 'number' && Number.isFinite(rawMeta.imageWidthPct)
+                ? Math.min(100, Math.max(10, Math.round(rawMeta.imageWidthPct)))
+                : undefined,
+            imageMaxHeightCm:
+              typeof rawMeta.imageMaxHeightCm === 'number' &&
+              Number.isFinite(rawMeta.imageMaxHeightCm)
+                ? Math.round(Math.min(25, Math.max(2, rawMeta.imageMaxHeightCm)) * 10) / 10
+                : undefined,
+            imageAlign:
+              typeof rawMeta.imageAlign === 'string' &&
+              validHorizontalAligns.has(rawMeta.imageAlign as HorizontalAlign)
+                ? (rawMeta.imageAlign as HorizontalAlign)
+                : undefined,
+            imageBorder:
+              typeof rawMeta.imageBorder === 'boolean' ? rawMeta.imageBorder : undefined,
+            imageColumnRatios: Array.isArray(rawMeta.imageColumnRatios)
+              ? rawMeta.imageColumnRatios
+                  .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0)
+                  .slice(0, 4)
+                  .map((n) => Math.round(Math.min(5, Math.max(0.5, n)) * 10) / 10)
+              : undefined,
             imageLayout:
               rawMeta.imageLayout === 'auto' ||
               rawMeta.imageLayout === 'row' ||
@@ -508,23 +685,64 @@ export function normalizeProject(raw: unknown): DocumentProject {
                     label: typeof item.label === 'string' ? item.label : undefined,
                   }))
               : undefined,
+            captionPosition:
+              rawMeta.captionPosition === 'inherit' ||
+              rawMeta.captionPosition === 'top' ||
+              rawMeta.captionPosition === 'bottom'
+                ? rawMeta.captionPosition
+                : undefined,
+            hideSource: typeof rawMeta.hideSource === 'boolean' ? rawMeta.hideSource : undefined,
             equationNumbered:
               typeof rawMeta.equationNumbered === 'boolean' ? rawMeta.equationNumbered : undefined,
             language:
               typeof rawMeta.language === 'string' &&
-              /^[a-zA-Z0-9_-]+$/.test(rawMeta.language.trim())
+              /^[a-zA-Z0-9_+-]+$/.test(rawMeta.language.trim())
                 ? rawMeta.language.trim()
                 : undefined,
-            headers: Array.isArray(rawMeta.headers)
-              ? rawMeta.headers.filter((h): h is string => typeof h === 'string')
+            codeLineNumbers:
+              typeof rawMeta.codeLineNumbers === 'boolean' ? rawMeta.codeLineNumbers : undefined,
+            codeLabelPrefix:
+              typeof rawMeta.codeLabelPrefix === 'string' && rawMeta.codeLabelPrefix.trim()
+                ? rawMeta.codeLabelPrefix.trim().slice(0, 40)
+                : undefined,
+            headers,
+            rows,
+            tableColAligns: Array.isArray(rawMeta.tableColAligns)
+              ? rawMeta.tableColAligns.map((a) =>
+                  typeof a === 'string' && validHorizontalAligns.has(a as HorizontalAlign)
+                    ? (a as HorizontalAlign)
+                    : 'left',
+                )
               : undefined,
-            rows: Array.isArray(rawMeta.rows)
-              ? rawMeta.rows
-                  .filter((row): row is unknown[] => Array.isArray(row))
-                  .map((row) =>
-                    row.map((cell) => (typeof cell === 'string' ? cell : String(cell ?? ''))),
-                  )
+            tableColWidths: Array.isArray(rawMeta.tableColWidths)
+              ? rawMeta.tableColWidths.map((w) =>
+                  typeof w === 'number' && Number.isFinite(w)
+                    ? Math.round(Math.min(6, Math.max(0.5, w)) * 10) / 10
+                    : 1,
+                )
               : undefined,
+            tableMerges: tableMerges && tableMerges.length > 0 ? tableMerges : undefined,
+            tableFontSizeScale:
+              typeof rawMeta.tableFontSizeScale === 'number' &&
+              validTableScales.has(rawMeta.tableFontSizeScale as TableFontSizeScale)
+                ? (rawMeta.tableFontSizeScale as TableFontSizeScale)
+                : undefined,
+            tableLandscape:
+              typeof rawMeta.tableLandscape === 'boolean' ? rawMeta.tableLandscape : undefined,
+            listLevel:
+              rawMeta.listLevel === 0 || rawMeta.listLevel === 1 || rawMeta.listLevel === 2
+                ? rawMeta.listLevel
+                : undefined,
+            listMarker:
+              typeof rawMeta.listMarker === 'string' &&
+              validListMarkers.has(rawMeta.listMarker as ListMarkerStyle)
+                ? (rawMeta.listMarker as ListMarkerStyle)
+                : undefined,
+            textAlign:
+              typeof rawMeta.textAlign === 'string' &&
+              validBlockAligns.has(rawMeta.textAlign as BlockAlignment)
+                ? (rawMeta.textAlign as BlockAlignment)
+                : undefined,
           };
         }
 

@@ -24,6 +24,8 @@ import {
   Sparkles,
   Loader2,
   X,
+  Highlighter,
+  Palette,
 } from 'lucide-react';
 import { hasRichHtmlMarkup, sanitizeLinkUrl, stripHtmlTags } from '@/core/transpiler/escape';
 import { AcademicReference, CitationFormat } from '@/types/document';
@@ -48,7 +50,12 @@ import { AiOnboardingModal } from './ai/AiOnboardingModal';
 import { AiRewriteModal } from './ai/AiRewriteModal';
 import { toast } from './ui/toastStore';
 import { CitationRenderContext } from './editor/citationRenderContext';
-import { CitationNode, InlineMathNode } from './editor/tiptapNodes';
+import {
+  CitationNode,
+  HighlightMark,
+  InlineMathNode,
+  TextColorMark,
+} from './editor/tiptapNodes';
 import {
   registerBlockDictationTarget,
   setActiveDictationBlockId,
@@ -158,6 +165,7 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
   const [showMathInput, setShowMathInput] = useState(() => initialOpenAction === 'math');
   const [mathDraft, setMathDraft] = useState('');
   const [showAiMenu, setShowAiMenu] = useState(false);
+  const [showColorMenu, setShowColorMenu] = useState(false);
   const [isAiRunning, setIsAiRunning] = useState(false);
   const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
   const [aiResult, setAiResult] = useState<{
@@ -179,8 +187,9 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
   }
 
   useEffect(() => {
-    popoverOpenRef.current = showCitationPicker || showLinkInput || showMathInput || showAiMenu;
-  }, [showCitationPicker, showLinkInput, showMathInput, showAiMenu]);
+    popoverOpenRef.current =
+      showCitationPicker || showLinkInput || showMathInput || showAiMenu || showColorMenu;
+  }, [showCitationPicker, showLinkInput, showMathInput, showAiMenu, showColorMenu]);
 
   const onChangeRef = useRef(onChange);
   const onEnterRef = useRef(onEnter);
@@ -288,6 +297,8 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
         Underline,
         Superscript,
         Subscript,
+        TextColorMark,
+        HighlightMark,
         CitationNode,
         InlineMathNode,
         Placeholder.configure({
@@ -714,6 +725,107 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
             >
               <SubIcon className="w-3.5 h-3.5" />
             </button>
+            <div className="w-px h-3.5 bg-slate-700 mx-0.5" />
+            <button
+              aria-label="Marca-texto (Destaque)"
+              type="button"
+              onClick={() => {
+                if (editor.isActive('highlightMark')) {
+                  editor.chain().focus().unsetMark('highlightMark').run();
+                } else {
+                  editor.chain().focus().setMark('highlightMark', { bg: '#fef08a' }).run();
+                }
+              }}
+              className={`p-1 rounded hover:bg-slate-700 ${
+                editor.isActive('highlightMark') ? 'bg-amber-400 text-slate-900' : 'text-amber-300'
+              }`}
+              title="Marca-texto amarelo"
+            >
+              <Highlighter className="w-3.5 h-3.5" />
+            </button>
+            <div className="relative">
+              <button
+                aria-label="Cor do texto e marca-texto"
+                type="button"
+                onClick={() => setShowColorMenu((v) => !v)}
+                className={`p-1 rounded hover:bg-slate-700 ${
+                  editor.isActive('textColorMark') || showColorMenu
+                    ? 'bg-brand-700 text-white'
+                    : 'text-slate-200'
+                }`}
+                title="Cor do texto e destaque"
+              >
+                <Palette className="w-3.5 h-3.5" />
+              </button>
+              {showColorMenu && (
+                <div className="absolute top-8 left-0 z-50 w-44 rounded-lg bg-white border border-slate-200 shadow-lg p-2 space-y-2 text-slate-700">
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                      <span>Cor do texto</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor.chain().focus().unsetMark('textColorMark').run();
+                          setShowColorMenu(false);
+                        }}
+                        className="text-slate-400 hover:text-slate-800 normal-case font-normal"
+                      >
+                        Limpar
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {['#0f172a', '#b91c1c', '#1d4ed8', '#047857', '#7c3aed', '#b45309'].map(
+                        (hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => {
+                              editor.chain().focus().setMark('textColorMark', { color: hex }).run();
+                              setShowColorMenu(false);
+                            }}
+                            style={{ backgroundColor: hex }}
+                            className="w-5 h-5 rounded-full border border-slate-300 hover:scale-110 transition-transform"
+                            title={`Cor ${hex}`}
+                            aria-label={`Aplicar cor ${hex}`}
+                          />
+                        ),
+                      )}
+                    </div>
+                  </div>
+                  <div className="pt-1 border-t border-slate-100">
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                      <span>Marca-texto</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor.chain().focus().unsetMark('highlightMark').run();
+                          setShowColorMenu(false);
+                        }}
+                        className="text-slate-400 hover:text-slate-800 normal-case font-normal"
+                      >
+                        Limpar
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {['#fef08a', '#bbf7d0', '#bfdbfe', '#fecaca', '#e9d5ff'].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => {
+                            editor.chain().focus().setMark('highlightMark', { bg: hex }).run();
+                            setShowColorMenu(false);
+                          }}
+                          style={{ backgroundColor: hex }}
+                          className="w-5 h-5 rounded border border-slate-300 hover:scale-110 transition-transform"
+                          title={`Destaque ${hex}`}
+                          aria-label={`Aplicar destaque ${hex}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
             <div className="w-px h-3.5 bg-slate-700 mx-0.5" />
             <button
               type="button"

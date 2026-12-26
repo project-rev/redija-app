@@ -220,6 +220,50 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
     }));
   };
 
+  const handleReplaceLogoDataUrl = (dataUrl: string) => {
+    setDraftMetadata((prev) => ({
+      ...prev,
+      institutionLogoDataUrl: dataUrl,
+    }));
+  };
+
+  const handleCoverBgUpload = (file: File) => {
+    const projectBytesWithoutCoverBg = calculateProjectImageBytes(blocks, {
+      ...draftMetadata,
+      coverBackgroundImageDataUrl: undefined,
+    });
+    const check = validateImageUploadForProject(file, projectBytesWithoutCoverBg);
+    if (!check.valid) {
+      toast.error(check.error ?? 'Imagem inválida para fundo da capa.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDraftMetadata((prev) => ({
+          ...prev,
+          coverBackgroundImageDataUrl: reader.result as string,
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleReplaceCoverBgDataUrl = (dataUrl: string) => {
+    setDraftMetadata((prev) => ({
+      ...prev,
+      coverBackgroundImageDataUrl: dataUrl,
+    }));
+  };
+
+  const handleRemoveCoverBg = () => {
+    setDraftMetadata((prev) => ({
+      ...prev,
+      coverBackgroundImageDataUrl: undefined,
+    }));
+  };
+
   const handleRestoreDefaults = () => {
     const restoredConfig: TemplateConfig = { ...DEFAULT_TEMPLATE_CONFIG };
     const restoredType = resolveDraftTemplateType(
@@ -364,7 +408,11 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
               scope={scope}
               onUpdateField={updateField}
               onLogoUpload={handleLogoUpload}
+              onReplaceLogoDataUrl={handleReplaceLogoDataUrl}
               onRemoveLogo={handleRemoveLogo}
+              onCoverBgUpload={handleCoverBgUpload}
+              onReplaceCoverBgDataUrl={handleReplaceCoverBgDataUrl}
+              onRemoveCoverBg={handleRemoveCoverBg}
             />
           )}
         </div>

@@ -43,66 +43,136 @@
 )
 
 // ---------------------------------------------------------------------
-// Figura com legenda acima e fonte abaixo (NBR 14724).
+// Figura com legenda configurável e fonte opcional (NBR 14724).
 // ---------------------------------------------------------------------
-#let figura(legenda: [], fonte: [do autor], imagem: none) = figure(
-  kind: image,
-  supplement: [Figura],
-  caption: legenda,
-  {
-    if imagem == none {
-      rect(
-        width: 80%,
-        height: 4cm,
-        stroke: 0.5pt + luma(150),
-        align(center + horizon, text(fill: luma(120), size: 0.85em)[Imagem]),
-      )
-    } else {
-      imagem
-    }
-    v(0.3em)
-    text(size: 0.85em)[Fonte: #fonte.]
-  },
-)
+#let figura(
+  legenda: [],
+  fonte: [do autor],
+  imagem: none,
+  mostrar-fonte: true,
+  alinhamento: center,
+  posicao-legenda: auto,
+) = {
+  let fig = figure(
+    kind: image,
+    supplement: [Figura],
+    caption: legenda,
+    {
+      align(alinhamento, if imagem == none {
+        rect(
+          width: 80%,
+          height: 4cm,
+          stroke: 0.5pt + luma(150),
+          align(center + horizon, text(fill: luma(120), size: 0.85em)[Imagem]),
+        )
+      } else {
+        imagem
+      })
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.3em)
+        align(alinhamento, text(size: 0.85em)[Fonte: #fonte.])
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // ---------------------------------------------------------------------
-// Tabela com título acima e fonte abaixo (NBR 14724 / IBGE — aberta nas laterais).
+// Tabela com título configurável e fonte opcional (NBR 14724 / IBGE).
 // ---------------------------------------------------------------------
-#let tabela(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: table,
-  supplement: [Tabela],
-  caption: legenda,
-  {
-    corpo
-    v(0.3em)
-    text(size: 0.85em)[Fonte: #fonte.]
-  },
-)
+#let tabela(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: table,
+    supplement: [Tabela],
+    caption: legenda,
+    {
+      corpo
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.3em)
+        text(size: 0.85em)[Fonte: #fonte.]
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // ---------------------------------------------------------------------
 // Quadro com bordas fechadas nos 4 lados (NBR 14724 — dados textuais).
 // ---------------------------------------------------------------------
-#let quadro(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: "quadro",
-  supplement: [Quadro],
-  caption: legenda,
-  {
-    corpo
-    v(0.3em)
-    text(size: 0.85em)[Fonte: #fonte.]
-  },
-)
+#let quadro(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: "quadro",
+    supplement: [Quadro],
+    caption: legenda,
+    {
+      corpo
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.3em)
+        text(size: 0.85em)[Fonte: #fonte.]
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // ---------------------------------------------------------------------
-// Bloco de Código-Fonte / Algoritmo com borda sutil e fonte monoespaçada.
+// Bloco de Código-Fonte / Algoritmo com borda sutil, prefixo e linhas opcionais.
 // ---------------------------------------------------------------------
-#let codigo(legenda: none, fonte: none, corpo) = block(
+#let codigo(
+  legenda: none,
+  fonte: none,
+  prefixo: "Algoritmo",
+  mostrar-fonte: true,
+  numerar-linhas: false,
+  corpo,
+) = block(
   width: 100%,
   above: 1.4em,
   below: 1.4em,
   {
     if legenda != none {
-      align(center, text(size: 0.85em, weight: "bold")[Algoritmo — #legenda])
+      let titulo-codigo = if prefixo != none and prefixo != "" and prefixo != "none" {
+        [#prefixo — #legenda]
+      } else {
+        legenda
+      }
+      align(center, text(size: 0.85em, weight: "bold")[#titulo-codigo])
       v(0.3em)
     }
     block(
@@ -114,10 +184,22 @@
       {
         set par(justify: false, first-line-indent: 0pt, leading: 0.55em)
         set text(size: 0.8em)
+        show raw.line: it => {
+          if numerar-linhas {
+            grid(
+              columns: (2.2em, 1fr),
+              gutter: 0.6em,
+              align(right, text(fill: luma(140))[#it.number]),
+              it.body,
+            )
+          } else {
+            it
+          }
+        }
         corpo
       },
     )
-    if fonte != none {
+    if mostrar-fonte and fonte != none {
       v(0.2em)
       align(center, text(size: 0.85em)[Fonte: #fonte.])
     }
@@ -191,6 +273,12 @@
   ano: "",
   logo: none,
   logo-posicao: "top",
+  logo-alinhamento: center,
+  capa-instituicao-maiuscula: true,
+  capa-titulo-maiusculo: true,
+  capa-mostrar-curso: true,
+  capa-fundo: none,
+  capa-fundo-opacidade: 0.18,
   largura-natureza: 50%,
   incluir-folha-aprovacao: false,
   data-aprovacao: none,
@@ -208,6 +296,7 @@
   lista-tabelas: false,
   siglas: none,
   simbolos: none,
+  ordem-pre-textual: auto,
   // Parâmetros de personalização de norma / layout
   fonte: "serif",
   tamanho-fonte: 12pt,
@@ -229,6 +318,9 @@
   cabecalho: none,
   numeracao-secoes: "1.1",
   quebra-h1: auto,
+  estilos-titulos: none,
+  posicao-legenda-figura: "top",
+  posicao-legenda-tabela: "top",
   colunas: 1,
   incluir-capa: true,
   incluir-folha-rosto: true,
@@ -285,6 +377,15 @@
       bottom: margem-inferior,
       right: margem-direita,
     ),
+    background: context {
+      if doc-phase.get() == "cover" and capa-fundo != none {
+        let veil = calc.max(0%, calc.min(95%, (1 - capa-fundo-opacidade) * 100%))
+        place(top + left, box(width: 100%, height: 100%, clip: true, {
+          capa-fundo
+          place(top + left, rect(width: 100%, height: 100%, fill: rgb(255, 255, 255, veil)))
+        }))
+      }
+    },
     header: context {
       let phase = doc-phase.get()
       if phase == "cover" {
@@ -351,55 +452,91 @@
   set text(font: familia-fonte, size: tamanho-fonte, lang: idioma, region: resolved-regiao)
   set par(justify: justificar-corpo, leading: entrelinha, spacing: espaco-paragrafo, first-line-indent: 0pt)
 
-  // Títulos: numeração progressiva (NBR 6024)
+  // Helper de estilo customizável para títulos H1..H5 (fallback 100% NBR 6024)
+  let render-heading-styled(it, lvl-key, def-bold, def-italic, def-underline, def-upper) = {
+    let ov = if estilos-titulos != none and lvl-key in estilos-titulos {
+      estilos-titulos.at(lvl-key)
+    } else {
+      (:)
+    }
+    let sz = ov.at("size", default: tamanho-fonte)
+    let is-bold = ov.at("bold", default: def-bold)
+    let is-italic = ov.at("italic", default: def-italic)
+    let is-underline = ov.at("underline", default: def-underline)
+    let is-upper = ov.at("upper", default: def-upper)
+    let content-body = if is-upper { upper(it) } else { it }
+    let styled = text(
+      size: sz,
+      weight: if is-bold { "bold" } else { "regular" },
+      style: if is-italic { "italic" } else { "normal" },
+      content-body,
+    )
+    if is-underline { underline(styled) } else { styled }
+  }
+
+  // Títulos: numeração progressiva (NBR 6024) + sobrescritas opcionais do usuário
   set heading(numbering: num-secoes)
   show heading: set text(size: tamanho-fonte)
   show heading: set block(above: 1.5em, below: 1.5em)
   show heading.where(level: 1): it => {
-    // Em trabalhos de 1 coluna com capa, seções primárias começam em página nova
     let deve-quebrar = if quebra-h1 != auto { quebra-h1 } else { incluir-capa and colunas == 1 }
     if deve-quebrar {
       pagebreak(weak: true)
     }
-    text(weight: "bold", upper(it))
+    if estilos-titulos != none and "h1" in estilos-titulos {
+      render-heading-styled(it, "h1", true, false, false, true)
+    } else {
+      text(weight: "bold", upper(it))
+    }
   }
   show heading.where(level: 2): it => text(weight: "bold", it)
   show heading.where(level: 3): it => text(weight: "regular", style: "italic", it)
   show heading.where(level: 4): it => text(weight: "regular", underline(it))
   show heading.where(level: 5): it => text(weight: "regular", it)
+  show heading.where(level: 2): it => if estilos-titulos != none and "h2" in estilos-titulos { render-heading-styled(it, "h2", true, false, false, false) } else { it }
+  show heading.where(level: 3): it => if estilos-titulos != none and "h3" in estilos-titulos { render-heading-styled(it, "h3", false, true, false, false) } else { it }
+  show heading.where(level: 4): it => if estilos-titulos != none and "h4" in estilos-titulos { render-heading-styled(it, "h4", false, false, true, false) } else { it }
+  show heading.where(level: 5): it => if estilos-titulos != none and "h5" in estilos-titulos { render-heading-styled(it, "h5", false, false, false, false) } else { it }
 
-  // Figuras, Tabelas e Quadros: legenda acima, texto proporcional, sem recuo
-  show figure.where(kind: image): set figure.caption(position: top)
-  show figure.where(kind: table): set figure.caption(position: top)
-  show figure.where(kind: "quadro"): set figure.caption(position: top)
+  // Figuras, Tabelas e Quadros: posição de legenda configurável
+  let fig-cap-pos = if posicao-legenda-figura == "bottom" { bottom } else { top }
+  let tab-cap-pos = if posicao-legenda-tabela == "bottom" { bottom } else { top }
+  show figure.where(kind: image): set figure.caption(position: fig-cap-pos)
+  show figure.where(kind: table): set figure.caption(position: tab-cap-pos)
+  show figure.where(kind: "quadro"): set figure.caption(position: tab-cap-pos)
   show figure.caption: set text(size: 0.85em)
   show figure: set par(first-line-indent: 0pt)
   show figure: set block(above: 1.5em, below: 1.5em)
   set math.equation(numbering: "(1)")
 
+  let titulo-formatado = if capa-titulo-maiusculo { upper(titulo) } else { titulo }
   let titulo-completo = if subtitulo != none and subtitulo != "" [
-    #upper(titulo): #subtitulo
-  ] else [#upper(titulo)]
+    #titulo-formatado: #subtitulo
+  ] else [#titulo-formatado]
+
+  let inst-formatada = if capa-instituicao-maiuscula { upper(instituicao) } else { instituicao }
+  let curso-formatado = if capa-instituicao-maiuscula { upper(curso) } else { curso }
 
   // ------------------------------- CAPA -------------------------------
   if incluir-capa {
     set par(first-line-indent: 0pt, justify: false)
+    if logo != none and logo-posicao != "below_institution" {
+      align(logo-alinhamento, logo)
+      v(0.8em)
+    }
     align(center)[
-      #if logo != none and logo-posicao != "below_institution" {
-        logo
-        v(0.8em)
-      }
       #if instituicao != "" [
-        #text(weight: "bold")[#upper(instituicao)]#if curso != "" [ \ ]
+        #text(weight: "bold")[#inst-formatada]#if capa-mostrar-curso and curso != "" [ \ ]
       ]
-      #if curso != "" [
-        #upper(curso)
+      #if capa-mostrar-curso and curso != "" [
+        #curso-formatado
       ]
-      #if logo != none and logo-posicao == "below_institution" {
-        v(0.8em)
-        logo
-      }
-
+    ]
+    if logo != none and logo-posicao == "below_institution" {
+      v(0.8em)
+      align(logo-alinhamento, logo)
+    }
+    align(center)[
       #v(1fr)
       #text(weight: "bold")[#upper(autor)]
 
@@ -461,11 +598,11 @@
     set par(first-line-indent: 0pt, justify: false)
     align(center)[
       #if logo != none {
-        logo
+        align(logo-alinhamento, logo)
         v(0.5em)
       }
-      #if instituicao != "" or curso != "" [
-        #text(size: 0.85em)[#upper(instituicao)#if instituicao != "" and curso != "" [ — ]#curso] \
+      #if instituicao != "" or (capa-mostrar-curso and curso != "") [
+        #text(size: 0.85em)[#inst-formatada#if instituicao != "" and capa-mostrar-curso and curso != "" [ — ]#if capa-mostrar-curso { curso }] \
         #v(0.4em)
       ]
       #text(size: 1.17em, weight: "bold")[#titulo-completo] \
@@ -482,179 +619,180 @@
   }
 
   let tem-pre-textual = incluir-capa or incluir-folha-rosto
+  let default-pre-order = (
+    "approval_page",
+    "dedicatory",
+    "acknowledgments",
+    "epigraph",
+    "abstract",
+    "foreign_abstract",
+    "figures_list",
+    "boxes_list",
+    "tables_list",
+    "abbreviations",
+    "symbols",
+    "toc",
+  )
+  let resolved-pre-order = if ordem-pre-textual != auto and type(ordem-pre-textual) == array {
+    ordem-pre-textual
+  } else {
+    default-pre-order
+  }
 
-  // ----------------------- FOLHA DE APROVAÇÃO -------------------------
-  if incluir-folha-aprovacao {
-    pagebreak()
-    set par(first-line-indent: 0pt, justify: false)
-    align(center)[
-      #text(weight: "bold")[#upper(autor)]
+  for pre-el in resolved-pre-order {
+    // ----------------------- FOLHA DE APROVAÇÃO -------------------------
+    if pre-el == "approval_page" and incluir-folha-aprovacao {
+      pagebreak()
+      set par(first-line-indent: 0pt, justify: false)
+      align(center)[
+        #text(weight: "bold")[#upper(autor)]
 
-      #v(2em)
-      #text(weight: "bold")[#titulo-completo]
-    ]
-    v(2em)
-    if natureza != none {
-      align(right, block(width: 55%, {
-        set par(leading: entrelinha-simples, justify: true)
-        set text(size: 0.92em)
-        natureza
+        #v(2em)
+        #text(weight: "bold")[#titulo-completo]
+      ]
+      v(2em)
+      if natureza != none {
+        align(right, block(width: 55%, {
+          set par(leading: entrelinha-simples, justify: true)
+          set text(size: 0.92em)
+          natureza
+        }))
+      }
+      v(2em)
+      if data-aprovacao != none and data-aprovacao != "" [
+        #lbl-aprovado #data-aprovacao.
+      ] else [
+        #lbl-aprovado \_\_\_\_/\_\_\_\_/\_\_\_\_\_\_\_\_.
+      ]
+
+      v(2.5em)
+      align(center)[
+        #text(weight: "bold")[#lbl-banca]
+        #v(2.5em)
+
+        #if orientador != none [
+          #line(length: 65%, stroke: 0.5pt)
+          #v(0.2em)
+          #text(size: 0.92em)[#orientador (Orientador(a)) \ #instituicao]
+          #v(2.2em)
+        ]
+
+        #if coorientador != none [
+          #line(length: 65%, stroke: 0.5pt)
+          #v(0.2em)
+          #text(size: 0.92em)[#coorientador (Coorientador(a)) \ #instituicao]
+          #v(2.2em)
+        ]
+
+        #for membro in banca [
+          #line(length: 65%, stroke: 0.5pt)
+          #v(0.2em)
+          #text(size: 0.92em)[#membro]
+          #v(2.2em)
+        ]
+      ]
+    // --------------------------- DEDICATÓRIA ----------------------------
+    } else if pre-el == "dedicatory" and dedicatoria != none {
+      pagebreak()
+      set par(first-line-indent: 0pt, leading: entrelinha-simples)
+      v(1fr)
+      align(right, block(width: 55%, align(left, dedicatoria)))
+    // ------------------------- AGRADECIMENTOS ---------------------------
+    } else if pre-el == "acknowledgments" and agradecimentos != none {
+      pagebreak()
+      set par(first-line-indent: (amount: recuo, all: true), leading: entrelinha)
+      align(center, text(weight: "bold")[#lbl-agradecimentos])
+      v(1.5em)
+      agradecimentos
+    // ----------------------------- EPÍGRAFE -----------------------------
+    } else if pre-el == "epigraph" and epigrafe != none {
+      pagebreak()
+      set par(first-line-indent: 0pt, leading: entrelinha-simples)
+      v(1fr)
+      align(right, block(width: 60%, {
+        align(left, emph(epigrafe))
+        if epigrafe-autor != none [
+          \
+          #align(right, text(size: 0.85em)[(#epigrafe-autor)])
+        ]
       }))
-    }
-    v(2em)
-    if data-aprovacao != none and data-aprovacao != "" [
-      #lbl-aprovado #data-aprovacao.
-    ] else [
-      #lbl-aprovado \_\_\_\_/\_\_\_\_/\_\_\_\_\_\_\_\_.
-    ]
-
-    v(2.5em)
-    align(center)[
-      #text(weight: "bold")[#lbl-banca]
-      #v(2.5em)
-
-      #if orientador != none [
-        #line(length: 65%, stroke: 0.5pt)
-        #v(0.2em)
-        #text(size: 0.92em)[#orientador (Orientador(a)) \ #instituicao]
-        #v(2.2em)
-      ]
-
-      #if coorientador != none [
-        #line(length: 65%, stroke: 0.5pt)
-        #v(0.2em)
-        #text(size: 0.92em)[#coorientador (Coorientador(a)) \ #instituicao]
-        #v(2.2em)
-      ]
-
-      #for membro in banca [
-        #line(length: 65%, stroke: 0.5pt)
-        #v(0.2em)
-        #text(size: 0.92em)[#membro]
-        #v(2.2em)
-      ]
-    ]
-  }
-
-  // --------------------------- DEDICATÓRIA ----------------------------
-  if dedicatoria != none {
-    pagebreak()
-    set par(first-line-indent: 0pt, leading: entrelinha-simples)
-    v(1fr)
-    align(right, block(width: 55%, align(left, dedicatoria)))
-  }
-
-  // ------------------------- AGRADECIMENTOS ---------------------------
-  if agradecimentos != none {
-    pagebreak()
-    set par(first-line-indent: (amount: recuo, all: true), leading: entrelinha)
-    align(center, text(weight: "bold")[#lbl-agradecimentos])
-    v(1.5em)
-    agradecimentos
-  }
-
-  // ----------------------------- EPÍGRAFE -----------------------------
-  if epigrafe != none {
-    pagebreak()
-    set par(first-line-indent: 0pt, leading: entrelinha-simples)
-    v(1fr)
-    align(right, block(width: 60%, {
-      align(left, emph(epigrafe))
-      if epigrafe-autor != none [
-        \
-        #align(right, text(size: 0.85em)[(#epigrafe-autor)])
-      ]
-    }))
-  }
-
-  // ------------------------------ RESUMO ------------------------------
-  if resumo != none {
-    if tem-pre-textual {
+    // ------------------------------ RESUMO ------------------------------
+    } else if pre-el == "abstract" and resumo != none {
+      if tem-pre-textual {
+        pagebreak()
+      } else {
+        v(0.8em)
+      }
+      set par(first-line-indent: 0pt, leading: entrelinha-simples, spacing: entrelinha-simples)
+      align(center, text(weight: "bold")[#lbl-resumo])
+      v(1em)
+      resumo
+      if palavras-chave.len() > 0 {
+        v(1em)
+        [*#lbl-palavras* #palavras-chave.join("; ").]
+      }
+    // ----------------------------- ABSTRACT -----------------------------
+    } else if pre-el == "foreign_abstract" and abstract != none {
+      if tem-pre-textual {
+        pagebreak()
+      } else {
+        v(1em)
+      }
+      set par(first-line-indent: 0pt, leading: entrelinha-simples, spacing: entrelinha-simples)
+      align(center, text(weight: "bold")[ABSTRACT])
+      v(1em)
+      abstract
+      if keywords.len() > 0 {
+        v(1em)
+        [*Keywords:* #keywords.join("; ").]
+      }
+    // ----------------------- LISTA DE ILUSTRAÇÕES -----------------------
+    } else if pre-el == "figures_list" and lista-figuras {
       pagebreak()
-    } else {
-      v(0.8em)
-    }
-    set par(first-line-indent: 0pt, leading: entrelinha-simples, spacing: entrelinha-simples)
-    align(center, text(weight: "bold")[#lbl-resumo])
-    v(1em)
-    resumo
-    if palavras-chave.len() > 0 {
-      v(1em)
-      [*#lbl-palavras* #palavras-chave.join("; ").]
-    }
-  }
-
-  // ----------------------------- ABSTRACT -----------------------------
-  if abstract != none {
-    if tem-pre-textual {
+      set par(first-line-indent: 0pt)
+      align(center, text(weight: "bold")[#lbl-lista-fig])
+      v(1.5em)
+      outline(title: none, target: figure.where(kind: image))
+    // ------------------------- LISTA DE QUADROS -------------------------
+    } else if pre-el == "boxes_list" and lista-quadros {
       pagebreak()
-    } else {
-      v(1em)
+      set par(first-line-indent: 0pt)
+      align(center, text(weight: "bold")[#lbl-lista-qua])
+      v(1.5em)
+      outline(title: none, target: figure.where(kind: "quadro"))
+    // ------------------------- LISTA DE TABELAS -------------------------
+    } else if pre-el == "tables_list" and lista-tabelas {
+      pagebreak()
+      set par(first-line-indent: 0pt)
+      align(center, text(weight: "bold")[#lbl-lista-tab])
+      v(1.5em)
+      outline(title: none, target: figure.where(kind: table))
+    // --------------- LISTA DE ABREVIATURAS E SIGLAS ---------------------
+    } else if pre-el == "abbreviations" and siglas != none {
+      pagebreak()
+      set par(first-line-indent: 0pt, leading: entrelinha-simples)
+      align(center, text(weight: "bold")[#lbl-siglas])
+      v(1.5em)
+      siglas
+    // ----------------------- LISTA DE SÍMBOLOS --------------------------
+    } else if pre-el == "symbols" and simbolos != none {
+      pagebreak()
+      set par(first-line-indent: 0pt, leading: entrelinha-simples)
+      align(center, text(weight: "bold")[#lbl-simbolos])
+      v(1.5em)
+      simbolos
+    // ------------------------------ SUMÁRIO -----------------------------
+    } else if pre-el == "toc" {
+      if incluir-sumario {
+        pagebreak()
+        set par(first-line-indent: 0pt)
+        align(center, text(weight: "bold")[#lbl-sumario])
+        v(1.5em)
+        outline(title: none, indent: auto)
+      } else if not tem-pre-textual {
+        v(1.5em)
+      }
     }
-    set par(first-line-indent: 0pt, leading: entrelinha-simples, spacing: entrelinha-simples)
-    align(center, text(weight: "bold")[ABSTRACT])
-    v(1em)
-    abstract
-    if keywords.len() > 0 {
-      v(1em)
-      [*Keywords:* #keywords.join("; ").]
-    }
-  }
-
-  // ----------------------- LISTA DE ILUSTRAÇÕES -----------------------
-  if lista-figuras {
-    pagebreak()
-    set par(first-line-indent: 0pt)
-    align(center, text(weight: "bold")[#lbl-lista-fig])
-    v(1.5em)
-    outline(title: none, target: figure.where(kind: image))
-  }
-
-  // ------------------------- LISTA DE QUADROS -------------------------
-  if lista-quadros {
-    pagebreak()
-    set par(first-line-indent: 0pt)
-    align(center, text(weight: "bold")[#lbl-lista-qua])
-    v(1.5em)
-    outline(title: none, target: figure.where(kind: "quadro"))
-  }
-
-  // ------------------------- LISTA DE TABELAS -------------------------
-  if lista-tabelas {
-    pagebreak()
-    set par(first-line-indent: 0pt)
-    align(center, text(weight: "bold")[#lbl-lista-tab])
-    v(1.5em)
-    outline(title: none, target: figure.where(kind: table))
-  }
-
-  // --------------- LISTA DE ABREVIATURAS E SIGLAS ---------------------
-  if siglas != none {
-    pagebreak()
-    set par(first-line-indent: 0pt, leading: entrelinha-simples)
-    align(center, text(weight: "bold")[#lbl-siglas])
-    v(1.5em)
-    siglas
-  }
-
-  // ----------------------- LISTA DE SÍMBOLOS --------------------------
-  if simbolos != none {
-    pagebreak()
-    set par(first-line-indent: 0pt, leading: entrelinha-simples)
-    align(center, text(weight: "bold")[#lbl-simbolos])
-    v(1.5em)
-    simbolos
-  }
-
-  // ------------------------------ SUMÁRIO -----------------------------
-  if incluir-sumario {
-    pagebreak()
-    set par(first-line-indent: 0pt)
-    align(center, text(weight: "bold")[#lbl-sumario])
-    v(1.5em)
-    outline(title: none, indent: auto)
-  } else if not tem-pre-textual {
-    v(1.5em)
   }
 
   // -------------------------- PARTE TEXTUAL ---------------------------

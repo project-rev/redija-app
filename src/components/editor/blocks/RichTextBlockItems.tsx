@@ -1,7 +1,23 @@
 import React from 'react';
 import type * as Y from 'yjs';
-import { MessageSquareQuote, Quote } from 'lucide-react';
-import { AcademicReference, Block, BlockType, CitationFormat } from '@/types/document';
+import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  IndentDecrease,
+  IndentIncrease,
+  MessageSquareQuote,
+  Quote,
+} from 'lucide-react';
+import {
+  AcademicReference,
+  Block,
+  BlockAlignment,
+  BlockType,
+  CitationFormat,
+  ListMarkerStyle,
+} from '@/types/document';
 import { RichTextInput } from '../../RichTextInput';
 
 interface RichTextBlockItemsProps {
@@ -46,35 +62,85 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
   onOpenSlashMenu,
 }) => {
   if (block.type === 'paragraph') {
+    const currentAlign: BlockAlignment = block.meta?.textAlign ?? 'inherit';
+    const alignTextClass =
+      currentAlign === 'center'
+        ? 'text-center'
+        : currentAlign === 'right'
+          ? 'text-right'
+          : currentAlign === 'justify'
+            ? 'text-justify'
+            : 'text-left';
+
     return (
-      <RichTextInput
-        blockId={block.id}
-        value={block.content}
-        ydoc={ydoc}
-        readOnly={readOnly}
-        references={references}
-        refIndexMap={refIndexMap}
-        citationStyle={citationStyle}
-        citationFormat={citationFormat}
-        autoFocus={autoFocus}
-        openCitationTrigger={openCitationTrigger}
-        interimDictationText={interimDictationText}
-        onTriggerDictation={onTriggerDictation ? () => onTriggerDictation(block.id) : undefined}
-        onOpenNewReferenceModal={onOpenNewReferenceModal}
-        onChange={(html) => onUpdateContent(block.id, html)}
-        onEnter={() => onAddBlock(block.id, 'paragraph')}
-        onBackspaceEmpty={() => onRemoveBlock(block.id)}
-        onSlashCommand={() => onOpenSlashMenu(block.id)}
-        placeholder='Escreva aqui. Use "/" para blocos ABNT, "@" para citar ou selecione o texto para formatar.'
-        className="text-sm leading-relaxed text-slate-800"
-      />
+      <div className="group/para relative">
+        {!readOnly && (
+          <div className="opacity-0 group-hover/para:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-6 right-0 z-10 flex items-center gap-0.5 bg-white/95 border border-slate-200 rounded-md px-1 py-0.5 shadow-xs">
+            {(
+              [
+                { id: 'left', icon: AlignLeft, label: 'Alinhar à esquerda' },
+                { id: 'center', icon: AlignCenter, label: 'Centralizar parágrafo' },
+                { id: 'right', icon: AlignRight, label: 'Alinhar à direita' },
+                { id: 'justify', icon: AlignJustify, label: 'Justificar parágrafo' },
+              ] as const
+            ).map(({ id, icon: Icon, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() =>
+                  onUpdateMeta(block.id, {
+                    textAlign: currentAlign === id ? 'inherit' : id,
+                  })
+                }
+                title={currentAlign === id ? `${label} (ativo — clique para restaurar padrão)` : label}
+                aria-label={label}
+                className={`p-0.5 rounded ${
+                  currentAlign === id
+                    ? 'bg-brand-100 text-brand-800'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+              </button>
+            ))}
+          </div>
+        )}
+        <RichTextInput
+          blockId={block.id}
+          value={block.content}
+          ydoc={ydoc}
+          readOnly={readOnly}
+          references={references}
+          refIndexMap={refIndexMap}
+          citationStyle={citationStyle}
+          citationFormat={citationFormat}
+          autoFocus={autoFocus}
+          openCitationTrigger={openCitationTrigger}
+          interimDictationText={interimDictationText}
+          onTriggerDictation={onTriggerDictation ? () => onTriggerDictation(block.id) : undefined}
+          onOpenNewReferenceModal={onOpenNewReferenceModal}
+          onChange={(html) => onUpdateContent(block.id, html)}
+          onEnter={() => onAddBlock(block.id, 'paragraph')}
+          onBackspaceEmpty={() => onRemoveBlock(block.id)}
+          onSlashCommand={() => onOpenSlashMenu(block.id)}
+          placeholder='Escreva aqui. Use "/" para blocos ABNT, "@" para citar ou selecione o texto para formatar.'
+          className={`text-sm leading-relaxed text-slate-800 ${alignTextClass}`}
+        />
+      </div>
     );
   }
 
   if (block.type === 'bullet') {
+    const level = block.meta?.listLevel ?? 0;
+    const marker: ListMarkerStyle = block.meta?.listMarker ?? 'default';
+    const paddingClass = level === 2 ? 'pl-12' : level === 1 ? 'pl-7' : 'pl-2';
     return (
-      <div className="flex items-start gap-2.5 pl-2">
-        <span className="w-1.5 h-1.5 rounded-full bg-slate-500 mt-2 shrink-0" />
+      <div className={`group/list relative flex items-start gap-2.5 ${paddingClass}`}>
+        {marker === 'dash' ? (
+          <span className="text-xs font-semibold text-slate-500 mt-0.5 shrink-0">—</span>
+        ) : (
+          <span className="w-1.5 h-1.5 rounded-full bg-slate-500 mt-2 shrink-0" />
+        )}
         <RichTextInput
           blockId={block.id}
           value={block.content}
@@ -94,14 +160,61 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           placeholder="Item de lista..."
           className="text-sm leading-relaxed text-slate-800"
         />
+        {!readOnly && (
+          <div className="opacity-0 group-hover/list:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              disabled={level <= 0}
+              onClick={() =>
+                onUpdateMeta(block.id, { listLevel: Math.max(0, level - 1) as 0 | 1 | 2 })
+              }
+              title="Diminuir recuo do item"
+              className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
+            >
+              <IndentDecrease className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              disabled={level >= 2}
+              onClick={() =>
+                onUpdateMeta(block.id, { listLevel: Math.min(2, level + 1) as 0 | 1 | 2 })
+              }
+              title="Aumentar recuo (sub-item)"
+              className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
+            >
+              <IndentIncrease className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateMeta(block.id, {
+                  listMarker: marker === 'dash' ? 'default' : 'dash',
+                })
+              }
+              title={marker === 'dash' ? 'Trocar para marcador ponto (•)' : 'Trocar para travessão ABNT (—)'}
+              className="px-1 py-0.5 text-[10px] font-mono rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+            >
+              {marker === 'dash' ? '—' : '•'}
+            </button>
+          </div>
+        )}
       </div>
     );
   }
 
   if (block.type === 'numbered') {
+    const level = block.meta?.listLevel ?? 0;
+    const marker: ListMarkerStyle = block.meta?.listMarker ?? 'default';
+    const paddingClass = level === 2 ? 'pl-12' : level === 1 ? 'pl-7' : 'pl-2';
+    const markerLabel = marker === 'alpha_paren' ? 'a)' : marker === 'roman' ? 'i.' : '1.';
+    const cycleMarker = () => {
+      const order: ListMarkerStyle[] = ['default', 'alpha_paren', 'roman'];
+      const next = order[(order.indexOf(marker) + 1) % order.length];
+      onUpdateMeta(block.id, { listMarker: next });
+    };
     return (
-      <div className="flex items-start gap-2.5 pl-2">
-        <span className="text-xs font-bold text-slate-500 mt-1 shrink-0">1.</span>
+      <div className={`group/list relative flex items-start gap-2.5 ${paddingClass}`}>
+        <span className="text-xs font-bold text-slate-500 mt-1 shrink-0">{markerLabel}</span>
         <RichTextInput
           blockId={block.id}
           value={block.content}
@@ -121,6 +234,40 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           placeholder="Item numerado..."
           className="text-sm leading-relaxed text-slate-800"
         />
+        {!readOnly && (
+          <div className="opacity-0 group-hover/list:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              disabled={level <= 0}
+              onClick={() =>
+                onUpdateMeta(block.id, { listLevel: Math.max(0, level - 1) as 0 | 1 | 2 })
+              }
+              title="Diminuir recuo do item"
+              className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
+            >
+              <IndentDecrease className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              disabled={level >= 2}
+              onClick={() =>
+                onUpdateMeta(block.id, { listLevel: Math.min(2, level + 1) as 0 | 1 | 2 })
+              }
+              title="Aumentar recuo (sub-item)"
+              className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
+            >
+              <IndentIncrease className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={cycleMarker}
+              title="Alternar estilo: 1. / a) Alínea ABNT / i. Romano"
+              className="px-1 py-0.5 text-[10px] font-mono rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+            >
+              {markerLabel}
+            </button>
+          </div>
+        )}
       </div>
     );
   }

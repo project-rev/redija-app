@@ -32,7 +32,7 @@ export interface RichTextTypstContext {
 
 /** Verifica rapidamente se uma string HTML contém marcação rica ou nós estruturados suportados pelo editor. */
 export function hasRichHtmlMarkup(html: string): boolean {
-  return /<\/?(strong|b|em|i|u|s|sup|sub|code|a|cite)\b|<span\b[^>]*data-(?:cite-id|inline-math)/i.test(
+  return /<\/?(strong|b|em|i|u|s|sup|sub|code|a|cite|mark)\b|<span\b[^>]*data-(?:cite-id|inline-math|color)/i.test(
     html,
   );
 }
@@ -381,7 +381,33 @@ export function richTextToTypst(input: string, ctx?: RichTextTypstContext): stri
     return pushAtom(`#raw(${typstString(rawCode)})`);
   });
 
-  // 4. Extrai hyperlinks (<a href="...">...</a>) com sanitização estrita de protocolo
+  // 4. Extrai marca-texto (<mark data-bg="#RRGGBB">...</mark>)
+  withAtoms = withAtoms.replace(
+    /<mark\b([^>]*)>([\s\S]*?)<\/mark>/gi,
+    (_full, attrs: string, inner: string) => {
+      const bg = extractHtmlAttribute(attrs, 'data-bg')?.trim();
+      const innerTypst = convertSimpleHtmlToTypst(inner);
+      if (!bg || !/^#[0-9a-fA-F]{6}$/.test(bg)) {
+        return pushAtom(`#highlight[${innerTypst}]`);
+      }
+      return pushAtom(`#highlight(fill: rgb(${typstString(bg.toLowerCase())}))[${innerTypst}]`);
+    },
+  );
+
+  // 5. Extrai cor de texto (<span data-color="#RRGGBB">...</span>)
+  withAtoms = withAtoms.replace(
+    /<span\b([^>]*data-color=[^>]*)>([\s\S]*?)<\/span>/gi,
+    (_full, attrs: string, inner: string) => {
+      const color = extractHtmlAttribute(attrs, 'data-color')?.trim();
+      const innerTypst = convertSimpleHtmlToTypst(inner);
+      if (!color || !/^#[0-9a-fA-F]{6}$/.test(color)) {
+        return pushAtom(innerTypst);
+      }
+      return pushAtom(`#text(fill: rgb(${typstString(color.toLowerCase())}))[${innerTypst}]`);
+    },
+  );
+
+  // 6. Extrai hyperlinks (<a href="...">...</a>) com sanitização estrita de protocolo
   withAtoms = withAtoms.replace(
     /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
     (_full, attrs: string, inner: string) => {

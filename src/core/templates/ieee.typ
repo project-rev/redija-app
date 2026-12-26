@@ -28,52 +28,116 @@
 )
 
 // Figura padrão IEEE (largura da coluna)
-#let figura(legenda: [], fonte: [do autor], imagem: none) = figure(
-  kind: image,
-  supplement: [Fig.],
-  caption: legenda,
-  {
-    if imagem == none {
-      rect(
-        width: 100%,
-        height: 3.5cm,
-        stroke: 0.5pt + luma(180),
-        align(center + horizon, text(fill: luma(120), size: 0.9em)[Figure]),
-      )
-    } else {
-      imagem
-    }
-  },
-)
+#let figura(
+  legenda: [],
+  fonte: [do autor],
+  imagem: none,
+  mostrar-fonte: true,
+  alinhamento: center,
+  posicao-legenda: auto,
+) = {
+  let fig = figure(
+    kind: image,
+    supplement: [Fig.],
+    caption: legenda,
+    {
+      align(alinhamento, if imagem == none {
+        rect(
+          width: 100%,
+          height: 3.5cm,
+          stroke: 0.5pt + luma(180),
+          align(center + horizon, text(fill: luma(120), size: 0.9em)[Figure]),
+        )
+      } else {
+        imagem
+      })
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Tabela padrão IEEE
-#let tabela(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: table,
-  supplement: [TABLE],
-  caption: legenda,
-  {
-    corpo
-  },
-)
+#let tabela(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: table,
+    supplement: [TABLE],
+    caption: legenda,
+    {
+      corpo
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Quadro
-#let quadro(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: "quadro",
-  supplement: [Frame],
-  caption: legenda,
-  {
-    corpo
-  },
-)
+#let quadro(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: "quadro",
+    supplement: [Frame],
+    caption: legenda,
+    {
+      corpo
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Bloco de Código-Fonte / Algoritmo
-#let codigo(legenda: none, fonte: none, corpo) = block(
+#let codigo(
+  legenda: none,
+  fonte: none,
+  prefixo: "Algorithm",
+  mostrar-fonte: true,
+  numerar-linhas: false,
+  corpo,
+) = block(
   width: 100%,
   above: 1em,
   below: 1em,
   {
     if legenda != none {
-      align(center, text(size: 0.85em, weight: "bold")[Algorithm — #legenda])
+      let titulo-codigo = if prefixo != none and prefixo != "" and prefixo != "none" {
+        [#prefixo — #legenda]
+      } else {
+        legenda
+      }
+      align(center, text(size: 0.85em, weight: "bold")[#titulo-codigo])
       v(0.25em)
     }
     block(
@@ -85,10 +149,22 @@
       {
         set par(justify: false, first-line-indent: 0pt, leading: 0.5em)
         set text(size: 0.8em)
+        show raw.line: it => {
+          if numerar-linhas {
+            grid(
+              columns: (2.2em, 1fr),
+              gutter: 0.6em,
+              align(right, text(fill: luma(140))[#it.number]),
+              it.body,
+            )
+          } else {
+            it
+          }
+        }
         corpo
       },
     )
-    if fonte != none {
+    if mostrar-fonte and fonte != none {
       v(0.2em)
       align(center, text(size: 0.85em)[Source: #fonte.])
     }

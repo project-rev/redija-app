@@ -1,7 +1,68 @@
-import { Node } from '@tiptap/core';
+import { Mark, Node } from '@tiptap/core';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import { CitationNodeView } from './CitationNodeView';
 import { InlineMathNodeView } from './InlineMathNodeView';
+
+export const TextColorMark = Mark.create({
+  name: 'textColorMark',
+
+  addAttributes() {
+    return {
+      color: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-color') || null,
+        renderHTML: (attrs) => {
+          const hex = typeof attrs.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(attrs.color)
+            ? attrs.color.toLowerCase()
+            : null;
+          if (!hex) return {};
+          return {
+            'data-color': hex,
+            style: `color: ${hex}`,
+          };
+        },
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'span[data-color]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['span', HTMLAttributes, 0];
+  },
+});
+
+export const HighlightMark = Mark.create({
+  name: 'highlightMark',
+
+  addAttributes() {
+    return {
+      bg: {
+        default: '#fef08a',
+        parseHTML: (el) => el.getAttribute('data-bg') || '#fef08a',
+        renderHTML: (attrs) => {
+          const hex = typeof attrs.bg === 'string' && /^#[0-9a-fA-F]{6}$/.test(attrs.bg)
+            ? attrs.bg.toLowerCase()
+            : '#fef08a';
+          return {
+            'data-bg': hex,
+            style: `background-color: ${hex}; border-radius: 2px; padding: 0 2px;`,
+          };
+        },
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'mark[data-bg]' }, { tag: 'mark' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['mark', HTMLAttributes, 0];
+  },
+});
 
 export const CitationNode = Node.create({
   name: 'citationNode',

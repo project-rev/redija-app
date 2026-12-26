@@ -53,59 +53,129 @@
 )
 
 // Figura em tamanho de banner de pôster
-#let figura(legenda: [], fonte: [do autor], imagem: none) = figure(
-  kind: image,
-  supplement: [Figura],
-  caption: legenda,
-  {
-    if imagem == none {
-      rect(
-        width: 100%,
-        height: 12cm,
-        stroke: 1pt + luma(180),
-        radius: 8pt,
-        align(center + horizon, text(fill: luma(120), size: 0.9em)[Imagem / Gráfico]),
-      )
-    } else {
-      imagem
-    }
-    v(0.4em)
-    text(size: 0.82em)[*Fonte:* #fonte.]
-  },
-)
+#let figura(
+  legenda: [],
+  fonte: [do autor],
+  imagem: none,
+  mostrar-fonte: true,
+  alinhamento: center,
+  posicao-legenda: auto,
+) = {
+  let fig = figure(
+    kind: image,
+    supplement: [Figura],
+    caption: legenda,
+    {
+      align(alinhamento, if imagem == none {
+        rect(
+          width: 100%,
+          height: 12cm,
+          stroke: 1pt + luma(180),
+          radius: 8pt,
+          align(center + horizon, text(fill: luma(120), size: 0.9em)[Imagem / Gráfico]),
+        )
+      } else {
+        imagem
+      })
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.4em)
+        align(alinhamento, text(size: 0.82em)[*Fonte:* #fonte.])
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Tabela no pôster
-#let tabela(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: table,
-  supplement: [Tabela],
-  caption: legenda,
-  {
-    corpo
-    v(0.4em)
-    text(size: 0.82em)[*Fonte:* #fonte.]
-  },
-)
+#let tabela(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: table,
+    supplement: [Tabela],
+    caption: legenda,
+    {
+      corpo
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.4em)
+        text(size: 0.82em)[*Fonte:* #fonte.]
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Quadro no pôster
-#let quadro(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: "quadro",
-  supplement: [Quadro],
-  caption: legenda,
-  {
-    corpo
-    v(0.4em)
-    text(size: 0.82em)[*Fonte:* #fonte.]
-  },
-)
+#let quadro(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: "quadro",
+    supplement: [Quadro],
+    caption: legenda,
+    {
+      corpo
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.4em)
+        text(size: 0.82em)[*Fonte:* #fonte.]
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Bloco de Código-Fonte / Algoritmo no pôster
-#let codigo(legenda: none, fonte: none, corpo) = block(
+#let codigo(
+  legenda: none,
+  fonte: none,
+  prefixo: "Algoritmo",
+  mostrar-fonte: true,
+  numerar-linhas: false,
+  corpo,
+) = block(
   width: 100%,
   above: 1.2em,
   below: 1.2em,
   {
     if legenda != none {
-      align(center, text(size: 0.85em, weight: "bold")[Algoritmo — #legenda])
+      let titulo-codigo = if prefixo != none and prefixo != "" and prefixo != "none" {
+        [#prefixo — #legenda]
+      } else {
+        legenda
+      }
+      align(center, text(size: 0.85em, weight: "bold")[#titulo-codigo])
       v(0.3em)
     }
     block(
@@ -117,10 +187,22 @@
       {
         set par(justify: false, first-line-indent: 0pt, leading: 0.55em)
         set text(size: 0.8em)
+        show raw.line: it => {
+          if numerar-linhas {
+            grid(
+              columns: (2.2em, 1fr),
+              gutter: 0.6em,
+              align(right, text(fill: luma(140))[#it.number]),
+              it.body,
+            )
+          } else {
+            it
+          }
+        }
         corpo
       },
     )
-    if fonte != none {
+    if mostrar-fonte and fonte != none {
       v(0.3em)
       align(center, text(size: 0.82em)[*Fonte:* #fonte.])
     }
@@ -198,6 +280,7 @@
   orientacao: "portrait",
   colunas: 3,
   tema: "emerald",
+  cor-primaria: none,
   body,
 ) = {
   set document(title: titulo, author: autor)
@@ -211,7 +294,18 @@
   } else {
     (fonte, ..fontes-sem-serifa)
   }
-  let colors = tema-cores.at(tema, default: tema-cores.emerald)
+  let base-colors = tema-cores.at(tema, default: tema-cores.emerald)
+  let colors = if cor-primaria != none {
+    (
+      primary: cor-primaria,
+      header-bg: if tema == "clean" { rgb("#ffffff") } else { cor-primaria.darken(35%) },
+      card-header-bg: cor-primaria.lighten(88%),
+      card-header-text: cor-primaria.darken(30%),
+      border: cor-primaria.lighten(60%),
+    )
+  } else {
+    base-colors
+  }
 
   let is-clean = tema == "clean"
   let header-text-color = if is-clean { rgb("#0f172a") } else { rgb("#ffffff") }
