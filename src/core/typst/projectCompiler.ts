@@ -1,5 +1,6 @@
 import { DocumentProject } from '@/types/document';
 import { getTemplateCapabilities } from '@/core/templates/templateCapabilities';
+import { hydrateProjectAssets } from '@/core/storage/db';
 import {
   buildVirtualUniversePackageFiles,
   getCachedPackage,
@@ -88,14 +89,16 @@ export async function compileProjectToPdf(
   project: DocumentProject,
   options: { isOffline?: boolean; enforceSlidesPackageCache?: boolean } = {},
 ): Promise<PdfCompileOutput> {
-  const caps = getTemplateCapabilities(project);
+  const hydratedProject = await hydrateProjectAssets(project, { scope: 'all' });
+  const caps = getTemplateCapabilities(hydratedProject);
   let pkgAssets: {
     extraFiles?: Record<string, string>;
     packageArchives?: Record<string, Uint8Array>;
   } = {};
 
   if (caps.effectiveType === 'universe_custom') {
-    const targetPkg = project.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
+    const targetPkg =
+      hydratedProject.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
     if (options.enforceSlidesPackageCache && targetPkg.startsWith('@preview/touying')) {
       pkgAssets = await ensurePresentationSlidesPackageReady({ isOffline: options.isOffline });
     } else {
@@ -105,15 +108,15 @@ export async function compileProjectToPdf(
     pkgAssets = await ensurePresentationSlidesPackageReady({ isOffline: options.isOffline });
   }
 
-  const files = generateTypstFiles(project, pkgAssets.extraFiles);
-  const binaryFiles = extractBinaryAssets(project);
+  const files = generateTypstFiles(hydratedProject, pkgAssets.extraFiles);
+  const binaryFiles = extractBinaryAssets(hydratedProject);
 
   return compileToPdf(
     files,
     binaryFiles,
     {
-      fontFamily: project.templateConfig?.fontFamily ?? 'serif',
-      customFontFamily: project.templateConfig?.customFontFamily,
+      fontFamily: hydratedProject.templateConfig?.fontFamily ?? 'serif',
+      customFontFamily: hydratedProject.templateConfig?.customFontFamily,
     },
     pkgAssets.packageArchives,
   );

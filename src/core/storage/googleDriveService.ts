@@ -9,6 +9,7 @@ import {
   serializeRedijaPayload,
   type SerializeRedijaOptions,
 } from '@/core/collaboration/yjsDocument';
+import type { DriveAssetRef } from './driveAssetsService';
 
 const REDIJA_MIME_TYPE = 'application/json';
 
@@ -815,11 +816,14 @@ export async function listTrashedDriveProjectIds(accessToken: string): Promise<S
   );
 }
 
-export async function loadProjectFromDrive(
+export async function loadProjectWithAssetsFromDrive(
   fileId: string,
   accessToken: string,
   accessInfo?: DriveFileAccessInfo,
-): Promise<DocumentProject> {
+): Promise<{
+  project: DocumentProject;
+  externalAssets?: Record<string, DriveAssetRef>;
+}> {
   const response = await fetch(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
     {
@@ -840,7 +844,9 @@ export async function loadProjectFromDrive(
     typeof response.text === 'function'
       ? await response.text()
       : JSON.stringify(await response.json());
-  const { project: loadedProject } = parseRedijaPayload(rawText, { assignNewId: false });
+  const { project: loadedProject, externalAssets } = parseRedijaPayload(rawText, {
+    assignNewId: false,
+  });
 
   loadedProject.driveFileId = fileId;
   loadedProject.driveSyncedAt = new Date().toISOString();
@@ -853,7 +859,16 @@ export async function loadProjectFromDrive(
     }
   }
 
-  return loadedProject;
+  return { project: loadedProject, externalAssets };
+}
+
+export async function loadProjectFromDrive(
+  fileId: string,
+  accessToken: string,
+  accessInfo?: DriveFileAccessInfo,
+): Promise<DocumentProject> {
+  const { project } = await loadProjectWithAssetsFromDrive(fileId, accessToken, accessInfo);
+  return project;
 }
 
 async function setDriveFileTrashed(
@@ -1026,18 +1041,27 @@ export async function inviteCollaborator(
   return { openUrl };
 }
 
-export async function sendRedijaShareInviteEmail(payload: {
-  toEmail: string;
-  projectName: string;
-  openUrl: string;
-  role: 'writer' | 'reader';
-  inviterName?: string;
-  inviterEmail?: string;
-}): Promise<boolean> {
+export async function sendRedijaShareInviteEmail(
+  payload: {
+    toEmail: string;
+    projectName: string;
+    openUrl: string;
+    role: 'writer' | 'reader';
+    inviterName?: string;
+    inviterEmail?: string;
+  },
+  accessToken: string,
+): Promise<boolean> {
+  if (!accessToken || accessToken.startsWith('mock_dev_token')) {
+    return false;
+  }
   try {
     const res = await fetch('/api/share-invite', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
       body: JSON.stringify(payload),
     });
     return res.ok;

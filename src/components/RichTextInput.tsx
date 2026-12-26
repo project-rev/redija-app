@@ -327,7 +327,14 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
       },
       onUpdate: ({ editor: ed, transaction }) => {
         if (readOnlyRef.current) return;
-        if (collabFragment && isChangeOrigin(transaction)) return;
+        if (collabFragment && isChangeOrigin(transaction)) {
+          const ySyncMeta = transaction.getMeta('y-sync$') as
+            | { isUndoRedoOperation?: boolean }
+            | undefined;
+          if (!ySyncMeta?.isUndoRedoOperation) {
+            return;
+          }
+        }
         const html = ed.getHTML();
         const normalized = html === '<p></p>' ? '' : html;
         const normalizedValue = initialValueRef.current === '<p></p>' ? '' : initialValueRef.current;
@@ -448,10 +455,10 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
     });
   }, [editor, blockId]);
 
-  // Sincroniza quando o projeto é trocado externamente (apenas fora do modo CRDT,
-  // pois no modo CRDT o Y.XmlFragment já sincroniza em tempo real mesmo com o editor focado)
+  // Sincroniza quando o projeto/histórico muda externamente (ex.: Desfazer/Refazer no Header
+  // ou troca de projeto), desde que este bloco não esteja focado em edição ativa.
   useEffect(() => {
-    if (!editor || editor.isDestroyed || collabFragment) return;
+    if (!editor || editor.isDestroyed) return;
     const current = editor.getHTML();
     const normalizedCurrent = current === '<p></p>' ? '' : current;
     if (value !== normalizedCurrent && !editor.isFocused) {

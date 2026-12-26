@@ -301,14 +301,17 @@ const ShareModalContent: React.FC<Omit<ShareModalProps, 'isOpen'>> = ({
       }
 
       const { openUrl } = await inviteCollaborator(fileId, email, token, inviteRole);
-      const emailSent = await sendRedijaShareInviteEmail({
-        toEmail: email,
-        projectName: project.name,
-        openUrl,
-        role: inviteRole,
-        inviterName: currentUserName,
-        inviterEmail: currentUserEmail,
-      });
+      const emailSent = await sendRedijaShareInviteEmail(
+        {
+          toEmail: email,
+          projectName: project.name,
+          openUrl,
+          role: inviteRole,
+          inviterName: currentUserName,
+          inviterEmail: currentUserEmail,
+        },
+        token,
+      );
       setEmailInput('');
       const roleLabel = inviteRole === 'reader' ? 'Somente leitura' : 'Editor';
       setSuccessMessage(

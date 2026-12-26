@@ -1239,7 +1239,7 @@ export const App: React.FC = () => {
                 isFullWidth={isCompact || (!showSidebar && !showPreview)}
                 isCompact={isCompact}
                 activeCollaborators={activeCollaborators}
-                collabYDoc={activeFormat === 'work' ? activeYDoc : null}
+                collabYDoc={isSharedDocument && activeFormat === 'work' ? activeYDoc : null}
                 readOnly={isReadOnly}
                 onMakeCopy={handleMakeEditableCopy}
                 onOpenReferenceModal={handleOpenReferenceFormModal}

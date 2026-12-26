@@ -19,12 +19,16 @@ export type DriveAssetSerializationMode = 'externalized' | 'inline';
  * - Projetos solo no Drive usam `externalized` (upload único por hash).
  */
 export function resolveDriveAssetMode(
-  project: Pick<DocumentProject, 'isSharedWithMe' | 'sharedBy' | 'publicLink'>,
+  project: Pick<
+    DocumentProject,
+    'isSharedWithMe' | 'sharedBy' | 'publicLink' | 'hasCollaborators'
+  >,
   options?: { forceInline?: boolean },
 ): DriveAssetSerializationMode {
   if (options?.forceInline) return 'inline';
   if (project.isSharedWithMe) return 'inline';
   if (project.sharedBy) return 'inline';
+  if (project.hasCollaborators) return 'inline';
   if (project.publicLink) return 'inline';
   return 'externalized';
 }

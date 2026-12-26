@@ -405,4 +405,59 @@ describe('RDJ-03 — Servidor Efêmero server-collab (InMemoryCollabHub)', () =>
     expect(hub.hasRoom('room-1')).toBe(false);
     expect(hub.getActiveRoomCount()).toBe(0);
   });
+
+  it('reconcilia meta de tabelas e formats de forma determinística por updatedAt (sem depender de clientID aleatório)', () => {
+    const base = makeBaseProject({
+      blocks: [
+        {
+          id: 'tbl-1',
+          type: 'table',
+          content: '',
+          meta: {
+            caption: 'Tabela 1',
+            source: 'Autor (2026)',
+            tableMerges: [{ row: 0, col: 0, rowspan: 1, colspan: 2 }],
+          },
+        },
+      ],
+    });
+
+    const olderLocal: DocumentProject = {
+      ...base,
+      updatedAt: '2026-10-10T10:00:00.000Z',
+      blocks: [
+        {
+          ...base.blocks[0],
+          meta: {
+            caption: 'Tabela 1 (antiga)',
+            source: 'Fonte antiga',
+            tableMerges: [{ row: 0, col: 0, rowspan: 1, colspan: 2 }],
+          },
+        },
+      ],
+    };
+
+    const newerRemote: DocumentProject = {
+      ...base,
+      updatedAt: '2026-10-10T12:00:00.000Z',
+      blocks: [
+        {
+          ...base.blocks[0],
+          meta: {
+            caption: 'Tabela 1 (atualizada)',
+            source: 'Fonte atualizada',
+            tableMerges: [{ row: 0, col: 0, rowspan: 2, colspan: 2 }],
+          },
+        },
+      ],
+    };
+
+    // Executa múltiplas vezes para garantir independência do clientID aleatório do Y.Doc
+    for (let i = 0; i < 10; i++) {
+      const { mergedProject } = mergeCollaborativeProjects(olderLocal, newerRemote);
+      expect(mergedProject.blocks[0].meta?.caption).toBe('Tabela 1 (atualizada)');
+      expect(mergedProject.blocks[0].meta?.source).toBe('Fonte atualizada');
+      expect(mergedProject.blocks[0].meta?.tableMerges?.[0]?.rowspan).toBe(2);
+    }
+  });
 });

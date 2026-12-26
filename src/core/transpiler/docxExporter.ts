@@ -21,6 +21,7 @@ import { getTemplateCapabilities } from '@/core/templates/templateCapabilities';
 import { PRESETS } from '@/components/customizer/presets';
 import { sanitizeCustomFontFamily } from '@/core/typst/fontCatalog';
 import { getBlockImages } from '@/core/storage/imageQuota';
+import { hydrateProjectAssets } from '@/core/storage/db';
 import { getImportApiUrl } from '@/core/storage/importer/pandoc/client';
 import {
   decodeHtmlEntities,
@@ -2430,7 +2431,8 @@ export async function exportProjectToDocx(project: DocumentProject): Promise<Doc
     );
   }
 
-  const localResult = await buildDocxArchive(project);
+  const hydratedProject = await hydrateProjectAssets(project, { scope: 'all' });
+  const localResult = await buildDocxArchive(hydratedProject);
   const baseUrl = getImportApiUrl();
   if (!baseUrl) {
     return localResult;

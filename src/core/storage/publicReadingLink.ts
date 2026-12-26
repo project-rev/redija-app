@@ -5,6 +5,7 @@
 // =====================================================================
 
 import type { DocumentProject, PublicReadingLink, RedijaBackupFile } from '@/types/document';
+import { hydrateProjectAssets } from './db';
 import { getOrCreateProjectFolder } from './googleDriveService';
 
 const BACKUP_VERSION = 1;
@@ -627,21 +628,23 @@ export async function publishProjectReadingLink({
     throw new Error('Salve este trabalho no Google Drive primeiro para gerar um link de leitura.');
   }
 
+  const hydratedProject = await hydrateProjectAssets(project, { scope: 'all' });
   const publishedAt = new Date().toISOString();
-  const contentSignature = computePublishableContentHash(project);
-  const cleanName = project.name.replace(/\.redija$/i, '').trim() || 'Sem Título';
-  const displayTitle = project.metadata.title?.trim() || cleanName;
-  const displayAuthor = project.metadata.author?.trim() || '';
-  const displayInstitution = project.metadata.institution?.trim() || '';
+  const contentSignature = computePublishableContentHash(hydratedProject);
+  const cleanName = hydratedProject.name.replace(/\.redija$/i, '').trim() || 'Sem Título';
+  const displayTitle = hydratedProject.metadata.title?.trim() || cleanName;
+  const displayAuthor = hydratedProject.metadata.author?.trim() || '';
+  const displayInstitution = hydratedProject.metadata.institution?.trim() || '';
 
   // Simulação local para o Modo Demonstração (`mock_dev_token`)
   if (accessToken.startsWith('mock_dev_token')) {
     const store = readMockStore();
     const pdfFileId =
-      project.publicLink?.pdfFileId || `mock_pub_pdf_${project.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      hydratedProject.publicLink?.pdfFileId ||
+      `mock_pub_pdf_${hydratedProject.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
     const redijaFileId = allowRedijaDownload
-      ? project.publicLink?.redijaFileId ||
-        `mock_pub_redija_${project.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
+      ? hydratedProject.publicLink?.redijaFileId ||
+        `mock_pub_redija_${hydratedProject.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
       : undefined;
 
     store[pdfFileId] = {
@@ -660,7 +663,7 @@ export async function publishProjectReadingLink({
       },
       redijaFileId,
       redijaJson: allowRedijaDownload
-        ? buildPortableRedijaSnapshotJson(project, publishedAt)
+        ? buildPortableRedijaSnapshotJson(hydratedProject, publishedAt)
         : undefined,
     };
     writeMockStore(store);
@@ -675,14 +678,14 @@ export async function publishProjectReadingLink({
     };
   }
 
-  const wasAlreadyActive = Boolean(project.publicLink?.pdfFileId);
+  const wasAlreadyActive = Boolean(hydratedProject.publicLink?.pdfFileId);
   let createdPdfFileId: string | null = null;
   let createdRedijaFileId: string | null = null;
   let grantedPdfPermissionOn: string | null = null;
   let grantedRedijaPermissionOn: string | null = null;
 
   try {
-    const projectFolderId = await getOrCreateProjectFolder(project, accessToken);
+    const projectFolderId = await getOrCreateProjectFolder(hydratedProject, accessToken);
 
     // 1. Se permitir download do .redija, cria/atualiza e publica o snapshot .redija primeiro
     let redijaFileId: string | undefined;
@@ -690,10 +693,10 @@ export async function publishProjectReadingLink({
 
     if (allowRedijaDownload) {
       const existingRedijaId =
-        project.publicLink?.redijaFileId ||
-        (await findExistingTaggedFileId(project.id, 'isRedijaPublicSnapshot', accessToken));
+        hydratedProject.publicLink?.redijaFileId ||
+        (await findExistingTaggedFileId(hydratedProject.id, 'isRedijaPublicSnapshot', accessToken));
 
-      const snapshotJson = buildPortableRedijaSnapshotJson(project, publishedAt);
+      const snapshotJson = buildPortableRedijaSnapshotJson(hydratedProject, publishedAt);
       const upsertedRedija = await upsertDrivePublishedFile({
         existingFileId: existingRedijaId,
         name: `${cleanName}${PUBLIC_REDIJA_SUFFIX}`,

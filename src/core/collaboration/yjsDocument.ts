@@ -11,6 +11,8 @@
 // - Exclusões de blocos e referências geram tombstones nativos do Yjs.
 
 import * as Y from 'yjs';
+import { mergeWritingGoals } from '@/core/goals/mergeWritingGoals';
+import { mergeProjectFormats, mergeProjectJourney } from '@/core/storage/projectMerger';
 import type {
   AcademicReference,
   Block,
@@ -859,6 +861,12 @@ export function mergeCollaborativeProjects(
     Y.applyUpdate(mergedDoc, remoteUpdate, REMOTE_YJS_ORIGIN);
     Y.applyUpdate(mergedDoc, localUpdate, REMOTE_YJS_ORIGIN);
 
+    const localUpdatedMs = localProject.updatedAt ? new Date(localProject.updatedAt).getTime() : 0;
+    const remoteUpdatedMs = remoteProject.updatedAt
+      ? new Date(remoteProject.updatedAt).getTime()
+      : 0;
+    const remoteIsNewer = remoteUpdatedMs > localUpdatedMs;
+
     const envelope: Partial<DocumentProject> = {
       ...remoteProject,
       ...localProject,
@@ -869,17 +877,62 @@ export function mergeCollaborativeProjects(
       isSharedWithMe: localProject.isSharedWithMe ?? remoteProject.isSharedWithMe,
       sharedBy: localProject.sharedBy ?? remoteProject.sharedBy,
       canEdit: remoteProject.canEdit ?? localProject.canEdit ?? true,
-      updatedAt:
-        remoteProject.updatedAt > localProject.updatedAt
-          ? remoteProject.updatedAt
-          : localProject.updatedAt,
+      updatedAt: remoteIsNewer ? remoteProject.updatedAt : localProject.updatedAt,
     };
 
-    const mergedProject = yDocToProject(mergedDoc, mergedAssets, envelope);
+    const rawMerged = yDocToProject(mergedDoc, mergedAssets, envelope);
+
+    // Reconciliação determinística (independente do clientID aleatório do Y.Doc)
+    // para campos monolíticos JSON (`meta`, `formats`, `writingGoals`, `journey`).
+    const localBlockMap = new Map(localProject.blocks.map((b) => [b.id, b]));
+    const remoteBlockMap = new Map(remoteProject.blocks.map((b) => [b.id, b]));
+    const reconciledBlocks = rawMerged.blocks.map((block) => {
+      const localBlock = localBlockMap.get(block.id);
+      const remoteBlock = remoteBlockMap.get(block.id);
+      if (localBlock && remoteBlock) {
+        const localMeta = localBlock.meta;
+        const remoteMeta = remoteBlock.meta;
+        if (localMeta || remoteMeta) {
+          const mergedMeta = remoteIsNewer
+            ? { ...(localMeta ?? {}), ...(remoteMeta ?? {}) }
+            : { ...(remoteMeta ?? {}), ...(localMeta ?? {}) };
+          return { ...block, meta: mergedMeta };
+        }
+      }
+      return block;
+    });
+
+    const reconciledFormats = mergeProjectFormats(localProject.formats, remoteProject.formats);
+    const reconciledGoals = mergeWritingGoals(
+      localProject.writingGoals,
+      remoteProject.writingGoals,
+    );
+    const reconciledJourney = mergeProjectJourney(localProject.journey, remoteProject.journey);
+
+    const reconciledProject: DocumentProject = {
+      ...rawMerged,
+      blocks: reconciledBlocks,
+      ...(reconciledFormats ? { formats: reconciledFormats } : {}),
+      ...(reconciledGoals ? { writingGoals: reconciledGoals } : {}),
+      ...(reconciledJourney ? { journey: reconciledJourney } : {}),
+    };
+
+    const finalAssets = syncProjectIntoYDoc(
+      mergedDoc,
+      reconciledProject,
+      mergedAssets,
+      REMOTE_YJS_ORIGIN,
+    );
+    const finalYjsStateBase64 = uint8ToBase64(Y.encodeStateAsUpdate(mergedDoc));
+    const mergedProject: DocumentProject = {
+      ...reconciledProject,
+      yjsStateBase64: finalYjsStateBase64,
+    };
+
     return {
       mergedProject,
-      yjsStateBase64: mergedProject.yjsStateBase64!,
-      assets: mergedAssets,
+      yjsStateBase64: finalYjsStateBase64,
+      assets: finalAssets,
     };
   } finally {
     localBuilt.ydoc.destroy();
