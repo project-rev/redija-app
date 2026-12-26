@@ -35,6 +35,7 @@ export type { TemplateCustomizerApplyPayload };
 interface TemplateCustomizerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: CustomizerTabId;
   config: TemplateConfig;
   metadata: DocumentMetadata;
   templateType?: ProjectTemplateType;
@@ -51,6 +52,7 @@ export const TemplateCustomizerModal: React.FC<TemplateCustomizerModalProps> = (
 
 const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = ({
   onClose,
+  initialTab = 'presets',
   config: initialConfig,
   metadata: initialMetadata,
   templateType: initialTemplateType,
@@ -59,7 +61,7 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
   onChangeConfig,
   onChangeMetadata,
 }) => {
-  const [activeTab, setActiveTab] = useState<CustomizerTabId>('presets');
+  const [activeTab, setActiveTab] = useState<CustomizerTabId>(initialTab);
   const [draftConfig, setDraftConfig] = useState<TemplateConfig>(() => ({ ...initialConfig }));
   const [draftMetadata, setDraftMetadata] = useState<DocumentMetadata>(() => ({
     ...initialMetadata,

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Layers } from 'lucide-react';
+import { ChevronDown, ChevronRight, Layers, LocateFixed } from 'lucide-react';
 import { DocumentMetadata } from '@/types/document';
 import { PosTextualFieldId, TemplateCapabilities } from '@/core/templates/templateCapabilities';
+import type { SyncSectionId } from '@/core/typst/syncAnchors';
 
 interface SidebarPostTextualsSectionProps {
   metadata: DocumentMetadata;
@@ -10,14 +11,25 @@ interface SidebarPostTextualsSectionProps {
     field: K,
     value: DocumentMetadata[K],
   ) => void;
+  forceOpenNonce?: number;
+  onLocateInPdf?: () => void;
+  onFocusSection?: (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => void;
 }
 
 export const SidebarPostTextualsSection: React.FC<SidebarPostTextualsSectionProps> = ({
   metadata,
   capabilities,
   onUpdateField,
+  forceOpenNonce,
+  onLocateInPdf,
+  onFocusSection,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [handledForceNonce, setHandledForceNonce] = useState(forceOpenNonce);
+  if (forceOpenNonce !== handledForceNonce) {
+    setHandledForceNonce(forceOpenNonce);
+    if (forceOpenNonce) setIsOpen(true);
+  }
 
   if (!capabilities.showPostTextuals) return null;
 
@@ -25,24 +37,41 @@ export const SidebarPostTextualsSection: React.FC<SidebarPostTextualsSectionProp
 
   return (
     <div className="p-3">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        aria-expanded={isOpen}
-        className="w-full flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
-      >
-        <span className="flex items-center gap-2">
-          <Layers className="w-3.5 h-3.5 text-slate-500" />
-          Apêndices &amp; Anexos (Pós-Textual)
-        </span>
-        {isOpen ? (
-          <ChevronDown className="w-3.5 h-3.5" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5" />
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          aria-expanded={isOpen}
+          className="flex-1 flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
+        >
+          <span className="flex items-center gap-2">
+            <Layers className="w-3.5 h-3.5 text-slate-500" />
+            Apêndices &amp; Anexos (Pós-Textual)
+          </span>
+          {isOpen ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+        {onLocateInPdf && (
+          <button
+            type="button"
+            onClick={onLocateInPdf}
+            className="p-1 rounded text-slate-400 hover:text-brand-700 hover:bg-brand-50 transition-colors"
+            title="Ver pós-textuais no PDF"
+            aria-label="Ver pós-textuais no PDF"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </button>
         )}
-      </button>
+      </div>
 
       {isOpen && (
-        <div className="space-y-3 mt-2.5 pl-2 text-xs">
+        <div
+          className="space-y-3 mt-2.5 pl-2 text-xs"
+          onFocusCapture={() => onFocusSection?.('glossary', ['appendices', 'annexes'])}
+        >
           {hasField('glossary') && (
             <div>
               <label htmlFor="sb-pos-glossario-definicao-de-termos-tecnicos-o" className="text-xs font-medium text-slate-500 block mb-1">
