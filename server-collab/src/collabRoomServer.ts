@@ -214,6 +214,17 @@ export class InMemoryCollabHub {
       return;
     }
 
+    if ('senderId' in msg && msg.senderId !== peer.senderId) {
+      peer.socket.send(
+        JSON.stringify({
+          type: 'error',
+          code: 'INVALID_SENDER',
+          message: 'Identificador de remetente inválido para esta sessão.',
+        }),
+      );
+      return;
+    }
+
     if (msg.type === 'yjs-update') {
       if (!peer.canEdit) {
         peer.socket.send(
@@ -265,10 +276,34 @@ export class InMemoryCollabHub {
    * imediatamente peers que passaram a ser somente leitura.
    */
   public async revalidateAllPeers(): Promise<void> {
+    const entries: Array<{ roomId: string; peer: ConnectedPeer }> = [];
     for (const [roomId, room] of Array.from(this.rooms.entries())) {
       for (const peer of Array.from(room.peers)) {
+        entries.push({ roomId, peer });
+      }
+    }
+    if (entries.length === 0) return;
+
+    const permissionCache = new Map<string, Promise<DrivePermissionCheckResult>>();
+    const checkWithDedupe = (roomId: string, token: string): Promise<DrivePermissionCheckResult> => {
+      const key = `${roomId}:${token}`;
+      let pending = permissionCache.get(key);
+      if (!pending) {
+        pending = this.verifyPermission(roomId, token);
+        permissionCache.set(key, pending);
+      }
+      return pending;
+    };
+
+    const MAX_CONCURRENCY = 10;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < entries.length) {
+        const current = entries[cursor++];
+        if (!current) break;
+        const { roomId, peer } = current;
         try {
-          const check = await this.verifyPermission(roomId, peer.accessToken);
+          const check = await checkWithDedupe(roomId, peer.accessToken);
           if (!check.allowed || check.role === 'none') {
             peer.socket.send(
               JSON.stringify({
@@ -297,7 +332,10 @@ export class InMemoryCollabHub {
           // Erro transitório de rede com o Google: mantém conexão até próxima rodada
         }
       }
-    }
+    };
+
+    const workerCount = Math.min(MAX_CONCURRENCY, entries.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
   }
 
   private broadcastToOthers(room: CollabRoom, sender: ConnectedPeer, payload: string): void {

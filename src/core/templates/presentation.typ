@@ -77,61 +77,131 @@
 )
 
 // Figura otimizada para altura de slide (16:9 ou 4:3)
-#let figura(legenda: [], fonte: [do autor], imagem: none) = figure(
-  kind: image,
-  supplement: [Figura],
-  caption: legenda,
-  {
-    if imagem == none {
-      rect(
-        width: 75%,
-        height: 5.5cm,
-        stroke: 1pt + luma(180),
-        radius: 6pt,
-        align(center + horizon, text(fill: luma(120), size: 0.85em)[Figura / Ilustração do Slide]),
-      )
-    } else {
-      block(width: 100%, height: 6.2cm, align(center + horizon, imagem))
-    }
-    v(0.2em)
-    text(size: 0.72em, fill: luma(110))[*Fonte:* #fonte.]
-  },
-)
+#let figura(
+  legenda: [],
+  fonte: [do autor],
+  imagem: none,
+  mostrar-fonte: true,
+  alinhamento: center,
+  posicao-legenda: auto,
+) = {
+  let fig = figure(
+    kind: image,
+    supplement: [Figura],
+    caption: legenda,
+    {
+      if imagem == none {
+        rect(
+          width: 75%,
+          height: 5.5cm,
+          stroke: 1pt + luma(180),
+          radius: 6pt,
+          align(center + horizon, text(fill: luma(120), size: 0.85em)[Figura / Ilustração do Slide]),
+        )
+      } else {
+        block(width: 100%, height: 6.2cm, align(alinhamento + horizon, imagem))
+      }
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.2em)
+        align(alinhamento, text(size: 0.72em, fill: luma(110))[*Fonte:* #fonte.])
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Tabela otimizada para slide
-#let tabela(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: table,
-  supplement: [Tabela],
-  caption: legenda,
-  {
-    set text(size: 0.78em)
-    corpo
-    v(0.2em)
-    text(size: 0.72em, fill: luma(110))[*Fonte:* #fonte.]
-  },
-)
+#let tabela(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: table,
+    supplement: [Tabela],
+    caption: legenda,
+    {
+      set text(size: 0.78em)
+      corpo
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.2em)
+        text(size: 0.72em, fill: luma(110))[*Fonte:* #fonte.]
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Quadro otimizado para slide
-#let quadro(legenda: [], fonte: [do autor], corpo) = figure(
-  kind: "quadro",
-  supplement: [Quadro],
-  caption: legenda,
-  {
-    set text(size: 0.78em)
-    corpo
-    v(0.2em)
-    text(size: 0.72em, fill: luma(110))[*Fonte:* #fonte.]
-  },
-)
+#let quadro(
+  legenda: [],
+  fonte: [do autor],
+  mostrar-fonte: true,
+  posicao-legenda: auto,
+  corpo,
+) = {
+  let fig = figure(
+    kind: "quadro",
+    supplement: [Quadro],
+    caption: legenda,
+    {
+      set text(size: 0.78em)
+      corpo
+      if mostrar-fonte and fonte != none and fonte != [] {
+        v(0.2em)
+        text(size: 0.72em, fill: luma(110))[*Fonte:* #fonte.]
+      }
+    },
+  )
+  if posicao-legenda == "top" {
+    show figure.caption: set figure.caption(position: top)
+    fig
+  } else if posicao-legenda == "bottom" {
+    show figure.caption: set figure.caption(position: bottom)
+    fig
+  } else {
+    fig
+  }
+}
 
 // Bloco de código para slide
-#let codigo(legenda: none, fonte: none, corpo) = block(
+#let codigo(
+  legenda: none,
+  fonte: none,
+  prefixo: "Algoritmo",
+  mostrar-fonte: true,
+  numerar-linhas: false,
+  corpo,
+) = block(
   width: 100%,
   above: 0.6em,
   below: 0.6em,
   {
     if legenda != none {
-      align(left, text(size: 0.78em, weight: "bold")[Algoritmo — #legenda])
+      let titulo-codigo = if prefixo != none and prefixo != "" and prefixo != "none" {
+        [#prefixo — #legenda]
+      } else {
+        legenda
+      }
+      align(left, text(size: 0.78em, weight: "bold")[#titulo-codigo])
       v(0.2em)
     }
     block(
@@ -143,10 +213,22 @@
       {
         set par(justify: false, first-line-indent: 0pt, leading: 0.48em)
         set text(size: 0.72em, fill: rgb("#0f172a"))
+        show raw.line: it => {
+          if numerar-linhas {
+            grid(
+              columns: (2.2em, 1fr),
+              gutter: 0.6em,
+              align(right, text(fill: luma(140))[#it.number]),
+              it.body,
+            )
+          } else {
+            it
+          }
+        }
         corpo
       },
     )
-    if fonte != none {
+    if mostrar-fonte and fonte != none {
       v(0.15em)
       align(right, text(size: 0.68em, fill: luma(110))[*Fonte:* #fonte.])
     }
@@ -217,6 +299,7 @@
   ano: "",
   logo: none,
   tema: "institucional",
+  cor-primaria: none,
   proporcao: "16-9",
   fonte: "sans",
   tamanho-fonte: 18pt,
@@ -238,7 +321,44 @@
     (fonte, ..fontes-sem-serifa)
   }
 
-  let palette = slide-temas.at(tema, default: slide-temas.institucional)
+  let base-palette = slide-temas.at(tema, default: slide-temas.institucional)
+  let palette = if cor-primaria != none {
+    if tema == "dark" {
+      (
+        bg: base-palette.bg,
+        text: base-palette.text,
+        muted: base-palette.muted,
+        primary: cor-primaria.lighten(25%),
+        accent: cor-primaria,
+        cover-bg: cor-primaria.darken(65%),
+        cover-text: rgb("#f8fafc"),
+        cover-muted: cor-primaria.lighten(55%),
+        header-bg: base-palette.header-bg,
+        header-text: base-palette.header-text,
+        header-border: cor-primaria.darken(10%),
+        card-bg: base-palette.card-bg,
+        card-border: cor-primaria.darken(20%),
+      )
+    } else {
+      (
+        bg: rgb("#ffffff"),
+        text: rgb("#0f172a"),
+        muted: rgb("#475569"),
+        primary: cor-primaria.darken(15%),
+        accent: cor-primaria,
+        cover-bg: cor-primaria.darken(35%),
+        cover-text: rgb("#ffffff"),
+        cover-muted: cor-primaria.lighten(65%),
+        header-bg: cor-primaria.lighten(88%),
+        header-text: cor-primaria.darken(35%),
+        header-border: cor-primaria.lighten(45%),
+        card-bg: cor-primaria.lighten(92%),
+        card-border: cor-primaria.lighten(65%),
+      )
+    }
+  } else {
+    base-palette
+  }
   let safe-ratio = if proporcao == "4-3" { "4-3" } else { "16-9" }
   let resolved-regiao = if regiao != auto {
     regiao

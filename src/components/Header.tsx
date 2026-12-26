@@ -13,7 +13,7 @@ import {
   FileEdit,
   Eye,
   CloudCheck,
-  Cloud,
+  CloudOff,
   Share2,
   LogOut,
   Settings,
@@ -27,6 +27,10 @@ import {
   Target,
   HelpCircle,
   MoreHorizontal,
+  Download,
+  FileText,
+  FileArchive,
+  FileCode2,
 } from 'lucide-react';
 import { type WritingGoalStatus } from '@/core/goals/writingGoals';
 import { GoogleUserProfile } from '@/core/auth/GoogleAuthContext';
@@ -110,7 +114,7 @@ const ICON_BUTTON =
 const MENU_ITEM =
   'w-full flex items-center gap-2 px-3.5 py-2 touch-target text-slate-700 dark:text-slate-200 hover:bg-surface-sunken transition-colors text-left';
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header = React.memo<HeaderProps>(({
   projectName,
   projectsCount,
   saveStatus,
@@ -136,6 +140,13 @@ export const Header: React.FC<HeaderProps> = ({
   readinessScore,
   onOpenFullDocs,
   onOpenHelpAssistant,
+  onDownloadPdf,
+  isExportingPdf = false,
+  onDownloadDocx,
+  isExportingDocx = false,
+  onExportTypst,
+  onExportProjectZip,
+  isExportingProject = false,
   user,
   isAuthenticated,
   isAuthLoading,
@@ -155,16 +166,25 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const downloadMenuRef = useRef<HTMLDivElement>(null);
   const userMenuButtonRef = useRef<HTMLButtonElement>(null);
   const moreMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const downloadMenuButtonRef = useRef<HTMLButtonElement>(null);
   const userMenuId = useId();
   const moreMenuId = useId();
+  const downloadMenuId = useId();
+
+  const hasDownloadActions = Boolean(
+    onDownloadPdf || onDownloadDocx || onExportProjectZip || onExportTypst,
+  );
+  const isAnyExporting = Boolean(isExportingPdf || isExportingDocx || isExportingProject);
 
   // Fecha os menus ao clicar fora ou com Esc (devolvendo o foco ao botão)
   useEffect(() => {
-    if (!isUserMenuOpen && !isMoreMenuOpen) return;
+    if (!isUserMenuOpen && !isMoreMenuOpen && !isDownloadMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
         setIsUserMenuOpen(false);
@@ -172,9 +192,16 @@ export const Header: React.FC<HeaderProps> = ({
       if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
         setIsMoreMenuOpen(false);
       }
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(event.target as Node)) {
+        setIsDownloadMenuOpen(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (isDownloadMenuOpen) {
+          setIsDownloadMenuOpen(false);
+          downloadMenuButtonRef.current?.focus();
+        }
         if (isMoreMenuOpen) {
           setIsMoreMenuOpen(false);
           moreMenuButtonRef.current?.focus();
@@ -191,7 +218,7 @@ export const Header: React.FC<HeaderProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isUserMenuOpen, isMoreMenuOpen]);
+  }, [isUserMenuOpen, isMoreMenuOpen, isDownloadMenuOpen]);
 
   const paneTabs: PaneTab[] = [
     {
@@ -285,7 +312,8 @@ export const Header: React.FC<HeaderProps> = ({
     </div>
   );
 
-  // Status de salvamento: visível em todas as larguras (texto a partir de xl)
+  // Status de salvamento: compacto e limpo no mobile (sem círculo/borda artificial),
+  // com ícone semântico + indicador de estado e rótulo textual em telas maiores.
   const isSaving = driveSyncStatus === 'syncing' || saveStatus === 'saving';
   const statusText = isSaving
     ? 'Salvando alterações…'
@@ -295,50 +323,70 @@ export const Header: React.FC<HeaderProps> = ({
         ? 'Sessão do Drive expirada: reconecte sua conta Google'
         : 'Salvo neste navegador';
 
+  const statusMeta = isSaving
+    ? {
+        icon: <Loader2 className="w-4 h-4 animate-spin text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />,
+        dotClass: 'bg-amber-500 motion-safe:animate-pulse',
+        desktopLabel: 'Salvando…',
+        desktopLabelClass: 'hidden 2xl:inline text-amber-800 dark:text-amber-300',
+        buttonClass:
+          'text-amber-800 dark:text-amber-300 hover:bg-surface-sunken 2xl:bg-amber-50 2xl:dark:bg-amber-950/40 2xl:border 2xl:border-amber-200 2xl:dark:border-amber-800/60',
+        ariaLabel: statusText,
+        onClick: undefined as (() => void) | undefined,
+      }
+    : driveSyncStatus === 'synced'
+      ? {
+          icon: <CloudCheck className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" aria-hidden="true" />,
+          dotClass: 'bg-emerald-500',
+          desktopLabel: 'Salvo no Drive',
+          desktopLabelClass: 'hidden 2xl:inline text-brand-800 dark:text-brand-300',
+          buttonClass: 'text-brand-800 dark:text-brand-300 hover:bg-surface-sunken',
+          ariaLabel: statusText,
+          onClick: undefined as (() => void) | undefined,
+        }
+      : driveSyncStatus === 'error'
+        ? {
+            icon: <CloudOff className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" aria-hidden="true" />,
+            dotClass: 'bg-red-500',
+            desktopLabel: 'Reconectar Drive',
+            desktopLabelClass: 'hidden md:inline text-amber-900 dark:text-amber-200',
+            buttonClass:
+              'text-amber-900 dark:text-amber-200 hover:bg-amber-500/10 md:bg-amber-50 md:dark:bg-amber-950/40 md:hover:bg-amber-100 md:dark:hover:bg-amber-900/60 md:border md:border-amber-300 md:dark:border-amber-800 md:px-2.5',
+            ariaLabel: 'Reconectar Google Drive',
+            onClick: onLogin,
+          }
+        : {
+            icon: <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" aria-hidden="true" />,
+            dotClass: 'bg-emerald-500',
+            desktopLabel: 'Salvo local',
+            desktopLabelClass: 'hidden 2xl:inline text-slate-600 dark:text-slate-300',
+            buttonClass: 'text-slate-600 dark:text-slate-300 hover:bg-surface-sunken',
+            ariaLabel: statusText,
+            onClick: undefined as (() => void) | undefined,
+          };
+
   const saveStatusIndicator = (
     <div className="flex items-center">
       <span role="status" aria-live="polite" className="sr-only">
         {statusText}
       </span>
-      {isSaving ? (
-        <div
-          className="flex items-center gap-1 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 rounded-full border border-amber-200 dark:border-amber-800/60"
-          title={statusText}
-          aria-hidden="true"
-        >
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          <span className="hidden 2xl:inline">Salvando…</span>
-        </div>
-      ) : driveSyncStatus === 'synced' ? (
-        <div
-          className="flex items-center gap-1 text-xs text-brand-800 dark:text-brand-300 px-1.5 py-1"
-          title={statusText}
-          aria-hidden="true"
-        >
-          <CloudCheck className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden 2xl:inline">Salvo no Drive</span>
-        </div>
-      ) : driveSyncStatus === 'error' ? (
-        <button
-          type="button"
-          onClick={onLogin}
-          className="touch-target flex items-center gap-1 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 px-2 py-1 rounded-full border border-amber-300 dark:border-amber-800 transition-colors"
-          title={statusText}
-        >
-          <Cloud className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
-          <span className="hidden md:inline">Reconectar Drive</span>
-          <span className="sr-only md:hidden">Reconectar Drive</span>
-        </button>
-      ) : (
-        <div
-          className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 px-1.5 py-1"
-          title={statusText}
-          aria-hidden="true"
-        >
-          <CheckCircle2 className="w-4 h-4 text-brand-700 dark:text-brand-400" />
-          <span className="hidden 2xl:inline">Salvo local</span>
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={statusMeta.onClick}
+        data-testid="drive-sync-status-button"
+        className={`touch-target min-h-9 min-w-9 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-transparent text-xs font-medium transition-colors ${statusMeta.buttonClass}`}
+        title={statusText}
+        aria-label={statusMeta.ariaLabel}
+      >
+        <span className="relative inline-flex items-center justify-center">
+          {statusMeta.icon}
+          <span
+            aria-hidden="true"
+            className={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-surface ${statusMeta.dotClass}`}
+          />
+        </span>
+        <span className={statusMeta.desktopLabelClass}>{statusMeta.desktopLabel}</span>
+      </button>
     </div>
   );
 
@@ -581,6 +629,118 @@ export const Header: React.FC<HeaderProps> = ({
                 <Share2 className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
                 <span className="hidden md:inline">Compartilhar</span>
               </button>
+
+              {/* Baixar / Exportar */}
+              {hasDownloadActions && (
+                <div className="relative" ref={downloadMenuRef}>
+                  <button
+                    ref={downloadMenuButtonRef}
+                    type="button"
+                    onClick={() => setIsDownloadMenuOpen((prev) => !prev)}
+                    className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg bg-brand-700 text-white hover:bg-brand-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition-colors"
+                    title="Exportar documento (PDF, Word, ZIP ou Typst)"
+                    aria-label="Exportar documento"
+                    aria-expanded={isDownloadMenuOpen}
+                    aria-controls={downloadMenuId}
+                    aria-haspopup="menu"
+                    data-testid="header-download-button"
+                  >
+                    {isAnyExporting ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    ) : (
+                      <Download className="w-4 h-4 shrink-0" />
+                    )}
+                    <span className="hidden md:inline">Baixar</span>
+                    <ChevronDown className="w-3.5 h-3.5 opacity-85 hidden md:inline shrink-0" />
+                  </button>
+
+                  {isDownloadMenuOpen && (
+                    <div
+                      id={downloadMenuId}
+                      role="menu"
+                      className={`${menuPanelClass} w-60`}
+                      data-testid="header-download-menu"
+                    >
+                      <div className="py-1">
+                        {onDownloadPdf && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={isExportingPdf}
+                            onClick={() => {
+                              setIsDownloadMenuOpen(false);
+                              onDownloadPdf();
+                            }}
+                            className={`${MENU_ITEM} disabled:opacity-60`}
+                          >
+                            {isExportingPdf ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-brand-700 dark:text-brand-400 shrink-0" />
+                            ) : (
+                              <Download className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                            )}
+                            <span>Baixar PDF (.pdf)</span>
+                          </button>
+                        )}
+
+                        {onDownloadDocx && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={isExportingDocx}
+                            onClick={() => {
+                              setIsDownloadMenuOpen(false);
+                              onDownloadDocx();
+                            }}
+                            className={`${MENU_ITEM} disabled:opacity-60`}
+                          >
+                            {isExportingDocx ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+                            ) : (
+                              <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                            )}
+                            <span>Baixar Word (.docx)</span>
+                          </button>
+                        )}
+
+                        {onExportProjectZip && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={isExportingProject}
+                            onClick={() => {
+                              setIsDownloadMenuOpen(false);
+                              onExportProjectZip();
+                            }}
+                            className={`${MENU_ITEM} disabled:opacity-60`}
+                          >
+                            {isExportingProject ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-amber-600 dark:text-amber-400 shrink-0" />
+                            ) : (
+                              <FileArchive className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            )}
+                            <span>Pacote completo (.zip)</span>
+                          </button>
+                        )}
+
+                        {onExportTypst && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setIsDownloadMenuOpen(false);
+                              onExportTypst();
+                            }}
+                            className={MENU_ITEM}
+                          >
+                            <FileCode2 className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                            <span>Código Typst (.typ)</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -602,6 +762,81 @@ export const Header: React.FC<HeaderProps> = ({
 
               {isMoreMenuOpen && (
                 <div id={moreMenuId} className={`${menuPanelClass} w-64`}>
+                  {hasDownloadActions && (
+                    <div className="py-1">
+                      <p className="px-3.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                        Baixar
+                      </p>
+                      {onDownloadPdf && (
+                        <button
+                          type="button"
+                          disabled={isExportingPdf}
+                          onClick={() => {
+                            setIsMoreMenuOpen(false);
+                            onDownloadPdf();
+                          }}
+                          className={`${MENU_ITEM} disabled:opacity-60`}
+                        >
+                          {isExportingPdf ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-brand-700 dark:text-brand-400 shrink-0" />
+                          ) : (
+                            <Download className="w-4 h-4 text-brand-700 dark:text-brand-400 shrink-0" />
+                          )}
+                          <span>Baixar PDF (.pdf)</span>
+                        </button>
+                      )}
+                      {onDownloadDocx && (
+                        <button
+                          type="button"
+                          disabled={isExportingDocx}
+                          onClick={() => {
+                            setIsMoreMenuOpen(false);
+                            onDownloadDocx();
+                          }}
+                          className={`${MENU_ITEM} disabled:opacity-60`}
+                        >
+                          {isExportingDocx ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+                          ) : (
+                            <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                          )}
+                          <span>Baixar Word (.docx)</span>
+                        </button>
+                      )}
+                      {onExportProjectZip && (
+                        <button
+                          type="button"
+                          disabled={isExportingProject}
+                          onClick={() => {
+                            setIsMoreMenuOpen(false);
+                            onExportProjectZip();
+                          }}
+                          className={`${MENU_ITEM} disabled:opacity-60`}
+                        >
+                          {isExportingProject ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-amber-600 dark:text-amber-400 shrink-0" />
+                          ) : (
+                            <FileArchive className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                          )}
+                          <span>Pacote completo (.zip)</span>
+                        </button>
+                      )}
+                      {onExportTypst && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsMoreMenuOpen(false);
+                            onExportTypst();
+                          }}
+                          className={MENU_ITEM}
+                        >
+                          <FileCode2 className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                          <span>Código Typst (.typ)</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   <div className="py-1">
                     {onOpenReadinessCheck && (
                       <button
@@ -863,4 +1098,5 @@ export const Header: React.FC<HeaderProps> = ({
       )}
     </header>
   );
-};
+});
+Header.displayName = 'Header';

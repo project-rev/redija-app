@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Layers } from 'lucide-react';
+import { ChevronDown, ChevronRight, Layers, LocateFixed } from 'lucide-react';
 import { DocumentMetadata } from '@/types/document';
 import { PreTextualFieldId, TemplateCapabilities } from '@/core/templates/templateCapabilities';
+import type { SyncSectionId } from '@/core/typst/syncAnchors';
 
 interface SidebarPreTextualsSectionProps {
   metadata: DocumentMetadata;
@@ -10,14 +11,25 @@ interface SidebarPreTextualsSectionProps {
     field: K,
     value: DocumentMetadata[K],
   ) => void;
+  forceOpenNonce?: number;
+  onLocateInPdf?: () => void;
+  onFocusSection?: (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => void;
 }
 
 export const SidebarPreTextualsSection: React.FC<SidebarPreTextualsSectionProps> = ({
   metadata,
   capabilities,
   onUpdateField,
+  forceOpenNonce,
+  onLocateInPdf,
+  onFocusSection,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [handledForceNonce, setHandledForceNonce] = useState(forceOpenNonce);
+  if (forceOpenNonce !== handledForceNonce) {
+    setHandledForceNonce(forceOpenNonce);
+    if (forceOpenNonce) setIsOpen(true);
+  }
 
   if (!capabilities.showPreTextuals) return null;
 
@@ -25,24 +37,53 @@ export const SidebarPreTextualsSection: React.FC<SidebarPreTextualsSectionProps>
 
   return (
     <div className="p-3">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        aria-expanded={isOpen}
-        className="w-full flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
-      >
-        <span className="flex items-center gap-2">
-          <Layers className="w-3.5 h-3.5 text-slate-500" />
-          Pré-Textuais &amp; Listas
-        </span>
-        {isOpen ? (
-          <ChevronDown className="w-3.5 h-3.5" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5" />
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          aria-expanded={isOpen}
+          className="flex-1 flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
+        >
+          <span className="flex items-center gap-2">
+            <Layers className="w-3.5 h-3.5 text-slate-500" />
+            Pré-Textuais &amp; Listas
+          </span>
+          {isOpen ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+        {onLocateInPdf && (
+          <button
+            type="button"
+            onClick={onLocateInPdf}
+            className="p-1 rounded text-slate-400 hover:text-brand-700 hover:bg-brand-50 transition-colors"
+            title="Ver elementos pré-textuais no PDF"
+            aria-label="Ver elementos pré-textuais no PDF"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </button>
         )}
-      </button>
+      </div>
 
       {isOpen && (
-        <div className="space-y-3 mt-2.5 pl-2 text-xs">
+        <div
+          className="space-y-3 mt-2.5 pl-2 text-xs"
+          onFocusCapture={() =>
+            onFocusSection?.('approval_sheet', [
+              'dedicatory',
+              'acknowledgments',
+              'epigraph',
+              'list_figures',
+              'list_boxes',
+              'list_tables',
+              'abbreviations',
+              'symbols',
+              'title_page',
+            ])
+          }
+        >
           {(hasField('includeApprovalPage') ||
             hasField('includeFiguresList') ||
             hasField('includeBoxesList') ||
@@ -101,6 +142,7 @@ export const SidebarPreTextualsSection: React.FC<SidebarPreTextualsSectionProps>
               {hasField('includeFiguresList') && (
                 <label className="flex items-center gap-2 cursor-pointer text-slate-700">
                   <input
+                    id="sb-pre-lista-figuras"
                     type="checkbox"
                     checked={Boolean(metadata.includeFiguresList)}
                     onChange={(e) => onUpdateField('includeFiguresList', e.target.checked)}
@@ -113,6 +155,7 @@ export const SidebarPreTextualsSection: React.FC<SidebarPreTextualsSectionProps>
               {hasField('includeBoxesList') && (
                 <label className="flex items-center gap-2 cursor-pointer text-slate-700">
                   <input
+                    id="sb-pre-lista-quadros"
                     type="checkbox"
                     checked={Boolean(metadata.includeBoxesList)}
                     onChange={(e) => onUpdateField('includeBoxesList', e.target.checked)}
@@ -125,6 +168,7 @@ export const SidebarPreTextualsSection: React.FC<SidebarPreTextualsSectionProps>
               {hasField('includeTablesList') && (
                 <label className="flex items-center gap-2 cursor-pointer text-slate-700">
                   <input
+                    id="sb-pre-lista-tabelas"
                     type="checkbox"
                     checked={Boolean(metadata.includeTablesList)}
                     onChange={(e) => onUpdateField('includeTablesList', e.target.checked)}

@@ -11,6 +11,7 @@ import {
 } from '@/types/document';
 import {
   escapeMarkup,
+  hasRichHtmlMarkup,
   richTextToTypst,
   RichTextTypstContext,
   stripHtmlTags,
@@ -40,11 +41,18 @@ import {
   sanitizeCustomFontFamily,
 } from '@/core/typst/fontCatalog';
 import { getBlockImages } from '@/core/storage/imageQuota';
+import { getAssetKeyForDataUrl } from '@/core/collaboration/yjsDocument';
 import abntTemplate from '@/core/templates/abnt.typ?raw';
 import sbcTemplate from '@/core/templates/sbc.typ?raw';
 import ieeeTemplate from '@/core/templates/ieee.typ?raw';
 import posterTemplate from '@/core/templates/poster.typ?raw';
 import presentationTemplate from '@/core/templates/presentation.typ?raw';
+import {
+  attachBlockSyncAnchor,
+  formatSectionAnchor,
+  injectTemplateSyncAnchors,
+  REDIJA_SYNC_HELPER_TYPST,
+} from './syncAnchorInjector';
 
 export {
   buildBibKeyMap,
@@ -182,6 +190,11 @@ export interface GeneratedTypstBundle {
   binaryFiles: Record<string, Uint8Array>;
 }
 
+export interface GenerateTypstOptions {
+  /** Injeta marcadores invisíveis `<redija-sync>` para navegação bidirecional na prévia (nunca usado em exportações). */
+  includeSyncAnchors?: boolean;
+}
+
 /**
  * Transpilador RedijaApp: converte o documento estruturado (metadados + blocos
  * + referências) em um projeto Typst com arquivos virtuais carregados no compilador,
@@ -190,7 +203,9 @@ export interface GeneratedTypstBundle {
 export function generateTypstFiles(
   project: DocumentProject,
   extraFiles?: Record<string, string>,
+  options?: GenerateTypstOptions,
 ): Record<string, string> {
+  const includeSyncAnchors = Boolean(options?.includeSyncAnchors);
   const capabilities = getTemplateCapabilities(project);
   const effectiveType = capabilities.effectiveType;
   const cfg = getEffectiveCfg(project);
@@ -200,20 +215,97 @@ export function generateTypstFiles(
     project.blocks,
   );
   const currentTemplateFile = getTemplateFileName(effectiveType);
-  const currentTemplateContent = getTemplateRawContent(effectiveType);
+  const rawTemplateContent = getTemplateRawContent(effectiveType);
+  const currentTemplateContent = includeSyncAnchors
+    ? injectTemplateSyncAnchors(effectiveType, rawTemplateContent)
+    : rawTemplateContent;
   const useTypstCsl = cfg.bibliographyEngine === 'typst_csl' && orderedRefs.length > 0;
 
-  return {
+  const templateFiles: Record<string, string> = {
     [currentTemplateFile]: currentTemplateContent,
-    'abnt.typ': abntTemplate,
-    'sbc.typ': sbcTemplate,
-    'ieee.typ': ieeeTemplate,
-    'poster.typ': posterTemplate,
-    'presentation.typ': presentationTemplate,
+  };
+  // Adaptadores do Typst Universe importam utilitários compartilhados de abnt.typ
+  if (effectiveType === 'universe_custom' && currentTemplateFile !== 'abnt.typ') {
+    templateFiles['abnt.typ'] = includeSyncAnchors
+      ? injectTemplateSyncAnchors('tcc', abntTemplate)
+      : abntTemplate;
+  }
+
+  return {
+    ...templateFiles,
     ...(useTypstCsl ? { 'refs.bib': exportToBibtex(orderedRefs) } : {}),
     ...(extraFiles || {}),
-    [MAIN_FILE]: generateMain(project, true),
+    [MAIN_FILE]: generateMain(project, true, options),
   };
+}
+
+export interface BinaryAssetManifestResult {
+  /** Mapa `virtualPath -> assetHash` leve para envio ao Worker a cada compilação. */
+  manifest: Record<string, string>;
+  /** Binários `Uint8Array` deduplicados por `assetHash` (enviados ao Worker apenas em cache miss). */
+  bytesByHash: Record<string, Uint8Array>;
+}
+
+/**
+ * Extrai o manifesto leve (`virtualPath -> hash`) e o dicionário deduplicado de bytes de imagem,
+ * permitindo que o Web Worker mantenha cache em memória e evite clonar megabytes a cada compilação.
+ */
+export function extractBinaryAssetManifest(project: DocumentProject): BinaryAssetManifestResult {
+  const manifest: Record<string, string> = {};
+  const bytesByHash: Record<string, Uint8Array> = {};
+
+  const register = (virtualPath: string, dataUrl: string, parsed: { ext: string; bytes: Uint8Array }) => {
+    const hash = getAssetKeyForDataUrl(dataUrl);
+    manifest[virtualPath] = hash;
+    if (!bytesByHash[hash]) {
+      bytesByHash[hash] = parsed.bytes;
+    }
+  };
+
+  if (project.metadata.institutionLogoDataUrl) {
+    const parsedLogo = parseDataUrl(project.metadata.institutionLogoDataUrl);
+    if (parsedLogo) {
+      register(
+        `/assets/logo_instituicao.${parsedLogo.ext}`,
+        project.metadata.institutionLogoDataUrl,
+        parsedLogo,
+      );
+    }
+  }
+
+  if (project.metadata.coverBackgroundImageDataUrl) {
+    const parsedCoverBg = parseDataUrl(project.metadata.coverBackgroundImageDataUrl);
+    if (parsedCoverBg) {
+      register(
+        `/assets/capa_fundo.${parsedCoverBg.ext}`,
+        project.metadata.coverBackgroundImageDataUrl,
+        parsedCoverBg,
+      );
+    }
+  }
+
+  for (const block of project.blocks) {
+    if (block.type !== 'image') continue;
+    const images = getBlockImages(block);
+    if (images.length === 1) {
+      const parsed = parseDataUrl(images[0].dataUrl);
+      if (parsed) {
+        register(getVirtualImagePath(block.id, parsed.ext), images[0].dataUrl, parsed);
+      }
+    } else if (images.length > 1) {
+      images.forEach((item, idx) => {
+        const parsed = parseDataUrl(item.dataUrl);
+        if (parsed) {
+          register(getVirtualImagePath(block.id, parsed.ext, idx), item.dataUrl, parsed);
+          if (idx === 0) {
+            register(getVirtualImagePath(block.id, parsed.ext), item.dataUrl, parsed);
+          }
+        }
+      });
+    }
+  }
+
+  return { manifest, bytesByHash };
 }
 
 /**
@@ -228,6 +320,13 @@ export function extractBinaryAssets(project: DocumentProject): Record<string, Ui
     const parsedLogo = parseDataUrl(project.metadata.institutionLogoDataUrl);
     if (parsedLogo) {
       assets[`/assets/logo_instituicao.${parsedLogo.ext}`] = parsedLogo.bytes;
+    }
+  }
+
+  if (project.metadata.coverBackgroundImageDataUrl) {
+    const parsedCoverBg = parseDataUrl(project.metadata.coverBackgroundImageDataUrl);
+    if (parsedCoverBg) {
+      assets[`/assets/capa_fundo.${parsedCoverBg.ext}`] = parsedCoverBg.bytes;
     }
   }
 
@@ -328,7 +427,12 @@ export function generateStandaloneTypst(project: DocumentProject): string {
 }
 
 /** Gera apenas o conteúdo do main.typ. */
-export function generateMain(project: DocumentProject, includeBinaryImages = false): string {
+export function generateMain(
+  project: DocumentProject,
+  includeBinaryImages = false,
+  options?: GenerateTypstOptions,
+): string {
+  const includeSyncAnchors = Boolean(options?.includeSyncAnchors);
   const cfg = getEffectiveCfg(project);
   const capabilities = getTemplateCapabilities(project);
   const effectiveType = capabilities.effectiveType;
@@ -364,17 +468,28 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
 
   const parts: string[] = [
     importLine,
+    ...(includeSyncAnchors ? [REDIJA_SYNC_HELPER_TYPST] : []),
     generateShowRule(project, cfg, includeBinaryImages, capabilities),
     '',
   ];
 
   for (const block of project.blocks) {
     const code = transpileBlock(block, includeBinaryImages, cfg, orderedRefs, refIndexMap, richCtx);
-    if (code !== null) parts.push(code, '');
+    if (code !== null) {
+      parts.push(includeSyncAnchors ? attachBlockSyncAnchor(block, code) : code, '');
+    }
   }
 
   if (orderedRefs.length > 0) {
-    parts.push(transpileReferences(orderedRefs, cfg, effectiveType));
+    const refsCode = transpileReferences(orderedRefs, cfg, effectiveType);
+    if (
+      includeSyncAnchors &&
+      (cfg.bibliographyEngine === 'typst_csl' || getTemplateFileName(effectiveType) !== 'abnt.typ')
+    ) {
+      parts.push(refsCode, formatSectionAnchor('references', 'Referências'));
+    } else {
+      parts.push(refsCode);
+    }
   }
 
   // Elementos Pós-Textuais Opcionais (NBR 14724): Glossário, Apêndices e Anexos
@@ -395,6 +510,7 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
       parts.push(
         '',
         '#pagebreak(weak: true)',
+        ...(includeSyncAnchors ? [formatSectionAnchor('glossary', 'Glossário')] : []),
         `#heading(numbering: none)[${labels.glossary}]`,
         escapeMarkup(project.metadata.glossary.trim()),
       );
@@ -404,6 +520,7 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
       parts.push(
         '',
         '#pagebreak(weak: true)',
+        ...(includeSyncAnchors ? [formatSectionAnchor('appendices', 'Apêndices')] : []),
         `#heading(numbering: none)[${labels.appendices}]`,
         escapeMarkup(project.metadata.appendices.trim()),
       );
@@ -413,6 +530,7 @@ export function generateMain(project: DocumentProject, includeBinaryImages = fal
       parts.push(
         '',
         '#pagebreak(weak: true)',
+        ...(includeSyncAnchors ? [formatSectionAnchor('annexes', 'Anexos')] : []),
         `#heading(numbering: none)[${labels.annexes}]`,
         escapeMarkup(project.metadata.annexes.trim()),
       );
@@ -673,7 +791,8 @@ function generatePosterShowRule(
     const parsedLogo = parseDataUrl(m.institutionLogoDataUrl);
     if (parsedLogo) {
       const logoPath = `/assets/logo_instituicao.${parsedLogo.ext}`;
-      args.push(`logo: image(${typstString(logoPath)}, height: 6cm)`);
+      const logoHeight = cfg.coverLogoHeightCm ?? 6;
+      args.push(`logo: image(${typstString(logoPath)}, height: ${logoHeight}cm)`);
     }
   }
 
@@ -688,6 +807,9 @@ function generatePosterShowRule(
   args.push(`orientacao: ${typstString(safeOrientation)}`);
   args.push(`colunas: ${safeCols}`);
   args.push(`tema: ${typstString(safeTheme)}`);
+  if (cfg.customAccentColor && /^#[0-9a-fA-F]{6}$/.test(cfg.customAccentColor)) {
+    args.push(`cor-primaria: rgb(${typstString(cfg.customAccentColor)})`);
+  }
   if (cfg.fontFamily) args.push(`fonte: ${buildTypstFontValue(cfg, 'sans')}`);
   if (cfg.fontSizePt >= 14 && cfg.fontSizePt !== 22) {
     args.push(`tamanho-fonte: ${clampFontSizePt(cfg.fontSizePt, 22)}pt`);
@@ -725,7 +847,8 @@ function generatePresentationShowRule(
     const parsedLogo = parseDataUrl(m.institutionLogoDataUrl);
     if (parsedLogo) {
       const logoPath = `/assets/logo_instituicao.${parsedLogo.ext}`;
-      args.push(`logo: image(${typstString(logoPath)}, height: 1.5cm)`);
+      const logoHeight = cfg.coverLogoHeightCm ?? 1.5;
+      args.push(`logo: image(${typstString(logoPath)}, height: ${logoHeight}cm)`);
     }
   }
 
@@ -738,6 +861,9 @@ function generatePresentationShowRule(
   const safeRatio = cfg.presentationAspectRatio === '4:3' ? '4-3' : '16-9';
 
   args.push(`tema: ${typstString(safeTheme)}`);
+  if (cfg.customAccentColor && /^#[0-9a-fA-F]{6}$/.test(cfg.customAccentColor)) {
+    args.push(`cor-primaria: rgb(${typstString(cfg.customAccentColor)})`);
+  }
   args.push(`proporcao: ${typstString(safeRatio)}`);
   if (cfg.fontFamily) args.push(`fonte: ${buildTypstFontValue(cfg, 'sans')}`);
   if (cfg.fontSizePt >= 12 && cfg.fontSizePt !== 18) {
@@ -962,18 +1088,46 @@ function generateAbntShowRule(
     const parsedLogo = parseDataUrl(m.institutionLogoDataUrl);
     if (parsedLogo) {
       const logoPath = `/assets/logo_instituicao.${parsedLogo.ext}`;
-      const logoHeightCm = institutionalModel?.cover?.logoHeightCm ?? 2.2;
+      const logoHeightCm = cfg.coverLogoHeightCm ?? institutionalModel?.cover?.logoHeightCm ?? 2.2;
       args.push(`logo: image(${typstString(logoPath)}, height: ${logoHeightCm}cm)`);
-      if (institutionalModel?.cover?.logoPosition === 'below_institution') {
+      const logoPosition = cfg.coverLogoPosition ?? institutionalModel?.cover?.logoPosition;
+      if (logoPosition === 'below_institution') {
         args.push('logo-posicao: "below_institution"');
+      }
+      if (cfg.coverLogoAlign && cfg.coverLogoAlign !== 'center') {
+        args.push(`logo-alinhamento: ${cfg.coverLogoAlign}`);
       }
     }
   }
-  if (
-    institutionalModel?.titlePage?.natureWidthPct &&
-    institutionalModel.titlePage.natureWidthPct !== 50
-  ) {
-    args.push(`largura-natureza: ${institutionalModel.titlePage.natureWidthPct}%`);
+  if (includeBinaryImages && m.coverBackgroundImageDataUrl) {
+    const parsedCoverBg = parseDataUrl(m.coverBackgroundImageDataUrl);
+    if (parsedCoverBg) {
+      const bgPath = `/assets/capa_fundo.${parsedCoverBg.ext}`;
+      args.push(`capa-fundo: image(${typstString(bgPath)}, width: 100%, height: 100%, fit: "cover")`);
+      if (typeof cfg.coverBackgroundOpacity === 'number' && cfg.coverBackgroundOpacity !== 0.18) {
+        args.push(`capa-fundo-opacidade: ${cfg.coverBackgroundOpacity}`);
+      }
+    }
+  }
+  const coverUppercaseInstitution =
+    cfg.coverUppercaseInstitution ?? institutionalModel?.cover?.uppercaseInstitution;
+  if (coverUppercaseInstitution === false) {
+    args.push('capa-instituicao-maiuscula: false');
+  }
+  const coverUppercaseTitle =
+    cfg.coverUppercaseTitle ?? institutionalModel?.cover?.uppercaseTitle;
+  if (coverUppercaseTitle === false) {
+    args.push('capa-titulo-maiusculo: false');
+  }
+  const coverShowCourse = cfg.coverShowCourse ?? institutionalModel?.cover?.showCourse;
+  if (coverShowCourse === false) {
+    args.push('capa-mostrar-curso: false');
+  }
+
+  const natureWidthPct =
+    cfg.titlePageNatureWidthPct ?? institutionalModel?.titlePage?.natureWidthPct;
+  if (natureWidthPct && natureWidthPct !== 50) {
+    args.push(`largura-natureza: ${natureWidthPct}%`);
   }
 
   if (hasField('includeApprovalPage') && m.includeApprovalPage) {
@@ -1010,6 +1164,11 @@ function generateAbntShowRule(
   if (hasField('abbreviations') && m.abbreviations?.trim()) args.push(`siglas: ${typstContent(m.abbreviations)}`);
   if (hasField('symbols') && m.symbols?.trim()) args.push(`simbolos: ${typstContent(m.symbols)}`);
 
+  const effectivePreOrder = cfg.preTextualOrder ?? institutionalModel?.preTextualOrder;
+  if (effectivePreOrder && effectivePreOrder.length > 0) {
+    args.push(`ordem-pre-textual: (${effectivePreOrder.map(typstString).join(', ')},)`);
+  }
+
   // Parâmetros de personalização do template / norma
   if (cfg.fontFamily !== DEFAULT_TEMPLATE_CONFIG.fontFamily) {
     if (cfg.fontFamily !== 'custom' || sanitizeCustomFontFamily(cfg.customFontFamily)) {
@@ -1029,6 +1188,35 @@ function generateAbntShowRule(
     pageNumbering: 'top_right',
     headingNumbering: '1.1',
   });
+
+  if (cfg.headingStyles && Object.keys(cfg.headingStyles).length > 0) {
+    const entries: string[] = [];
+    for (const lvl of ['h1', 'h2', 'h3', 'h4', 'h5'] as const) {
+      const st = cfg.headingStyles[lvl];
+      if (!st) continue;
+      const fields: string[] = [];
+      if (typeof st.sizePt === 'number' && Number.isFinite(st.sizePt)) {
+        fields.push(`size: ${st.sizePt}pt`);
+      }
+      if (typeof st.bold === 'boolean') fields.push(`bold: ${st.bold}`);
+      if (typeof st.italic === 'boolean') fields.push(`italic: ${st.italic}`);
+      if (typeof st.underline === 'boolean') fields.push(`underline: ${st.underline}`);
+      if (typeof st.uppercase === 'boolean') fields.push(`upper: ${st.uppercase}`);
+      if (fields.length > 0) {
+        entries.push(`${lvl}: (${fields.join(', ')})`);
+      }
+    }
+    if (entries.length > 0) {
+      args.push(`estilos-titulos: (${entries.join(', ')})`);
+    }
+  }
+
+  if (cfg.figureCaptionPosition === 'bottom') {
+    args.push('posicao-legenda-figura: "bottom"');
+  }
+  if (cfg.tableCaptionPosition === 'bottom') {
+    args.push('posicao-legenda-tabela: "bottom"');
+  }
 
   if (cfg.romanPreTextual) {
     args.push('romano-pre-textual: true');
@@ -1092,6 +1280,13 @@ function transpileBlock(
   const plainText = stripHtmlTags(block.content);
   const richContent = richTextToTypst(block.content, richCtx);
 
+  const wrapBlockAlign = (code: string): string => {
+    const align = block.meta?.textAlign;
+    if (!align || align === 'inherit') return code;
+    if (align === 'justify') return `#[#set par(justify: true)\n${code}\n]`;
+    return `#align(${align})[${code}]`;
+  };
+
   switch (block.type) {
     case 'h1':
     case 'h2':
@@ -1101,23 +1296,47 @@ function transpileBlock(
       const title = stripManualNumbering(plainText);
       if (!title) return null;
       const level = Number(block.type[1]);
-      return `${'='.repeat(level)} ${escapeMarkup(title)}`;
+      const headingExpr = `${'='.repeat(level)} ${escapeMarkup(title)}`;
+      const align = block.meta?.textAlign;
+      if (align && align !== 'inherit' && align !== 'justify') {
+        return `#align(${align})[\n${headingExpr}\n]`;
+      }
+      return headingExpr;
     }
 
     case 'unnumbered_heading': {
       const title = stripManualNumbering(plainText);
       if (!title) return null;
-      return `#heading(numbering: none)[${escapeMarkup(title.toUpperCase())}]`;
+      return wrapBlockAlign(`#heading(numbering: none)[${escapeMarkup(title.toUpperCase())}]`);
     }
 
     case 'paragraph':
-      return plainText ? italicizeLatinTerms(richContent) : null;
+      return plainText ? wrapBlockAlign(italicizeLatinTerms(richContent)) : null;
 
-    case 'bullet':
-      return plainText ? `- ${italicizeLatinTerms(richContent)}` : null;
+    case 'bullet': {
+      if (!plainText) return null;
+      const lvl = block.meta?.listLevel ?? 0;
+      const indent = '  '.repeat(lvl);
+      const body = italicizeLatinTerms(richContent);
+      if (block.meta?.listMarker === 'dash') {
+        return `${indent}#list(marker: [—], [${body}])`;
+      }
+      return `${indent}- ${body}`;
+    }
 
-    case 'numbered':
-      return plainText ? `+ ${italicizeLatinTerms(richContent)}` : null;
+    case 'numbered': {
+      if (!plainText) return null;
+      const lvl = block.meta?.listLevel ?? 0;
+      const indent = '  '.repeat(lvl);
+      const body = italicizeLatinTerms(richContent);
+      if (block.meta?.listMarker === 'alpha_paren') {
+        return `${indent}#enum(numbering: "a)", [${body}])`;
+      }
+      if (block.meta?.listMarker === 'roman') {
+        return `${indent}#enum(numbering: "i.", [${body}])`;
+      }
+      return `${indent}+ ${body}`;
+    }
 
     case 'quote_long': {
       if (!plainText) return null;
@@ -1181,10 +1400,17 @@ function transpileBlock(
       if (!rawCode) return null;
       const caption = block.meta?.caption?.trim().replace(/\.+$/, '');
       const source = block.meta?.source?.trim().replace(/\.+$/, '');
-      const lang = (block.meta?.language || 'txt').replace(/[^a-zA-Z0-9_-]/g, '');
+      const lang = (block.meta?.language || 'txt').replace(/[^a-zA-Z0-9_+-]/g, '');
       const args: string[] = [];
       if (caption) args.push(`legenda: ${typstContent(caption)}`);
-      if (source) args.push(`fonte: ${typstContent(source)}`);
+      if (source && !block.meta?.hideSource) args.push(`fonte: ${typstContent(source)}`);
+      if (block.meta?.hideSource) args.push('mostrar-fonte: false');
+      if (block.meta?.codeLabelPrefix && block.meta.codeLabelPrefix !== 'Algoritmo') {
+        args.push(`prefixo: ${typstString(block.meta.codeLabelPrefix)}`);
+      }
+      if (block.meta?.codeLineNumbers) {
+        args.push('numerar-linhas: true');
+      }
       const argsStr = args.length > 0 ? `(${args.join(', ')})` : '';
 
       // Evita fechamento prematuro do bloco raw quando o código contém três ou mais crases
@@ -1199,7 +1425,28 @@ function transpileBlock(
       const caption = (block.meta?.caption?.trim() || 'Sem legenda').replace(/\.+$/, '');
       const source = (block.meta?.source?.trim() || 'do autor').replace(/\.+$/, '');
       const widthPct = Math.min(100, Math.max(10, Number(block.meta?.imageWidthPct) || 80));
+      const maxHeightCm =
+        typeof block.meta?.imageMaxHeightCm === 'number' &&
+        Number.isFinite(block.meta.imageMaxHeightCm)
+          ? Math.round(Math.min(25, Math.max(2, block.meta.imageMaxHeightCm)) * 10) / 10
+          : undefined;
+      const imageAlign = block.meta?.imageAlign;
+      const hasBorder = Boolean(block.meta?.imageBorder);
+      const hideSource = Boolean(block.meta?.hideSource);
+      const captionPos =
+        block.meta?.captionPosition === 'top' || block.meta?.captionPosition === 'bottom'
+          ? block.meta.captionPosition
+          : undefined;
       const images = getBlockImages(block);
+
+      const figExtraArgs: string[] = [];
+      if (hideSource) figExtraArgs.push('mostrar-fonte: false');
+      if (imageAlign && imageAlign !== 'center') figExtraArgs.push(`alinhamento: ${imageAlign}`);
+      if (captionPos) figExtraArgs.push(`posicao-legenda: ${typstString(captionPos)}`);
+      const extraSuffix = figExtraArgs.length > 0 ? `, ${figExtraArgs.join(', ')}` : '';
+
+      const wrapBorder = (expr: string): string =>
+        hasBorder ? `box(stroke: 0.6pt + luma(190), inset: 2pt, radius: 2pt)[#${expr}]` : expr;
 
       if (images.length > 1) {
         const layout = block.meta?.imageLayout ?? 'auto';
@@ -1213,7 +1460,11 @@ function transpileBlock(
                 : images.length === 3
                   ? 3
                   : 2;
-        const colsSpec = Array(colCount).fill('1fr').join(', ');
+        const ratios =
+          block.meta?.imageColumnRatios && block.meta.imageColumnRatios.length === colCount
+            ? block.meta.imageColumnRatios
+            : Array(colCount).fill(1);
+        const colsSpec = ratios.map((r) => `${r}fr`).join(', ');
         const cells = images.map((item, idx) => {
           const letter = String.fromCharCode(97 + idx);
           const rawSubLabel = item.label?.trim();
@@ -1227,7 +1478,8 @@ function transpileBlock(
             const parsed = parseDataUrl(item.dataUrl);
             if (parsed) {
               const virtualPath = getVirtualImagePath(block.id, parsed.ext, idx);
-              imgExpr = `image(${typstString(virtualPath)}, width: 100%)`;
+              const heightArg = maxHeightCm ? `, height: ${maxHeightCm}cm, fit: "contain"` : '';
+              imgExpr = wrapBorder(`image(${typstString(virtualPath)}, width: 100%${heightArg})`);
             }
           }
           if (subLabel) {
@@ -1236,21 +1488,25 @@ function transpileBlock(
           return `[#${imgExpr}]`;
         });
         const gridExpr = `block(width: ${widthPct}%, grid(columns: (${colsSpec}${colCount === 1 ? ',' : ''}), gutter: 8pt, align: center + horizon, ${cells.join(', ')}))`;
-        return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}, imagem: ${gridExpr})`;
+        return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}${extraSuffix}, imagem: ${gridExpr})`;
       }
 
       if (includeBinaryImages && images.length === 1) {
         const parsed = parseDataUrl(images[0].dataUrl);
         if (parsed) {
           const virtualPath = getVirtualImagePath(block.id, parsed.ext);
+          const heightArg = maxHeightCm ? `, height: ${maxHeightCm}cm, fit: "contain"` : '';
+          const imgExpr = wrapBorder(
+            `image(${typstString(virtualPath)}, width: ${widthPct}%${heightArg})`,
+          );
           const subLabel = images[0].label?.trim();
           if (subLabel) {
-            return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}, imagem: [#image(${typstString(virtualPath)}, width: ${widthPct}%)\n#v(0.15em)\n#text(size: 0.8em)[${escapeMarkup(subLabel)}]])`;
+            return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}${extraSuffix}, imagem: [#${imgExpr}\n#v(0.15em)\n#text(size: 0.8em)[${escapeMarkup(subLabel)}]])`;
           }
-          return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}, imagem: image(${typstString(virtualPath)}, width: ${widthPct}%))`;
+          return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}${extraSuffix}, imagem: ${imgExpr})`;
         }
       }
-      return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)})`;
+      return `#figura(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}${extraSuffix})`;
     }
 
     case 'table':
@@ -1269,29 +1525,98 @@ function transpileBlock(
         : [['Dado 1', 'Dado 2']];
 
       const colCount = headers.length;
-      const headerCells = headers
-        .map((h) => `table.cell(fill: luma(240))[#strong[${escapeMarkup(h.trim())}]]`)
-        .join(', ');
-      const bodyCells = rows
-        .flatMap((row) =>
-          headers.map((_, colIdx) => `[${escapeMarkup((row[colIdx] ?? '').trim())}]`),
-        )
-        .join(', ');
+      const colWidths = Array.from({ length: colCount }, (_, i) => {
+        const w = block.meta?.tableColWidths?.[i];
+        return typeof w === 'number' && Number.isFinite(w) && w > 0 ? `${w}fr` : '1fr';
+      });
+      const hasCustomAligns = Boolean(block.meta?.tableColAligns?.some((a) => a && a !== 'left'));
+      const alignExpr = hasCustomAligns
+        ? `(${Array.from({ length: colCount }, (_, i) => block.meta?.tableColAligns?.[i] || 'left').join(', ')})`
+        : 'left';
+
+      const merges = block.meta?.tableMerges ?? [];
+      const coveredCells = new Set<string>();
+      const mergeOriginMap = new Map<string, { rowspan: number; colspan: number }>();
+      for (const m of merges) {
+        const originKey = `${m.row}:${m.col}`;
+        mergeOriginMap.set(originKey, { rowspan: m.rowspan, colspan: m.colspan });
+        for (let dr = 0; dr < m.rowspan; dr++) {
+          for (let dc = 0; dc < m.colspan; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            coveredCells.add(`${m.row + dr}:${m.col + dc}`);
+          }
+        }
+      }
+
+      const formatCellContent = (raw: string): string => {
+        const trimmed = raw.trim();
+        if (!trimmed) return '';
+        return hasRichHtmlMarkup(trimmed) ? richTextToTypst(trimmed, richCtx) : escapeMarkup(trimmed);
+      };
+
+      const headerCellParts: string[] = [];
+      for (let colIdx = 0; colIdx < colCount; colIdx++) {
+        if (coveredCells.has(`-1:${colIdx}`)) continue;
+        const origin = mergeOriginMap.get(`-1:${colIdx}`);
+        const spanArgs: string[] = ['fill: luma(240)'];
+        if (origin && origin.colspan > 1) spanArgs.push(`colspan: ${origin.colspan}`);
+        headerCellParts.push(
+          `table.cell(${spanArgs.join(', ')})[#strong[${formatCellContent(headers[colIdx] ?? '')}]]`,
+        );
+      }
+      const headerCells = headerCellParts.join(', ');
+
+      const bodyCellParts: string[] = [];
+      for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+        const row = rows[rowIdx];
+        for (let colIdx = 0; colIdx < colCount; colIdx++) {
+          if (coveredCells.has(`${rowIdx}:${colIdx}`)) continue;
+          const origin = mergeOriginMap.get(`${rowIdx}:${colIdx}`);
+          const cellText = formatCellContent(row[colIdx] ?? '');
+          if (origin && (origin.colspan > 1 || origin.rowspan > 1)) {
+            const spanArgs: string[] = [];
+            if (origin.colspan > 1) spanArgs.push(`colspan: ${origin.colspan}`);
+            if (origin.rowspan > 1) spanArgs.push(`rowspan: ${origin.rowspan}`);
+            bodyCellParts.push(`table.cell(${spanArgs.join(', ')})[${cellText}]`);
+          } else {
+            bodyCellParts.push(`[${cellText}]`);
+          }
+        }
+      }
+      const bodyCells = bodyCellParts.join(', ');
 
       // Na ABNT/IBGE, Tabela é aberta nas laterais (stroke x: none), enquanto Quadro é fechado nos 4 lados
       const strokeRule = isBox
         ? '0.5pt + luma(140)'
         : '(x: none, y: 0.5pt + luma(160))';
 
-      return `#${macroName}(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)})[
-  #table(
-    columns: (${Array(colCount).fill('1fr').join(', ')}),
-    align: left,
+      const tblExtraArgs: string[] = [];
+      if (block.meta?.hideSource) tblExtraArgs.push('mostrar-fonte: false');
+      if (
+        block.meta?.captionPosition === 'top' ||
+        block.meta?.captionPosition === 'bottom'
+      ) {
+        tblExtraArgs.push(`posicao-legenda: ${typstString(block.meta.captionPosition)}`);
+      }
+      const tblExtraSuffix = tblExtraArgs.length > 0 ? `, ${tblExtraArgs.join(', ')}` : '';
+      const scalePct = block.meta?.tableFontSizeScale;
+      const scalePrefix =
+        scalePct && scalePct !== 100 ? `  #set text(size: ${(scalePct / 100).toFixed(2)}em)\n` : '';
+
+      const tableMarkup = `#${macroName}(legenda: ${typstContent(caption)}, fonte: ${typstContent(source)}${tblExtraSuffix})[
+${scalePrefix}  #table(
+    columns: (${colWidths.join(', ')}),
+    align: ${alignExpr},
     stroke: ${strokeRule},
     table.header(${headerCells}),
     ${bodyCells}
   )
 ]`;
+
+      if (block.meta?.tableLandscape) {
+        return `#page(flipped: true)[\n${tableMarkup}\n]`;
+      }
+      return tableMarkup;
     }
 
     case 'footnote':

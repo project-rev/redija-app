@@ -19,6 +19,46 @@ export type BlockType =
   | 'numbered';
 
 export type ImageGridLayout = 'auto' | 'row' | 'grid_2x2' | 'stack';
+export type BlockAlignment = 'inherit' | 'left' | 'center' | 'right' | 'justify';
+export type HorizontalAlign = 'left' | 'center' | 'right';
+export type CaptionPosition = 'top' | 'bottom';
+export type BlockCaptionPosition = 'inherit' | CaptionPosition;
+export type ListMarkerStyle = 'default' | 'dash' | 'alpha_paren' | 'roman';
+export type TableFontSizeScale = 100 | 90 | 80 | 75;
+
+export type HeadingLevelKey = 'h1' | 'h2' | 'h3' | 'h4' | 'h5';
+
+export interface HeadingLevelStyle {
+  sizePt?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  uppercase?: boolean;
+}
+
+export type HeadingStylesMap = Partial<Record<HeadingLevelKey, HeadingLevelStyle>>;
+
+export type DocumentPreTextualElementId =
+  | 'approval_page'
+  | 'dedicatory'
+  | 'acknowledgments'
+  | 'epigraph'
+  | 'abstract'
+  | 'foreign_abstract'
+  | 'figures_list'
+  | 'boxes_list'
+  | 'tables_list'
+  | 'abbreviations'
+  | 'symbols'
+  | 'toc';
+
+export interface TableMergeRange {
+  /** -1 para linha de cabeçalho; >= 0 para linhas do corpo. */
+  row: number;
+  col: number;
+  rowspan: number;
+  colspan: number;
+}
 
 export interface SubImageItem {
   id: string;
@@ -41,13 +81,46 @@ export interface Block {
     url?: string;
     imageDataUrl?: string;
     imageMime?: string;
-    imageWidthPct?: 50 | 75 | 100;
+    /** Largura percentual da figura na página (10 a 100). */
+    imageWidthPct?: number;
+    /** Altura máxima da figura em cm (2 a 25). */
+    imageMaxHeightCm?: number;
+    /** Alinhamento horizontal da figura na página. */
+    imageAlign?: HorizontalAlign;
+    /** Exibe moldura sutil ao redor da imagem (útil para prints com fundo branco). */
+    imageBorder?: boolean;
+    /** Pesos relativos das colunas em layout lado a lado (ex.: [2, 1]). */
+    imageColumnRatios?: number[];
     imageLayout?: ImageGridLayout;
     subImages?: SubImageItem[];
+    /** Sobrescrita local da posição da legenda (imagem, tabela ou quadro). */
+    captionPosition?: BlockCaptionPosition;
+    /** Oculta a linha "Fonte: ..." abaixo de figuras, tabelas, quadros e códigos. */
+    hideSource?: boolean;
     headers?: string[];
     rows?: string[][];
+    /** Alinhamento horizontal por coluna em tabelas e quadros. */
+    tableColAligns?: HorizontalAlign[];
+    /** Pesos relativos de largura por coluna em tabelas e quadros (ex.: [2, 1, 1]). */
+    tableColWidths?: number[];
+    /** Mesclagens de células (colspan / rowspan). */
+    tableMerges?: TableMergeRange[];
+    /** Escala tipográfica da tabela/quadro (100%, 90%, 80%, 75%). */
+    tableFontSizeScale?: TableFontSizeScale;
+    /** Renderiza a tabela/quadro em página em modo paisagem. */
+    tableLandscape?: boolean;
     language?: string;
+    /** Exibe numeração de linhas em blocos de código. */
+    codeLineNumbers?: boolean;
+    /** Prefixo personalizado do rótulo de código (ex.: Algoritmo, Código, Listagem, Quadro, none). */
+    codeLabelPrefix?: string;
     equationNumbered?: boolean;
+    /** Nível de aninhamento (0, 1 ou 2) em listas. */
+    listLevel?: 0 | 1 | 2;
+    /** Marcador/enumeração customizada em listas (ex.: alíneas ABNT a), travessão —). */
+    listMarker?: ListMarkerStyle;
+    /** Alinhamento horizontal individual do bloco (parágrafo, título ou citação). */
+    textAlign?: BlockAlignment;
   };
 }
 
@@ -84,8 +157,10 @@ export interface DocumentMetadata {
   glossary?: string;
   appendices?: string;
   annexes?: string;
-  // Brasão / Logotipo da Instituição na capa (Data URL)
+  // Brasão / Logotipo da Instituição na capa (Data URL ou redija-asset:<hash>)
   institutionLogoDataUrl?: string;
+  // Imagem / Arte de fundo opcional na capa (Data URL ou redija-asset:<hash>)
+  coverBackgroundImageDataUrl?: string;
 }
 
 export type NormPresetId =
@@ -174,6 +249,25 @@ export interface TemplateConfig {
   runningHeader?: string;
   headingNumbering?: HeadingNumberingStyle;
   h1PageBreak?: boolean;
+
+  // Personalização de Capa, Brasão e Folha de Rosto
+  coverLogoHeightCm?: number;
+  coverLogoPosition?: 'top' | 'below_institution';
+  coverLogoAlign?: HorizontalAlign;
+  coverUppercaseInstitution?: boolean;
+  coverUppercaseTitle?: boolean;
+  coverShowCourse?: boolean;
+  coverBackgroundOpacity?: number;
+  titlePageNatureWidthPct?: number;
+
+  // Personalização de Títulos H1–H5, Legendas e Ordem Pré-Textual
+  headingStyles?: HeadingStylesMap;
+  figureCaptionPosition?: CaptionPosition;
+  tableCaptionPosition?: CaptionPosition;
+  preTextualOrder?: DocumentPreTextualElementId[];
+
+  // Cor institucional personalizada para Pôsteres e Slides (#RRGGBB)
+  customAccentColor?: string;
 
   // Engine e Formatação Multi-Norma da Bibliografia
   referenceOrdering?: ReferenceOrdering;

@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   Library,
+  LocateFixed,
   Pencil,
   Plus,
   RefreshCw,
@@ -41,6 +42,7 @@ interface SidebarReferencesSectionProps {
   onUpdateReference?: (ref: AcademicReference) => void;
   onOpenTemplateCustomizer?: () => void;
   onRemoveReference: (id: string) => void;
+  onLocateInPdf?: () => void;
 }
 
 export const SidebarReferencesSection: React.FC<SidebarReferencesSectionProps> = ({
@@ -52,6 +54,7 @@ export const SidebarReferencesSection: React.FC<SidebarReferencesSectionProps> =
   onEditReference,
   onUpdateReference,
   onRemoveReference,
+  onLocateInPdf,
 }) => {
   const effectiveOwner = activeOwner || project.ownerEmail || 'local';
   const library = useReferenceLibrary(effectiveOwner);
@@ -65,9 +68,10 @@ export const SidebarReferencesSection: React.FC<SidebarReferencesSectionProps> =
   const citationFormat = resolveCitationFormat(project.templateConfig);
   const referenceOrdering = project.templateConfig?.referenceOrdering ?? 'alphabetical';
 
+  const refIndexMapBlocks = referenceOrdering === 'citation_order' ? project.blocks : undefined;
   const refIndexMap = useMemo(
-    () => getReferenceIndexMap(references, referenceOrdering, project.blocks),
-    [references, referenceOrdering, project.blocks],
+    () => getReferenceIndexMap(references, referenceOrdering, refIndexMapBlocks),
+    [references, referenceOrdering, refIndexMapBlocks],
   );
 
   const filteredReferences = useMemo(
@@ -109,6 +113,17 @@ export const SidebarReferencesSection: React.FC<SidebarReferencesSectionProps> =
           <span>Referências ({references.length})</span>
         </button>
         <div className="flex items-center gap-1">
+          {onLocateInPdf && references.length > 0 && (
+            <button
+              type="button"
+              onClick={onLocateInPdf}
+              className="p-1 rounded text-slate-400 hover:text-brand-700 hover:bg-brand-50 transition-colors"
+              title="Ver lista de referências no PDF"
+              aria-label="Ver lista de referências no PDF"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+            </button>
+          )}
           {onOpenLibraryModal && (
             <button
               type="button"

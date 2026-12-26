@@ -68,11 +68,80 @@ export function purgeAllEmergencySnapshots(): number {
 }
 
 /**
+ * Estima rapidamente o tamanho em caracteres do projeto sem alocar strings nem clonar objetos,
+ * interrompendo assim que ultrapassa `limit`. Evita `structuredClone` e `JSON.stringify`
+ * na Main Thread quando o projeto possui imagens embutidas (até 250 MB).
+ */
+export function estimateProjectChars(project: DocumentProject, limit = MAX_SNAPSHOT_CHARS): number {
+  let total = 256;
+  const add = (val?: string | null): boolean => {
+    if (val) total += val.length;
+    return total > limit;
+  };
+
+  if (
+    add(project.name) ||
+    add(project.metadata.institutionLogoDataUrl) ||
+    add(project.metadata.coverBackgroundImageDataUrl)
+  ) {
+    return total;
+  }
+  if (
+    add(project.metadata.title) ||
+    add(project.metadata.abstract) ||
+    add(project.metadata.foreignAbstract) ||
+    add(project.metadata.glossary) ||
+    add(project.metadata.appendices) ||
+    add(project.metadata.annexes)
+  ) {
+    return total;
+  }
+
+  const scanBlocks = (blocks?: DocumentProject['blocks']): boolean => {
+    if (!blocks) return false;
+    for (const block of blocks) {
+      if (add(block.content)) return true;
+      const meta = block.meta;
+      if (!meta) continue;
+      if (add(meta.imageDataUrl) || add(meta.caption) || add(meta.source)) return true;
+      if (meta.subImages) {
+        for (const sub of meta.subImages) {
+          if (add(sub.dataUrl) || add(sub.label)) return true;
+        }
+      }
+      if (meta.rows) {
+        for (const row of meta.rows) {
+          for (const cell of row) {
+            if (add(cell)) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  if (scanBlocks(project.blocks)) return total;
+  if (scanBlocks(project.formats?.defense?.blocks)) return total;
+  if (scanBlocks(project.formats?.poster?.blocks)) return total;
+
+  for (const ref of project.references) {
+    if (add(ref.authors) || add(ref.title) || add(ref.subtitle) || add(ref.url)) return total;
+  }
+
+  return total;
+}
+
+/**
  * Cria um snapshot de emergência leve do projeto no localStorage.
- * Ignora snapshots grandes (> 200 KB) para nunca comprometer credenciais ou preferências no localStorage.
+ * Ignora snapshots grandes (> 200 KB) antes de clonar ou serializar para nunca bloquear a UI
+ * nem comprometer credenciais/preferências no localStorage.
  */
 export function saveEmergencySnapshot(project: DocumentProject): EmergencySnapshot | null {
   if (typeof window === 'undefined' || !window.localStorage) {
+    return null;
+  }
+
+  if (estimateProjectChars(project, MAX_SNAPSHOT_CHARS) > MAX_SNAPSHOT_CHARS) {
     return null;
   }
 

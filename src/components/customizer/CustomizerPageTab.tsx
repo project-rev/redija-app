@@ -274,6 +274,48 @@ export const CustomizerPageTab: React.FC<CustomizerPageTabProps> = ({
             )}
           </div>
         )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+          <div>
+            <label
+              htmlFor="template-figure-caption-pos"
+              className="block text-xs font-medium text-slate-600 mb-1"
+            >
+              Posição da Legenda de Figuras
+            </label>
+            <select
+              id="template-figure-caption-pos"
+              value={config.figureCaptionPosition ?? 'top'}
+              onChange={(e) =>
+                onUpdateField('figureCaptionPosition', e.target.value as 'top' | 'bottom')
+              }
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-brand-600"
+            >
+              <option value="top">Acima da figura (ABNT)</option>
+              <option value="bottom">Abaixo da figura (IEEE / APA)</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="template-table-caption-pos"
+              className="block text-xs font-medium text-slate-600 mb-1"
+            >
+              Posição da Legenda de Tabelas e Quadros
+            </label>
+            <select
+              id="template-table-caption-pos"
+              value={config.tableCaptionPosition ?? 'top'}
+              onChange={(e) =>
+                onUpdateField('tableCaptionPosition', e.target.value as 'top' | 'bottom')
+              }
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-brand-600"
+            >
+              <option value="top">Acima da tabela (ABNT / APA)</option>
+              <option value="bottom">Abaixo da tabela</option>
+            </select>
+          </div>
+        </div>
       </div>
     </div>
   );

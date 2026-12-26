@@ -1,13 +1,31 @@
-import React from 'react';
-import { Type } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronRight, RotateCcw, Type } from 'lucide-react';
 import {
   BodyAlignment,
   DocumentLanguage,
   FontFamilyId,
+  HeadingLevelKey,
+  HeadingLevelStyle,
+  HeadingStylesMap,
   TemplateConfig,
 } from '@/types/document';
 import { CustomizerScope } from '@/core/templates/templateCapabilities';
 import { FONT_CATALOG, sanitizeCustomFontFamily } from '@/core/typst/fontCatalog';
+
+const HEADING_LEVEL_DEFAULTS: Array<{
+  key: HeadingLevelKey;
+  label: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  uppercase: boolean;
+}> = [
+  { key: 'h1', label: 'H1 — Seção Primária', bold: true, italic: false, underline: false, uppercase: true },
+  { key: 'h2', label: 'H2 — Seção Secundária', bold: true, italic: false, underline: false, uppercase: false },
+  { key: 'h3', label: 'H3 — Seção Terciária', bold: false, italic: true, underline: false, uppercase: false },
+  { key: 'h4', label: 'H4 — Seção Quaternária', bold: false, italic: false, underline: true, uppercase: false },
+  { key: 'h5', label: 'H5 — Seção Quinária', bold: false, italic: false, underline: false, uppercase: false },
+];
 
 interface CustomizerTypographyTabProps {
   config: TemplateConfig;
@@ -20,6 +38,7 @@ export const CustomizerTypographyTab: React.FC<CustomizerTypographyTabProps> = (
   scope,
   onUpdateField,
 }) => {
+  const [showHeadingStyles, setShowHeadingStyles] = useState(false);
   const isCustomFontInvalid =
     config.fontFamily === 'custom' &&
     Boolean(config.customFontFamily?.trim()) &&
@@ -27,6 +46,16 @@ export const CustomizerTypographyTab: React.FC<CustomizerTypographyTabProps> = (
 
   const showColumnsControl = scope ? scope.showTextColumnsControl : true;
   const quickFontSizes = scope?.showPosterSettings ? [20, 22, 24] : [10, 11, 12];
+
+  const updateHeadingLevel = (lvl: HeadingLevelKey, patch: Partial<HeadingLevelStyle>) => {
+    const prev: HeadingStylesMap = config.headingStyles ?? {};
+    const nextLvl: HeadingLevelStyle = { ...(prev[lvl] ?? {}), ...patch };
+    if (nextLvl.sizePt === undefined) delete nextLvl.sizePt;
+    onUpdateField('headingStyles', {
+      ...prev,
+      [lvl]: nextLvl,
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -246,6 +275,95 @@ export const CustomizerTypographyTab: React.FC<CustomizerTypographyTabProps> = (
             <option value="es">Español (ES)</option>
           </select>
         </div>
+      </div>
+
+      {/* Personalização de Títulos H1–H5 */}
+      <div className="border-t border-slate-200 pt-3 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setShowHeadingStyles((v) => !v)}
+            className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600 hover:text-slate-900"
+          >
+            {showHeadingStyles ? (
+              <ChevronDown className="w-3.5 h-3.5 text-brand-700" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-brand-700" />
+            )}
+            <span>Personalizar Aparência dos Títulos (H1 a H5)</span>
+          </button>
+          {config.headingStyles && Object.keys(config.headingStyles).length > 0 && (
+            <button
+              type="button"
+              onClick={() => onUpdateField('headingStyles', undefined)}
+              className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Restaurar padrão da norma
+            </button>
+          )}
+        </div>
+
+        {showHeadingStyles && (
+          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2 text-xs">
+            {HEADING_LEVEL_DEFAULTS.map((lvl) => {
+              const cur = config.headingStyles?.[lvl.key];
+              const isBold = cur?.bold ?? lvl.bold;
+              const isItalic = cur?.italic ?? lvl.italic;
+              const isUnderline = cur?.underline ?? lvl.underline;
+              const isUpper = cur?.uppercase ?? lvl.uppercase;
+              return (
+                <div
+                  key={lvl.key}
+                  className="flex flex-wrap items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200"
+                >
+                  <span className="font-medium text-slate-700 min-w-[140px]">{lvl.label}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={8}
+                      max={36}
+                      step={0.5}
+                      placeholder={`${config.fontSizePt}pt`}
+                      value={cur?.sizePt ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        updateHeadingLevel(lvl.key, {
+                          sizePt:
+                            raw === '' ? undefined : Math.min(36, Math.max(8, Number(raw))),
+                        });
+                      }}
+                      title="Tamanho em pt (vazio = mesmo tamanho do corpo)"
+                      className="w-16 px-1.5 py-0.5 text-xs bg-slate-50 border border-slate-200 rounded text-center"
+                    />
+                    {(
+                      [
+                        { field: 'bold', active: isBold, label: 'N', title: 'Negrito' },
+                        { field: 'italic', active: isItalic, label: 'I', title: 'Itálico' },
+                        { field: 'underline', active: isUnderline, label: 'S', title: 'Sublinhado' },
+                        { field: 'uppercase', active: isUpper, label: 'AA', title: 'CAIXA ALTA' },
+                      ] as const
+                    ).map((btn) => (
+                      <button
+                        key={btn.field}
+                        type="button"
+                        onClick={() => updateHeadingLevel(lvl.key, { [btn.field]: !btn.active })}
+                        title={btn.title}
+                        className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                          btn.active
+                            ? 'bg-brand-700 text-white border-brand-700'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

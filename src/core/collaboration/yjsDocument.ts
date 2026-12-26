@@ -11,6 +11,8 @@
 // - Exclusões de blocos e referências geram tombstones nativos do Yjs.
 
 import * as Y from 'yjs';
+import { mergeWritingGoals } from '@/core/goals/mergeWritingGoals';
+import { mergeProjectFormats, mergeProjectJourney } from '@/core/storage/projectMerger';
 import type {
   AcademicReference,
   Block,
@@ -26,11 +28,12 @@ import type {
   TemplateConfig,
   WritingGoals,
 } from '@/types/document';
+import type { DriveAssetRef } from '@/core/storage/driveAssetsService';
 import { normalizeProject } from '@/core/storage/schemaNormalizer';
 
 export const LOCAL_YJS_ORIGIN = 'local-user';
 export const REMOTE_YJS_ORIGIN = 'remote-sync';
-const ASSET_REF_PREFIX = 'redija-asset:';
+export const ASSET_REF_PREFIX = 'redija-asset:';
 const TIPTAP_FRAGMENT_PREFIX = 'tiptap:';
 /**
  * Teto de segurança para `yjsStateBase64` (somente texto/metadados, pois imagens ficam em `assets`).
@@ -79,6 +82,9 @@ export function base64ToUint8(base64: string): Uint8Array {
   return bytes;
 }
 
+const MAX_DATA_URL_HASH_CACHE = 256;
+const dataUrlHashCache = new Map<string, string>();
+
 function hashStringFNV1a(input: string): string {
   let h1 = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
@@ -88,12 +94,85 @@ function hashStringFNV1a(input: string): string {
   return `${(h1 >>> 0).toString(16)}_${input.length.toString(36)}`;
 }
 
+export function getAssetKeyForDataUrl(dataUrl: string): string {
+  if (isAssetReference(dataUrl)) return dataUrl;
+  const cached = dataUrlHashCache.get(dataUrl);
+  if (cached) return cached;
+  const key = `${ASSET_REF_PREFIX}${hashStringFNV1a(dataUrl)}`;
+  if (dataUrlHashCache.size >= MAX_DATA_URL_HASH_CACHE) {
+    const oldestKey = dataUrlHashCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      dataUrlHashCache.delete(oldestKey);
+    }
+  }
+  dataUrlHashCache.set(dataUrl, key);
+  return key;
+}
+
 function isBinaryDataUrl(val?: string): val is string {
   return Boolean(val && val.startsWith('data:'));
 }
 
-function isAssetReference(val?: string): val is string {
+export function isAssetReference(val?: string): val is string {
   return Boolean(val && val.startsWith(ASSET_REF_PREFIX));
+}
+
+export interface CollectAssetReferencesOptions {
+  /** `'all'` (padrão) varre trabalho + slides + pôster; `'active'` varre apenas o formato ativo. */
+  scope?: 'all' | 'active';
+  /** Formato específico quando `scope === 'active'` (padrão: `project.activeFormat ?? 'work'`). */
+  format?: ProjectFormat;
+}
+
+/**
+ * Coleta as referências `redija-asset:<hash>` únicas presentes no projeto.
+ * Com `{ scope: 'active' }`, restringe a coleta ao brasão institucional e ao formato ativo,
+ * evitando hidratar imagens de Slides e Pôster quando o usuário abre apenas o Trabalho principal.
+ */
+export function collectProjectAssetReferences(
+  project: DocumentProject,
+  options?: CollectAssetReferencesOptions,
+): string[] {
+  const refs = new Set<string>();
+  const addIfRef = (val?: string) => {
+    if (isAssetReference(val)) {
+      refs.add(val);
+    }
+  };
+
+  addIfRef(project.metadata?.institutionLogoDataUrl);
+  addIfRef(project.metadata?.coverBackgroundImageDataUrl);
+
+  const scanBlocks = (blocks?: Block[]) => {
+    if (!blocks) return;
+    for (const block of blocks) {
+      if (!block.meta) continue;
+      addIfRef(block.meta.imageDataUrl);
+      if (Array.isArray(block.meta.subImages)) {
+        for (const sub of block.meta.subImages) {
+          addIfRef(sub.dataUrl);
+        }
+      }
+    }
+  };
+
+  if (options?.scope === 'active' || options?.format) {
+    const targetFormat: ProjectFormat = options.format ?? project.activeFormat ?? 'work';
+    if (targetFormat === 'defense') {
+      scanBlocks(project.formats?.defense?.blocks);
+    } else if (targetFormat === 'poster') {
+      scanBlocks(project.formats?.poster?.blocks);
+    } else {
+      scanBlocks(project.blocks);
+    }
+    return Array.from(refs);
+  }
+
+  scanBlocks(project.blocks);
+  scanBlocks(project.formats?.defense?.blocks);
+  scanBlocks(project.formats?.poster?.blocks);
+
+  return Array.from(refs);
 }
 
 /**
@@ -116,7 +195,7 @@ export function extractProjectBinaryAssets(
 
   const storeAsset = (dataUrl: string): string => {
     if (isAssetReference(dataUrl)) return dataUrl;
-    const key = `${ASSET_REF_PREFIX}${hashStringFNV1a(dataUrl)}`;
+    const key = getAssetKeyForDataUrl(dataUrl);
     assets[key] = dataUrl;
     return key;
   };
@@ -124,8 +203,14 @@ export function extractProjectBinaryAssets(
   let nextMetadata: DocumentMetadata = project.metadata;
   if (isBinaryDataUrl(project.metadata.institutionLogoDataUrl)) {
     nextMetadata = {
-      ...project.metadata,
+      ...nextMetadata,
       institutionLogoDataUrl: storeAsset(project.metadata.institutionLogoDataUrl),
+    };
+  }
+  if (isBinaryDataUrl(project.metadata.coverBackgroundImageDataUrl)) {
+    nextMetadata = {
+      ...nextMetadata,
+      coverBackgroundImageDataUrl: storeAsset(project.metadata.coverBackgroundImageDataUrl),
     };
   }
 
@@ -189,7 +274,10 @@ export function extractProjectBinaryAssets(
   };
 }
 
-/** Restaura as imagens Base64 a partir do dicionário `assets` de volta para o `DocumentProject`. */
+/**
+ * Restaura as imagens Base64 a partir do dicionário `assets` de volta para o `DocumentProject`.
+ * Preserva as referências originais em memória de blocos/formatos que não sofreram substituição.
+ */
 export function rehydrateProjectBinaryAssets(
   project: DocumentProject,
   assets: Record<string, string> = {},
@@ -202,64 +290,112 @@ export function rehydrateProjectBinaryAssets(
     return val;
   };
 
+  let projectChanged = false;
   let nextMetadata = project.metadata;
   if (isAssetReference(project.metadata.institutionLogoDataUrl)) {
-    nextMetadata = {
-      ...project.metadata,
-      institutionLogoDataUrl: resolveAsset(project.metadata.institutionLogoDataUrl),
-    };
+    const resolvedLogo = resolveAsset(project.metadata.institutionLogoDataUrl);
+    if (resolvedLogo !== project.metadata.institutionLogoDataUrl) {
+      nextMetadata = {
+        ...nextMetadata,
+        institutionLogoDataUrl: resolvedLogo,
+      };
+      projectChanged = true;
+    }
+  }
+  if (isAssetReference(project.metadata.coverBackgroundImageDataUrl)) {
+    const resolvedCoverBg = resolveAsset(project.metadata.coverBackgroundImageDataUrl);
+    if (resolvedCoverBg !== project.metadata.coverBackgroundImageDataUrl) {
+      nextMetadata = {
+        ...nextMetadata,
+        coverBackgroundImageDataUrl: resolvedCoverBg,
+      };
+      projectChanged = true;
+    }
   }
 
-  const hydrateBlocks = (blocks: Block[]): Block[] =>
-    blocks.map((block) => {
+  const hydrateBlocks = (blocks: Block[]): { blocks: Block[]; changed: boolean } => {
+    let anyChanged = false;
+    const mapped = blocks.map((block) => {
       if (!block.meta) return block;
       let changed = false;
       const nextMeta = { ...block.meta };
 
       if (isAssetReference(nextMeta.imageDataUrl)) {
-        nextMeta.imageDataUrl = resolveAsset(nextMeta.imageDataUrl);
-        changed = true;
+        const resolved = resolveAsset(nextMeta.imageDataUrl);
+        if (resolved !== nextMeta.imageDataUrl) {
+          nextMeta.imageDataUrl = resolved;
+          changed = true;
+        }
       }
 
       if (Array.isArray(nextMeta.subImages) && nextMeta.subImages.length > 0) {
-        nextMeta.subImages = nextMeta.subImages.map((sub) => {
+        let subChanged = false;
+        const mappedSubs = nextMeta.subImages.map((sub) => {
           if (isAssetReference(sub.dataUrl)) {
-            changed = true;
-            return { ...sub, dataUrl: resolveAsset(sub.dataUrl) ?? sub.dataUrl };
+            const resolved = resolveAsset(sub.dataUrl) ?? sub.dataUrl;
+            if (resolved !== sub.dataUrl) {
+              subChanged = true;
+              return { ...sub, dataUrl: resolved };
+            }
           }
           return sub;
         });
+        if (subChanged) {
+          nextMeta.subImages = mappedSubs;
+          changed = true;
+        }
       }
 
-      return changed ? { ...block, meta: nextMeta } : block;
+      if (changed) {
+        anyChanged = true;
+        return { ...block, meta: nextMeta };
+      }
+      return block;
     });
+    return anyChanged ? { blocks: mapped, changed: true } : { blocks, changed: false };
+  };
 
-  const nextBlocks = hydrateBlocks(project.blocks);
-  const nextFormats: ProjectFormatsMap | undefined = project.formats
-    ? {
+  const hydratedMain = hydrateBlocks(project.blocks);
+  if (hydratedMain.changed) projectChanged = true;
+
+  let nextFormats: ProjectFormatsMap | undefined = project.formats;
+  if (project.formats) {
+    const hydratedDefense = project.formats.defense
+      ? hydrateBlocks(project.formats.defense.blocks)
+      : null;
+    const hydratedPoster = project.formats.poster
+      ? hydrateBlocks(project.formats.poster.blocks)
+      : null;
+
+    if (hydratedDefense?.changed || hydratedPoster?.changed) {
+      projectChanged = true;
+      nextFormats = {
         ...(project.formats.defense
           ? {
-              defense: {
-                ...project.formats.defense,
-                blocks: hydrateBlocks(project.formats.defense.blocks),
-              },
+              defense: hydratedDefense?.changed
+                ? { ...project.formats.defense, blocks: hydratedDefense.blocks }
+                : project.formats.defense,
             }
           : {}),
         ...(project.formats.poster
           ? {
-              poster: {
-                ...project.formats.poster,
-                blocks: hydrateBlocks(project.formats.poster.blocks),
-              },
+              poster: hydratedPoster?.changed
+                ? { ...project.formats.poster, blocks: hydratedPoster.blocks }
+                : project.formats.poster,
             }
           : {}),
-      }
-    : undefined;
+      };
+    }
+  }
+
+  if (!projectChanged) {
+    return project;
+  }
 
   return {
     ...project,
     metadata: nextMetadata,
-    blocks: nextBlocks,
+    blocks: hydratedMain.blocks,
     ...(nextFormats ? { formats: nextFormats } : {}),
   };
 }
@@ -309,7 +445,6 @@ function syncOrderedIdArray(yarr: Y.Array<string>, targetIds: string[]): void {
     return;
   }
 
-  // Remove IDs que não pertencem mais à lista (em ordem reversa para manter índices válidos)
   const targetSet = new Set(targetIds);
   for (let i = current.length - 1; i >= 0; i--) {
     if (!targetSet.has(current[i])) {
@@ -317,7 +452,6 @@ function syncOrderedIdArray(yarr: Y.Array<string>, targetIds: string[]): void {
     }
   }
 
-  // Insere ou reposiciona IDs novos/reordenados na posição relativa correta
   for (let targetIdx = 0; targetIdx < targetIds.length; targetIdx++) {
     const id = targetIds[targetIdx];
     const nowArr = yarr.toArray();
@@ -360,8 +494,26 @@ export function syncProjectIntoYDoc(
   project: DocumentProject,
   existingAssets: Record<string, string> = {},
   origin: unknown = LOCAL_YJS_ORIGIN,
+  prevProject?: DocumentProject | null,
 ): Record<string, string> {
-  const { strippedProject, assets } = extractProjectBinaryAssets(project, existingAssets);
+  const canDiffAgainstPrev = Boolean(prevProject && prevProject.id === project.id);
+  if (canDiffAgainstPrev && prevProject === project) {
+    return existingAssets;
+  }
+
+  const metadataChanged = !canDiffAgainstPrev || prevProject!.metadata !== project.metadata;
+  const blocksChanged = !canDiffAgainstPrev || prevProject!.blocks !== project.blocks;
+  const formatsChanged = !canDiffAgainstPrev || prevProject!.formats !== project.formats;
+  const referencesChanged = !canDiffAgainstPrev || prevProject!.references !== project.references;
+
+  const { strippedProject, assets } =
+    metadataChanged || blocksChanged || formatsChanged
+      ? extractProjectBinaryAssets(project, existingAssets)
+      : { strippedProject: project, assets: existingAssets };
+
+  if (assets !== existingAssets) {
+    Object.assign(existingAssets, assets);
+  }
 
   ydoc.transact(() => {
     const configMap = ydoc.getMap<unknown>('config');
@@ -392,89 +544,128 @@ export function syncProjectIntoYDoc(
       configMap.set('activeFormat', activeFmt);
     }
 
-    setConfigJsonIfChanged(configMap, 'templateConfigJson', strippedProject.templateConfig);
-    setConfigJsonIfChanged(configMap, 'sidebarConfigJson', strippedProject.sidebarConfig);
-    setConfigJsonIfChanged(configMap, 'journeyJson', strippedProject.journey);
-    setConfigJsonIfChanged(configMap, 'writingGoalsJson', strippedProject.writingGoals);
-    setConfigJsonIfChanged(configMap, 'generatedFromJson', strippedProject.generatedFrom);
-    setConfigJsonIfChanged(configMap, 'formatsJson', strippedProject.formats);
+    if (!canDiffAgainstPrev || prevProject!.templateConfig !== project.templateConfig) {
+      setConfigJsonIfChanged(configMap, 'templateConfigJson', strippedProject.templateConfig);
+    }
+    if (!canDiffAgainstPrev || prevProject!.sidebarConfig !== project.sidebarConfig) {
+      setConfigJsonIfChanged(configMap, 'sidebarConfigJson', strippedProject.sidebarConfig);
+    }
+    if (!canDiffAgainstPrev || prevProject!.journey !== project.journey) {
+      setConfigJsonIfChanged(configMap, 'journeyJson', strippedProject.journey);
+    }
+    if (!canDiffAgainstPrev || prevProject!.writingGoals !== project.writingGoals) {
+      setConfigJsonIfChanged(configMap, 'writingGoalsJson', strippedProject.writingGoals);
+    }
+    if (!canDiffAgainstPrev || prevProject!.generatedFrom !== project.generatedFrom) {
+      setConfigJsonIfChanged(configMap, 'generatedFromJson', strippedProject.generatedFrom);
+    }
+    if (formatsChanged) {
+      setConfigJsonIfChanged(configMap, 'formatsJson', strippedProject.formats);
+    }
 
-    const metaMap = ydoc.getMap<unknown>('meta');
-    for (const [k, v] of Object.entries(strippedProject.metadata)) {
-      const serialized = v === undefined ? null : JSON.stringify(v);
-      if (metaMap.get(k) !== serialized) {
-        metaMap.set(k, serialized);
+    if (metadataChanged) {
+      const metaMap = ydoc.getMap<unknown>('meta');
+      for (const [k, v] of Object.entries(strippedProject.metadata)) {
+        const serialized = v === undefined ? null : JSON.stringify(v);
+        if (metaMap.get(k) !== serialized) {
+          metaMap.set(k, serialized);
+        }
       }
     }
 
-    // Blocos e ordem de blocos
-    const blockOrder = ydoc.getArray<string>('blockOrder');
-    const blocksMap = ydoc.getMap<Y.Map<unknown>>('blocks');
-    const nextBlockIds = strippedProject.blocks.map((b) => b.id);
-    const nextBlockIdSet = new Set(nextBlockIds);
+    if (blocksChanged) {
+      const blockOrder = ydoc.getArray<string>('blockOrder');
+      const blocksMap = ydoc.getMap<Y.Map<unknown>>('blocks');
+      const prevBlocks = canDiffAgainstPrev ? prevProject!.blocks : null;
+      const sameLength = Boolean(prevBlocks && prevBlocks.length === project.blocks.length);
+      let sameOrder = sameLength;
 
-    for (const existingId of Array.from(blocksMap.keys())) {
-      if (!nextBlockIdSet.has(existingId)) {
-        blocksMap.delete(existingId);
+      if (!sameLength) {
+        const nextBlockIdSet = new Set(strippedProject.blocks.map((b) => b.id));
+        for (const existingId of Array.from(blocksMap.keys())) {
+          if (!nextBlockIdSet.has(existingId)) {
+            blocksMap.delete(existingId);
+          }
+        }
       }
-    }
 
-    for (const b of strippedProject.blocks) {
-      let bMap = blocksMap.get(b.id);
-      if (!bMap) {
-        bMap = new Y.Map<unknown>();
-        bMap.set('id', b.id);
-        bMap.set('type', b.type);
-        const ytext = new Y.Text();
-        if (b.content) ytext.insert(0, b.content);
-        bMap.set('content', ytext);
-        bMap.set('metaJson', JSON.stringify(b.meta ?? null));
-        bMap.set('updatedAt', b.updatedAt ?? Date.now());
-        blocksMap.set(b.id, bMap);
-      } else {
-        if (bMap.get('type') !== b.type) bMap.set('type', b.type);
-        let ytext = bMap.get('content') as Y.Text | undefined;
-        if (!(ytext instanceof Y.Text)) {
-          ytext = new Y.Text();
+      for (let i = 0; i < strippedProject.blocks.length; i++) {
+        const rawBlock = project.blocks[i];
+        const b = strippedProject.blocks[i];
+        if (sameLength && prevBlocks![i].id !== rawBlock.id) {
+          sameOrder = false;
+        }
+        if (sameLength && prevBlocks![i] === rawBlock && blocksMap.has(b.id)) {
+          continue;
+        }
+
+        let bMap = blocksMap.get(b.id);
+        if (!bMap) {
+          bMap = new Y.Map<unknown>();
+          bMap.set('id', b.id);
+          bMap.set('type', b.type);
+          const ytext = new Y.Text();
+          if (b.content) ytext.insert(0, b.content);
           bMap.set('content', ytext);
-        }
-        applyMinimalDiffToYText(ytext, b.content);
-        const metaJson = JSON.stringify(b.meta ?? null);
-        if (bMap.get('metaJson') !== metaJson) {
-          bMap.set('metaJson', metaJson);
-        }
-        if (b.updatedAt && bMap.get('updatedAt') !== b.updatedAt) {
-          bMap.set('updatedAt', b.updatedAt);
+          bMap.set('metaJson', JSON.stringify(b.meta ?? null));
+          bMap.set('updatedAt', b.updatedAt ?? Date.now());
+          blocksMap.set(b.id, bMap);
+        } else {
+          if (bMap.get('type') !== b.type) bMap.set('type', b.type);
+          let ytext = bMap.get('content') as Y.Text | undefined;
+          if (!(ytext instanceof Y.Text)) {
+            ytext = new Y.Text();
+            bMap.set('content', ytext);
+          }
+          applyMinimalDiffToYText(ytext, b.content);
+          const prevBlockSameSlot = sameLength && prevBlocks![i].id === rawBlock.id ? prevBlocks![i] : null;
+          if (!prevBlockSameSlot || prevBlockSameSlot.meta !== rawBlock.meta) {
+            const metaJson = JSON.stringify(b.meta ?? null);
+            if (bMap.get('metaJson') !== metaJson) {
+              bMap.set('metaJson', metaJson);
+            }
+          }
+          if (b.updatedAt && bMap.get('updatedAt') !== b.updatedAt) {
+            bMap.set('updatedAt', b.updatedAt);
+          }
         }
       }
-    }
-    syncOrderedIdArray(blockOrder, nextBlockIds);
 
-    // Referências
-    const refOrder = ydoc.getArray<string>('referenceOrder');
-    const refsMap = ydoc.getMap<string>('references');
-    const nextRefIds = strippedProject.references.map((r) => r.id);
-    const nextRefSet = new Set(nextRefIds);
-    for (const existingRefId of Array.from(refsMap.keys())) {
-      if (!nextRefSet.has(existingRefId)) {
-        refsMap.delete(existingRefId);
+      if (!sameOrder) {
+        const nextBlockIds = strippedProject.blocks.map((b) => b.id);
+        const nextBlockIdSet = new Set(nextBlockIds);
+        for (const existingId of Array.from(blocksMap.keys())) {
+          if (!nextBlockIdSet.has(existingId)) {
+            blocksMap.delete(existingId);
+          }
+        }
+        syncOrderedIdArray(blockOrder, nextBlockIds);
       }
     }
-    for (const ref of strippedProject.references) {
-      const refJson = JSON.stringify(ref);
-      if (refsMap.get(ref.id) !== refJson) {
-        refsMap.set(ref.id, refJson);
+
+    if (referencesChanged) {
+      const refOrder = ydoc.getArray<string>('referenceOrder');
+      const refsMap = ydoc.getMap<string>('references');
+      const nextRefIds = strippedProject.references.map((r) => r.id);
+      const nextRefSet = new Set(nextRefIds);
+      for (const existingRefId of Array.from(refsMap.keys())) {
+        if (!nextRefSet.has(existingRefId)) {
+          refsMap.delete(existingRefId);
+        }
       }
+      for (const ref of strippedProject.references) {
+        const refJson = JSON.stringify(ref);
+        if (refsMap.get(ref.id) !== refJson) {
+          refsMap.set(ref.id, refJson);
+        }
+      }
+      syncOrderedIdArray(refOrder, nextRefIds);
     }
-    syncOrderedIdArray(refOrder, nextRefIds);
   }, origin);
 
   return assets;
 }
 
-/**
- * Converte um `DocumentProject` em um novo `Y.Doc` colaborativo + dicionário de `assets`.
- */
 export function projectToYDoc(
   project: DocumentProject,
   existingAssets: Record<string, string> = {},
@@ -506,9 +697,6 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
-/**
- * Reconstrói um `DocumentProject` completo e validado a partir de um `Y.Doc` e do mapa de `assets`.
- */
 export function yDocToProject(
   ydoc: Y.Doc,
   assets: Record<string, string> = {},
@@ -535,7 +723,6 @@ export function yDocToProject(
       orderedBlockIds.push(id);
     }
   }
-  // Inclui eventuais blocos presentes em `blocksMap` ainda não referenciados em `blockOrder`
   blocksMap.forEach((_val, id) => {
     if (!seenBlockIds.has(id)) {
       seenBlockIds.add(id);
@@ -653,13 +840,6 @@ export function yDocToProject(
   return rehydrateProjectBinaryAssets(normalized, assets);
 }
 
-/**
- * Junta duas versões de um mesmo projeto usando exclusivamente CRDT (`Y.applyUpdate`).
- * A operação é comutativa, associativa e idempotente (`RDJ-03.5`):
- * - Edições em parágrafos diferentes preservam ambas.
- * - Edições simultâneas no mesmo parágrafo preservam ambas no mesmo bloco sem duplicar.
- * - Bloco apagado num lado continua apagado enquanto bloco novo do outro lado aparece.
- */
 export function mergeCollaborativeProjects(
   localProject: DocumentProject,
   remoteProject: DocumentProject,
@@ -681,6 +861,12 @@ export function mergeCollaborativeProjects(
     Y.applyUpdate(mergedDoc, remoteUpdate, REMOTE_YJS_ORIGIN);
     Y.applyUpdate(mergedDoc, localUpdate, REMOTE_YJS_ORIGIN);
 
+    const localUpdatedMs = localProject.updatedAt ? new Date(localProject.updatedAt).getTime() : 0;
+    const remoteUpdatedMs = remoteProject.updatedAt
+      ? new Date(remoteProject.updatedAt).getTime()
+      : 0;
+    const remoteIsNewer = remoteUpdatedMs > localUpdatedMs;
+
     const envelope: Partial<DocumentProject> = {
       ...remoteProject,
       ...localProject,
@@ -691,17 +877,62 @@ export function mergeCollaborativeProjects(
       isSharedWithMe: localProject.isSharedWithMe ?? remoteProject.isSharedWithMe,
       sharedBy: localProject.sharedBy ?? remoteProject.sharedBy,
       canEdit: remoteProject.canEdit ?? localProject.canEdit ?? true,
-      updatedAt:
-        remoteProject.updatedAt > localProject.updatedAt
-          ? remoteProject.updatedAt
-          : localProject.updatedAt,
+      updatedAt: remoteIsNewer ? remoteProject.updatedAt : localProject.updatedAt,
     };
 
-    const mergedProject = yDocToProject(mergedDoc, mergedAssets, envelope);
+    const rawMerged = yDocToProject(mergedDoc, mergedAssets, envelope);
+
+    // Reconciliação determinística (independente do clientID aleatório do Y.Doc)
+    // para campos monolíticos JSON (`meta`, `formats`, `writingGoals`, `journey`).
+    const localBlockMap = new Map(localProject.blocks.map((b) => [b.id, b]));
+    const remoteBlockMap = new Map(remoteProject.blocks.map((b) => [b.id, b]));
+    const reconciledBlocks = rawMerged.blocks.map((block) => {
+      const localBlock = localBlockMap.get(block.id);
+      const remoteBlock = remoteBlockMap.get(block.id);
+      if (localBlock && remoteBlock) {
+        const localMeta = localBlock.meta;
+        const remoteMeta = remoteBlock.meta;
+        if (localMeta || remoteMeta) {
+          const mergedMeta = remoteIsNewer
+            ? { ...(localMeta ?? {}), ...(remoteMeta ?? {}) }
+            : { ...(remoteMeta ?? {}), ...(localMeta ?? {}) };
+          return { ...block, meta: mergedMeta };
+        }
+      }
+      return block;
+    });
+
+    const reconciledFormats = mergeProjectFormats(localProject.formats, remoteProject.formats);
+    const reconciledGoals = mergeWritingGoals(
+      localProject.writingGoals,
+      remoteProject.writingGoals,
+    );
+    const reconciledJourney = mergeProjectJourney(localProject.journey, remoteProject.journey);
+
+    const reconciledProject: DocumentProject = {
+      ...rawMerged,
+      blocks: reconciledBlocks,
+      ...(reconciledFormats ? { formats: reconciledFormats } : {}),
+      ...(reconciledGoals ? { writingGoals: reconciledGoals } : {}),
+      ...(reconciledJourney ? { journey: reconciledJourney } : {}),
+    };
+
+    const finalAssets = syncProjectIntoYDoc(
+      mergedDoc,
+      reconciledProject,
+      mergedAssets,
+      REMOTE_YJS_ORIGIN,
+    );
+    const finalYjsStateBase64 = uint8ToBase64(Y.encodeStateAsUpdate(mergedDoc));
+    const mergedProject: DocumentProject = {
+      ...reconciledProject,
+      yjsStateBase64: finalYjsStateBase64,
+    };
+
     return {
       mergedProject,
-      yjsStateBase64: mergedProject.yjsStateBase64!,
-      assets: mergedAssets,
+      yjsStateBase64: finalYjsStateBase64,
+      assets: finalAssets,
     };
   } finally {
     localBuilt.ydoc.destroy();
@@ -710,11 +941,24 @@ export function mergeCollaborativeProjects(
   }
 }
 
+export interface SerializeRedijaOptions {
+  /**
+   * Quando `'externalized'`, omite `assets` inline do envelope e grava `externalAssets`
+   * (usado pelo sync do Drive em projetos solo). Padrão: `'inline'` (exportação manual,
+   * projetos compartilhados e links públicos).
+   */
+  assetMode?: 'inline' | 'externalized';
+  externalAssets?: Record<string, DriveAssetRef>;
+}
+
 /**
  * Serializa um projeto no formato `.redija` v2 (com `yjsState`, `assets` e `snapshot` legível).
  * Quando a feature flag v2 está desligada, gera o formato legado v1.
  */
-export function serializeRedijaPayload(project: DocumentProject): string {
+export function serializeRedijaPayload(
+  project: DocumentProject,
+  options?: SerializeRedijaOptions,
+): string {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { deletedAt: _del, driveTrashSync: _trash, ...cleanProject } = project;
 
@@ -727,27 +971,40 @@ export function serializeRedijaPayload(project: DocumentProject): string {
     return JSON.stringify(v1, null, 2);
   }
 
-  const { ydoc, assets } = projectToYDoc(cleanProject);
+  const { strippedProject, assets } = extractProjectBinaryAssets(cleanProject);
+  const { ydoc } = projectToYDoc(strippedProject, assets);
   try {
     const yjsState = uint8ToBase64(Y.encodeStateAsUpdate(ydoc));
     const snapshot: DocumentProject = {
-      ...cleanProject,
+      ...strippedProject,
       yjsStateBase64: yjsState,
     };
 
-    const payload: RedijaBackupFile = {
+    const isExternalized =
+      options?.assetMode === 'externalized' &&
+      options.externalAssets &&
+      Object.keys(options.externalAssets).length > 0;
+
+    const payload: RedijaBackupFile & { externalAssets?: Record<string, DriveAssetRef> } = {
       version: 2,
       exportedAt: new Date().toISOString(),
       yjsState,
-      assets,
+      assets: isExternalized ? {} : assets,
+      ...(isExternalized ? { externalAssets: options.externalAssets } : {}),
       snapshot,
       project: snapshot,
     };
 
-    return JSON.stringify(payload, null, 2);
+    return JSON.stringify(payload);
   } finally {
     ydoc.destroy();
   }
+}
+
+export interface ParsedRedijaPayload {
+  project: DocumentProject;
+  assets: Record<string, string>;
+  externalAssets?: Record<string, DriveAssetRef>;
 }
 
 /**
@@ -757,7 +1014,7 @@ export function serializeRedijaPayload(project: DocumentProject): string {
 export function parseRedijaPayload(
   jsonString: string,
   options: { assignNewId?: boolean } = {},
-): { project: DocumentProject; assets: Record<string, string> } {
+): ParsedRedijaPayload {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonString);
@@ -777,8 +1034,11 @@ export function parseRedijaPayload(
     obj.assets && typeof obj.assets === 'object'
       ? (obj.assets as Record<string, string>)
       : {};
+  const externalAssets =
+    obj.externalAssets && typeof obj.externalAssets === 'object'
+      ? (obj.externalAssets as Record<string, DriveAssetRef>)
+      : undefined;
 
-  // Formato .redija v2 com estado binário Yjs (dentro do teto saudável de memória)
   if (
     obj.version === 2 &&
     typeof obj.yjsState === 'string' &&
@@ -814,7 +1074,11 @@ export function parseRedijaPayload(
           rebuilt.ydoc.destroy();
         }
       }
-      return { project: restored, assets: rawAssets };
+      return {
+        project: restored,
+        assets: rawAssets,
+        ...(externalAssets ? { externalAssets } : {}),
+      };
     } catch {
       throw new CollabConversionError(
         'Não foi possível converter o estado colaborativo deste arquivo .redija. Seus dados originais foram preservados.',
@@ -825,11 +1089,12 @@ export function parseRedijaPayload(
     }
   }
 
-  // Formato legado .redija v1 (ou objeto de projeto direto): converte transparentemente para v2
   const candidate =
     'project' in obj && obj.project && typeof obj.project === 'object'
       ? (obj.project as Record<string, unknown>)
-      : obj;
+      : 'snapshot' in obj && obj.snapshot && typeof obj.snapshot === 'object'
+        ? (obj.snapshot as Record<string, unknown>)
+        : obj;
 
   if (
     typeof candidate.name !== 'string' ||
@@ -845,6 +1110,9 @@ export function parseRedijaPayload(
   }
 
   let normalized = normalizeProject(candidate);
+  if (Object.keys(rawAssets).length > 0) {
+    normalized = rehydrateProjectBinaryAssets(normalized, rawAssets);
+  }
   if (options.assignNewId) {
     normalized = {
       ...normalized,
@@ -857,13 +1125,21 @@ export function parseRedijaPayload(
   }
 
   if (!isCollabV2Enabled()) {
-    return { project: normalized, assets: {} };
+    return {
+      project: normalized,
+      assets: rawAssets,
+      ...(externalAssets ? { externalAssets } : {}),
+    };
   }
 
-  const { ydoc, assets } = projectToYDoc(normalized);
+  const { ydoc, assets } = projectToYDoc(normalized, rawAssets);
   try {
     const converted = yDocToProject(ydoc, assets, normalized);
-    return { project: converted, assets };
+    return {
+      project: converted,
+      assets,
+      ...(externalAssets ? { externalAssets } : {}),
+    };
   } finally {
     ydoc.destroy();
   }

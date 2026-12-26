@@ -1,27 +1,48 @@
-import React, { useState, useEffect, useRef, useMemo, useId } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useId, useCallback } from 'react';
 import { DocumentProject } from '@/types/document';
 import {
   generateTypstFiles,
-  extractBinaryAssets,
+  extractBinaryAssetManifest,
   getTemplateFileName,
 } from '@/core/transpiler/typstGenerator';
 import { getTemplateCapabilities } from '@/core/templates/templateCapabilities';
 import { resolveProjectUniverseAssets } from '@/core/universe/universeResolver';
-import { ensurePresentationSlidesPackageReady } from '@/core/typst/projectCompiler';
 import { exportToBibtex, getOrderedReferences } from '@/core/transpiler/abntLinter';
+import { collectProjectAssetReferences } from '@/core/collaboration/yjsDocument';
+import { hydrateProjectAssets } from '@/core/storage/db';
 import {
+  cancelActiveRender,
   compileToVector,
   getVectorPagesInfo,
   renderVectorToCanvases,
   type PageDimension,
 } from '@/core/typst/typstClient';
+import {
+  computeAdaptivePixelPerPt,
+  computeVisibleRenderWindow,
+  createCanvasVramLruBudget,
+} from '@/core/typst/previewViewportHelpers';
+import {
+  findAnchorAtPdfPoint,
+  findAnchorForTarget,
+  formatPageSyncChipLabel,
+  getPrimaryAnchorForPage,
+  resolveSyncAnchorToNavigation,
+  type PdfJumpTarget,
+  type SyncAnchor,
+  type SyncNavigationTarget,
+} from '@/core/typst/syncAnchors';
+import { scrollBehavior } from '@/core/motion';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { FriendlyDiagnostic } from '@/core/typst/diagnostics';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
 import {
+  ArrowUpLeft,
   Eye,
   FileCode,
   Check,
   Copy,
+  Link2,
   Loader2,
   AlertTriangle,
   ZoomIn,
@@ -35,6 +56,38 @@ import {
   Terminal,
   Download,
 } from 'lucide-react';
+
+interface PdfPageCanvasProps {
+  pageIndex: number;
+  canvasRefs: React.MutableRefObject<Map<number, HTMLCanvasElement>>;
+  onUnmountCanvas: (pageIndex: number) => void;
+}
+
+/**
+ * Isola o ciclo de vida do `<canvas>` usando `useRef` estável + `useEffect`,
+ * impedindo que re-renders do `PdfPreview` disparem `oldRef(null)` e apaguem o buffer.
+ */
+const PdfPageCanvas = React.memo<PdfPageCanvasProps>(
+  ({ pageIndex, canvasRefs, onUnmountCanvas }) => {
+    const localCanvasRef = useRef<HTMLCanvasElement>(null);
+
+    useEffect(() => {
+      const el = localCanvasRef.current;
+      if (!el) return;
+      const map = canvasRefs.current;
+      map.set(pageIndex, el);
+      return () => {
+        el.width = 0;
+        el.height = 0;
+        map.delete(pageIndex);
+        onUnmountCanvas(pageIndex);
+      };
+    }, [pageIndex, canvasRefs, onUnmountCanvas]);
+
+    return <canvas ref={localCanvasRef} className="w-full h-full block" />;
+  },
+);
+PdfPageCanvas.displayName = 'PdfPageCanvas';
 
 interface PdfPreviewProps {
   widthPx?: number;
@@ -58,9 +111,16 @@ interface PdfPreviewProps {
   onExportTypst?: () => void;
   isExportingProject?: boolean;
   onCompiledPagesChange?: (pageCount: number) => void;
+  /** Solicitação externa para rolar e destacar um bloco ou seção no PDF. */
+  jumpTarget?: PdfJumpTarget | null;
+  /** Quando ativo, o PDF acompanha automaticamente o bloco/seção em edição. */
+  autoSyncEnabled?: boolean;
+  onToggleAutoSync?: () => void;
+  /** Navega do PDF de volta para o bloco, seção da Sidebar ou configuração correspondente. */
+  onNavigateToEditor?: (target: SyncNavigationTarget) => void;
 }
 
-export const PdfPreview: React.FC<PdfPreviewProps> = ({
+export const PdfPreview = React.memo<PdfPreviewProps>(({
   widthPx = 500,
   isFullWidth = false,
   isCompact = false,
@@ -79,6 +139,10 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
   onExportTypst,
   isExportingProject = false,
   onCompiledPagesChange,
+  jumpTarget = null,
+  autoSyncEnabled = false,
+  onToggleAutoSync,
+  onNavigateToEditor,
 }) => {
   const onCompiledPagesChangeRef = useRef(onCompiledPagesChange);
   useEffect(() => {
@@ -111,16 +175,35 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
   const [codeTab, setCodeTab] = useState<'main' | 'abnt' | 'bibtex'>('main');
   const [isCompiling, setIsCompiling] = useState(true);
   const [isInitialized, setIsInitialized] = useState(false);
+  const isInitializedRef = useRef(false);
   const [compileTimeMs, setCompileTimeMs] = useState<number | null>(null);
   const [pages, setPages] = useState<PageDimension[]>([]);
+  const [syncAnchors, setSyncAnchors] = useState<SyncAnchor[]>([]);
+  const [activeHighlight, setActiveHighlight] = useState<{
+    pageIndex: number;
+    yRatio: number;
+    label: string;
+  } | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const lastHandledJumpNonceRef = useRef<number>(0);
   const [diagnostics, setDiagnostics] = useState<FriendlyDiagnostic[]>([]);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(100);
   const [nightPaper, setNightPaper] = useState<boolean>(false);
 
-  const artifactRef = useRef<Uint8Array | null>(null);
+  const [artifactId, setArtifactId] = useState<number | null>(null);
+  const [visiblePages, setVisiblePages] = useState<Set<number>>(() => new Set([0]));
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const pageContainerRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const renderedPageKeysRef = useRef<Map<number, string>>(new Map());
+  const activeWindowRef = useRef<Set<number>>(new Set([0]));
+  const vramBudget = useMemo(() => createCanvasVramLruBudget(), []);
   const latestCompileId = useRef(0);
+  const universeAssetsCacheRef = useRef<
+    Map<string, { extraFiles?: Record<string, string>; packageArchives?: Record<string, Uint8Array> }>
+  >(new Map());
+  const sentUniverseArchivesRef = useRef<Set<string>>(new Set());
 
   const capabilities = useMemo(() => getTemplateCapabilities(project), [project]);
   const templateFileName = useMemo(
@@ -128,24 +211,32 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
     [capabilities.effectiveType],
   );
 
+  // Debounce da geração de código apenas quando a aba "Código Typst" estiver ativa
+  const debouncedProjectForCode = useDebouncedValue(project, 250, `${project.id}:${showCode}`);
+
   // Computa typstFiles e bibtexCode somente quando a aba de código estiver ativa
   const typstFilesForCode = useMemo(() => {
     if (!showCode) return null;
-    return generateTypstFiles(project);
-  }, [showCode, project]);
+    return generateTypstFiles(debouncedProjectForCode);
+  }, [showCode, debouncedProjectForCode]);
 
   const bibtexCode = useMemo(() => {
     if (!showCode) return '';
-    if (project.references.length === 0) {
+    if (debouncedProjectForCode.references.length === 0) {
       return '// Nenhuma referência cadastrada ainda no projeto.';
     }
     const ordered = getOrderedReferences(
-      project.references,
-      project.templateConfig?.referenceOrdering ?? 'alphabetical',
-      project.blocks,
+      debouncedProjectForCode.references,
+      debouncedProjectForCode.templateConfig?.referenceOrdering ?? 'alphabetical',
+      debouncedProjectForCode.blocks,
     );
     return exportToBibtex(ordered);
-  }, [showCode, project.references, project.templateConfig?.referenceOrdering, project.blocks]);
+  }, [
+    showCode,
+    debouncedProjectForCode.references,
+    debouncedProjectForCode.templateConfig?.referenceOrdering,
+    debouncedProjectForCode.blocks,
+  ]);
 
   const getCurrentCode = () => {
     if (codeTab === 'bibtex') return bibtexCode;
@@ -160,9 +251,16 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Debounce da compilação quando o projeto muda
+  // Debounce da compilação quando o projeto muda (primeira compilação dispara rápido)
+  const latestProjectRef = useRef(project);
   useEffect(() => {
+    latestProjectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    const activeProject = latestProjectRef.current;
     const currentId = ++latestCompileId.current;
+    const debounceMs = isInitializedRef.current ? 300 : 50;
     const timer = setTimeout(async () => {
       setIsCompiling(true);
       setRuntimeError(null);
@@ -170,30 +268,43 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
       try {
         let extraFiles: Record<string, string> | undefined = undefined;
         let packageArchives: Record<string, Uint8Array> | undefined = undefined;
-        if (capabilities.effectiveType === 'presentation') {
-          await ensurePresentationSlidesPackageReady();
-        }
         if (capabilities.effectiveType === 'universe_custom') {
-          const pkgAssets = await resolveProjectUniverseAssets(
-            project.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4',
-          );
+          const pkgId =
+            activeProject.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
+          let pkgAssets = universeAssetsCacheRef.current.get(pkgId);
+          if (!pkgAssets) {
+            pkgAssets = await resolveProjectUniverseAssets(pkgId);
+            universeAssetsCacheRef.current.set(pkgId, pkgAssets);
+          }
           extraFiles = pkgAssets.extraFiles;
-          packageArchives = pkgAssets.packageArchives;
+          // O Worker já mantém archiveCache em memória após o primeiro envio do pacote
+          if (pkgAssets.packageArchives && !sentUniverseArchivesRef.current.has(pkgId)) {
+            packageArchives = pkgAssets.packageArchives;
+            sentUniverseArchivesRef.current.add(pkgId);
+          }
         }
 
-        const files = generateTypstFiles(project, extraFiles);
-        const binaryFiles = extractBinaryAssets(project);
+        // Garante que ponteiros `redija-asset:<hash>` do formato ativo sejam resolvidos antes da compilação
+        const compileTarget =
+          collectProjectAssetReferences(activeProject, { scope: 'active' }).length > 0
+            ? await hydrateProjectAssets(activeProject, { scope: 'active' })
+            : activeProject;
+        if (currentId !== latestCompileId.current) return;
+
+        const files = generateTypstFiles(compileTarget, extraFiles, { includeSyncAnchors: true });
+        const binaryAssetManifest = extractBinaryAssetManifest(compileTarget);
         const result = await compileToVector(
           files,
-          binaryFiles,
+          binaryAssetManifest,
           {
-            fontFamily: project.templateConfig?.fontFamily ?? 'serif',
-            customFontFamily: project.templateConfig?.customFontFamily,
+            fontFamily: compileTarget.templateConfig?.fontFamily ?? 'serif',
+            customFontFamily: compileTarget.templateConfig?.customFontFamily,
           },
           packageArchives,
+          { keepArtifactInWorker: true, extractSyncAnchors: true },
         );
 
-        if (currentId !== latestCompileId.current) return;
+        if (currentId !== latestCompileId.current || result.superseded) return;
 
         setDiagnostics(result.diagnostics);
         setCompileTimeMs(result.compileTimeMs);
@@ -204,12 +315,16 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
           return;
         }
 
-        if (result.artifact) {
-          artifactRef.current = result.artifact;
-          const pageInfos = result.pages || (await getVectorPagesInfo(result.artifact));
+        if (typeof result.artifactId === 'number') {
+          const pageInfos = result.pages || (await getVectorPagesInfo(result.artifactId));
           if (currentId !== latestCompileId.current) return;
+          setArtifactId(result.artifactId);
           setPages(pageInfos);
+          if (Array.isArray(result.syncAnchors)) {
+            setSyncAnchors(result.syncAnchors);
+          }
           onCompiledPagesChangeRef.current?.(pageInfos.length);
+          isInitializedRef.current = true;
           setIsInitialized(true);
         }
       } catch (err) {
@@ -220,24 +335,151 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
           setIsCompiling(false);
         }
       }
-    }, 300);
+    }, debounceMs);
 
     return () => clearTimeout(timer);
-  }, [project, capabilities.effectiveType]);
+  }, [
+    project.id,
+    project.templateType,
+    project.institutionalTemplateSlug,
+    project.metadata,
+    project.blocks,
+    project.references,
+    project.templateConfig,
+    project.formats,
+    capabilities.effectiveType,
+  ]);
 
-  // Renderiza os canvases sempre que o artefato ou a lista de páginas mudar
+  const basePageWidthPx = isFullWidth || isCompact
+    ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)
+    : Math.max(260, widthPx - 64);
+  const scaledWidthPx = Math.round((basePageWidthPx * zoom) / 100);
+  const debouncedScaledWidthPx = useDebouncedValue(scaledWidthPx, 150);
+  const devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const renderPixelPerPt = useMemo(
+    () => computeAdaptivePixelPerPt(pages[0], debouncedScaledWidthPx, devicePixelRatio),
+    [pages, debouncedScaledWidthPx, devicePixelRatio],
+  );
+
+  const { mountedIndices: activeWindowIndices, priorityOrder } = useMemo(
+    () => computeVisibleRenderWindow(pages.length, visiblePages, 3),
+    [pages.length, visiblePages],
+  );
+
   useEffect(() => {
-    const artifact = artifactRef.current;
-    if (!artifact || pages.length === 0 || showCode) return;
+    activeWindowRef.current = activeWindowIndices;
+  }, [activeWindowIndices]);
+
+  const handleUnmountCanvas = useCallback(
+    (pageIndex: number) => {
+      renderedPageKeysRef.current.delete(pageIndex);
+      vramBudget.remove(pageIndex);
+    },
+    [vramBudget],
+  );
+
+  // Cancela rasterização apenas ao desmontar o preview ou alternar para "Código Typst"
+  useEffect(() => {
+    if (showCode) {
+      cancelActiveRender();
+    }
+    return () => {
+      cancelActiveRender();
+    };
+  }, [showCode]);
+
+  // Observa quais páginas estão visíveis no container de scroll para priorizar rasterização e proteger LRU
+  useEffect(() => {
+    if (
+      showCode ||
+      !isInitialized ||
+      pages.length === 0 ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
+      return;
+    }
+    const root = scrollContainerRef.current;
+    if (!root) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setVisiblePages((prev) => {
+          let changed = false;
+          const next = new Set(prev);
+          for (const entry of entries) {
+            const rawIdx = (entry.target as HTMLElement).dataset.pageIndex;
+            const idx = rawIdx !== undefined ? Number.parseInt(rawIdx, 10) : Number.NaN;
+            if (!Number.isInteger(idx)) continue;
+            if (entry.isIntersecting) {
+              if (!next.has(idx)) {
+                next.add(idx);
+                changed = true;
+              }
+            } else if (next.has(idx)) {
+              next.delete(idx);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      {
+        root,
+        rootMargin: '800px 0px',
+        threshold: 0.01,
+      },
+    );
+
+    for (const el of pageContainerRefs.current.values()) {
+      observer.observe(el);
+    }
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [pages.length, showCode, isInitialized]);
+
+  // Renderiza sob demanda apenas páginas visíveis + overscan (stale-while-revalidate + despejo LRU sob demanda).
+  // Não chama cancelActiveRender() no cleanup de priorityOrder para não abortar a página visível durante o scroll.
+  useEffect(() => {
+    if (artifactId === null || pages.length === 0 || showCode) {
+      return;
+    }
+
+    const renderKey = `${artifactId}:${renderPixelPerPt}`;
+    const missingIndices = priorityOrder.filter(
+      (idx) => renderedPageKeysRef.current.get(idx) !== renderKey,
+    );
+    if (missingIndices.length === 0) return;
 
     let cancelled = false;
     renderVectorToCanvases(
-      artifact,
+      artifactId,
       (pageIndex) => {
         if (cancelled) return null;
         return canvasRefs.current.get(pageIndex) ?? null;
       },
-      2.5,
+      renderPixelPerPt,
+      '#ffffff',
+      missingIndices,
+      (pageIndex, drawnWidthPx, drawnHeightPx) => {
+        if (cancelled) return;
+        renderedPageKeysRef.current.set(pageIndex, renderKey);
+        const evicted = vramBudget.touch(
+          pageIndex,
+          drawnWidthPx,
+          drawnHeightPx,
+          activeWindowRef.current,
+        );
+        for (const evictedIdx of evicted) {
+          const evictedCanvas = canvasRefs.current.get(evictedIdx);
+          if (evictedCanvas) {
+            evictedCanvas.width = 0;
+            evictedCanvas.height = 0;
+          }
+          renderedPageKeysRef.current.delete(evictedIdx);
+        }
+      },
     ).catch((err) => {
       if (!cancelled) {
         setRuntimeError(err instanceof Error ? err.message : String(err));
@@ -247,12 +489,101 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pages, showCode, compileTimeMs]);
+  }, [artifactId, pages.length, showCode, renderPixelPerPt, priorityOrder, vramBudget]);
 
-  const basePageWidthPx = isFullWidth || isCompact
-    ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)
-    : Math.max(260, widthPx - 64);
-  const scaledWidthPx = Math.round((basePageWidthPx * zoom) / 100);
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flashHighlight = useCallback(
+    (pageIndex: number, yRatio: number, label: string, durationMs = 2200) => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      setActiveHighlight({
+        pageIndex,
+        yRatio: Math.max(0.03, Math.min(0.92, yRatio)),
+        label,
+      });
+      highlightTimerRef.current = window.setTimeout(() => {
+        setActiveHighlight(null);
+        highlightTimerRef.current = null;
+      }, durationMs);
+    },
+    [],
+  );
+
+  // Salto Texto / Sidebar -> PDF (com destaque visual suave na região correspondente)
+  useEffect(() => {
+    if (!jumpTarget || showCode || pages.length === 0 || syncAnchors.length === 0) return;
+    if (jumpTarget.nonce <= lastHandledJumpNonceRef.current) return;
+
+    const anchor = findAnchorForTarget(
+      syncAnchors,
+      jumpTarget.kind,
+      jumpTarget.id,
+      jumpTarget.fallbackSectionIds,
+    );
+    if (!anchor) return;
+
+    lastHandledJumpNonceRef.current = jumpTarget.nonce;
+    const pageIndex = Math.max(0, Math.min(pages.length - 1, anchor.page - 1));
+    const pageInfo = pages[pageIndex];
+    const yRatio =
+      pageInfo && pageInfo.height > 0 ? Math.max(0, Math.min(1, anchor.y / pageInfo.height)) : 0.15;
+
+    const scrollContainer = scrollContainerRef.current;
+    const pageWrapper = pageContainerRefs.current.get(pageIndex);
+    if (scrollContainer && pageWrapper) {
+      const containerRect = scrollContainer.getBoundingClientRect();
+      const pageRect = pageWrapper.getBoundingClientRect();
+      const pageTopInScroll = pageRect.top - containerRect.top + scrollContainer.scrollTop;
+      const targetOffsetInPage = pageRect.height * yRatio;
+      const desiredTop = Math.max(
+        0,
+        pageTopInScroll + targetOffsetInPage - scrollContainer.clientHeight * 0.35,
+      );
+      scrollContainer.scrollTo({
+        top: desiredTop,
+        behavior: scrollBehavior(),
+      });
+    } else if (pageWrapper) {
+      pageWrapper.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+    }
+
+    flashHighlight(pageIndex, yRatio, anchor.label);
+  }, [jumpTarget, showCode, pages, syncAnchors, flashHighlight]);
+
+  const handlePageDoubleClick = useCallback(
+    (pageIndex: number, page: PageDimension, event: React.MouseEvent<HTMLDivElement>) => {
+      if (!onNavigateToEditor || syncAnchors.length === 0) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const yRatio = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+      const yPt = yRatio * page.height;
+      const anchor = findAnchorAtPdfPoint(syncAnchors, pageIndex + 1, yPt);
+      if (!anchor) return;
+      const target = resolveSyncAnchorToNavigation(anchor);
+      if (!target) return;
+      flashHighlight(pageIndex, yRatio, anchor.label, 900);
+      onNavigateToEditor(target);
+    },
+    [onNavigateToEditor, syncAnchors, flashHighlight],
+  );
+
+  const handlePageChipClick = useCallback(
+    (anchor: SyncAnchor) => {
+      if (!onNavigateToEditor) return;
+      const target = resolveSyncAnchorToNavigation(anchor);
+      if (!target) return;
+      onNavigateToEditor(target);
+    },
+    [onNavigateToEditor],
+  );
 
   return (
     <aside
@@ -293,6 +624,27 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
         <div className="flex flex-wrap items-center justify-end gap-1 min-w-0">
           {!showCode && (
             <>
+              {onToggleAutoSync && !isCompact && (
+                <button
+                  type="button"
+                  onClick={onToggleAutoSync}
+                  aria-pressed={autoSyncEnabled}
+                  aria-label="Acompanhar edição automaticamente"
+                  className={`touch-target flex items-center justify-center p-1.5 rounded-md border transition-colors ${
+                    autoSyncEnabled
+                      ? 'bg-brand-50 text-brand-700 border-brand-300'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                  title={
+                    autoSyncEnabled
+                      ? 'Sincronização automática ativa (o PDF acompanha o bloco ou seção em edição)'
+                      : 'Ativar sincronização automática (acompanhar o bloco/seção em edição no PDF)'
+                  }
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setNightPaper(!nightPaper)}
@@ -488,10 +840,20 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
 
       {/* Painel de Diagnósticos / Erros */}
       {(diagnostics.length > 0 || runtimeError) && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs text-red-800 space-y-1 shrink-0">
-          <div className="flex items-center gap-1.5 font-semibold text-red-900">
-            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-            <span>Atenção na compilação do documento</span>
+        <div
+          role="alert"
+          className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs text-red-800 space-y-1 shrink-0"
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold text-red-900">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <span>Atenção na compilação do documento</span>
+            </span>
+            {pages.length > 0 && (
+              <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                Prévia desatualizada
+              </span>
+            )}
           </div>
           {runtimeError && <p className="text-xs text-red-700">{runtimeError}</p>}
           {diagnostics.map((d, idx) => (
@@ -503,7 +865,10 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
       )}
 
       {/* Conteúdo: Código ou Páginas A4 Reais Renderizadas pelo Typst */}
-      <div className="flex-1 overflow-y-auto p-6 pb-16 flex flex-col items-center gap-6">
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 overflow-y-auto p-6 pb-16 flex flex-col items-center gap-6"
+      >
         {showCode ? (
           <div className="w-full flex flex-col gap-3 max-w-4xl">
             {/* Banner Informativo sobre Liberdade e Portabilidade */}
@@ -607,34 +972,75 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
           pages.map((page, index) => {
             const aspectRatio = page.height / page.width;
             const pageHeightPx = Math.round(scaledWidthPx * aspectRatio);
+            const primaryAnchor = getPrimaryAnchorForPage(syncAnchors, index + 1);
+            const isHighlighted = activeHighlight?.pageIndex === index;
 
             return (
-              <div key={index} className="flex flex-col items-center gap-1.5">
+              <div
+                key={index}
+                data-page-index={index}
+                ref={(el) => {
+                  if (el) {
+                    pageContainerRefs.current.set(index, el);
+                  } else {
+                    pageContainerRefs.current.delete(index);
+                  }
+                }}
+                className="flex flex-col items-center gap-1.5"
+              >
                 <div
-                  className={`bg-white rounded-sm shadow-md border border-slate-200 overflow-hidden transition-all ${
+                  onDoubleClick={(e) => handlePageDoubleClick(index, page, e)}
+                  title={
+                    onNavigateToEditor && syncAnchors.length > 0
+                      ? 'Clique duas vezes em qualquer trecho para editar no texto ou estrutura'
+                      : undefined
+                  }
+                  className={`relative bg-white rounded-sm shadow-md border border-slate-200 overflow-hidden transition-colors ${
                     nightPaper ? 'pdf-paper-night' : ''
-                  }`}
+                  } ${onNavigateToEditor && syncAnchors.length > 0 ? 'cursor-pointer' : ''}`}
                   style={{
                     width: `${scaledWidthPx}px`,
                     height: `${pageHeightPx}px`,
                   }}
                 >
-                  <canvas
-                    ref={(el) => {
-                      if (el) {
-                        canvasRefs.current.set(index, el);
-                      } else {
-                        canvasRefs.current.delete(index);
-                      }
-                    }}
-                    className="w-full h-full block"
+                  <PdfPageCanvas
+                    pageIndex={index}
+                    canvasRefs={canvasRefs}
+                    onUnmountCanvas={handleUnmountCanvas}
                   />
+                  {isHighlighted && activeHighlight && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 z-10 border-y border-brand-500/70 bg-brand-500/15 transition-opacity duration-300 animate-pulse"
+                      style={{
+                        top: `calc(${(activeHighlight.yRatio * 100).toFixed(2)}% - 14px)`,
+                        height: '32px',
+                      }}
+                    >
+                      <span className="absolute left-0 top-0 bottom-0 w-1 bg-brand-600" />
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-1 text-xs text-slate-600">
-                  <FileText className="w-3 h-3" aria-hidden="true" />
-                  <span>
-                    Página {index + 1} de {pages.length}
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1">
+                    <FileText className="w-3 h-3" aria-hidden="true" />
+                    <span>
+                      Página {index + 1} de {pages.length}
+                    </span>
                   </span>
+                  {onNavigateToEditor && primaryAnchor && (
+                    <button
+                      type="button"
+                      onClick={() => handlePageChipClick(primaryAnchor)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-200 bg-white hover:bg-brand-50 hover:border-brand-300 text-slate-600 hover:text-brand-800 transition-colors shadow-2xs"
+                      title={`Ir para "${primaryAnchor.label}" na edição (ou clique duas vezes na página)`}
+                    >
+                      <ArrowUpLeft className="w-3 h-3 text-brand-700 shrink-0" />
+                      <span className="max-w-[180px] truncate">
+                        {formatPageSyncChipLabel(primaryAnchor)}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -643,4 +1049,5 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({
       </div>
     </aside>
   );
-};
+});
+PdfPreview.displayName = 'PdfPreview';

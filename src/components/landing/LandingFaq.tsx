@@ -32,7 +32,7 @@ export const LandingFaq: React.FC<LandingFaqProps> = ({ isDark }) => {
     {
       question: 'Posso usar o Redija sem conexão com a internet (offline)?',
       answer:
-        'Sim! A arquitetura do Redija é Local-First. Todo o motor de compilação Typst e o banco de dados funcionam 100% no cliente. Você pode escrever no avião ou sem sinal de rede; assim que sua conexão voltar, o app sincroniza as alterações com seu Google Drive.',
+        'Sim! A arquitetura do Redija é Local-First. O motor de compilação Typst, o banco de dados local e até o Assistente de Ajuda inteligente (busca local sobre normas e recursos) funcionam 100% no cliente. Você pode escrever no avião ou sem sinal de rede; assim que sua conexão voltar, o app sincroniza as alterações com seu Google Drive.',
     },
     {
       question: 'O Redija atende apenas à ABNT ou suporta outros padrões como SBC, IEEE e APA?',

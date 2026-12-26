@@ -62,7 +62,12 @@ import {
   deleteProject,
   setActiveProjectId,
   serializeBackup,
+  resolveProjectAssetDataUrls,
 } from '@/core/storage/db';
+import {
+  collectProjectAssetReferences,
+  rehydrateProjectBinaryAssets,
+} from '@/core/collaboration/yjsDocument';
 import { resolveRestoredProjectName } from '@/core/storage/driveTrash';
 import { pushTrashStateToDrive, purgeProjectFromDrive } from '@/core/storage/driveTrashSync';
 import { revokeProjectReadingLink } from '@/core/storage/publicReadingLink';
@@ -165,7 +170,9 @@ export function generateUniqueCopyName(
 }
 
 export type BlocksChangeClassification =
-  { kind: 'none' } | { kind: 'structural' } | { kind: 'content'; modifiedBlock: Block | null };
+  | { kind: 'none' }
+  | { kind: 'structural' }
+  | { kind: 'content'; modifiedBlock: Block | null };
 
 export function classifyBlocksChange(
   prevBlocks: Block[],
@@ -184,16 +191,17 @@ export function classifyBlocksChange(
     for (let i = 0; i < nextBlocks.length; i++) {
       const pb = prevBlocks[i];
       const nb = nextBlocks[i];
+      if (pb === nb) {
+        continue;
+      }
       if (pb.id !== nb.id) {
         hasOrderChanged = true;
         isIdentical = false;
         break;
       }
-      if (
-        pb.type !== nb.type ||
-        pb.content !== nb.content ||
-        JSON.stringify(pb.meta) !== JSON.stringify(nb.meta)
-      ) {
+      const metaChanged =
+        pb.meta !== nb.meta && JSON.stringify(pb.meta) !== JSON.stringify(nb.meta);
+      if (pb.type !== nb.type || pb.content !== nb.content || metaChanged) {
         isIdentical = false;
         modifiedBlock = nb;
       }
@@ -254,7 +262,7 @@ export function useProjectWorkspace({
   /** Importação em andamento (exibida pelo ImportProgressModal); `null` quando não há nenhuma. */
   const [importState, setImportState] = useState<ImportState | null>(null);
   const importControllerRef = useRef<AbortController | null>(null);
-  const retryImportRef = useRef<(file: File) => void>(() => { });
+  const retryImportRef = useRef<(file: File) => void>(() => {});
 
   const resetWorkspaceState = useCallback(() => {
     skipNextAutoSaveRef.current = true;
@@ -320,27 +328,53 @@ export function useProjectWorkspace({
           writingGoals: updatedGoals,
           ownerEmail: project.ownerEmail || activeOwner,
         };
-        const saved = await saveProject(toSave);
-        const all = await listProjects(activeOwner);
-        setProjects(all);
+        const saved = await saveProject(toSave, true, { skipEmergencySnapshot: true });
+        setProjects((prevList) => {
+          const idx = prevList.findIndex((item) => item.id === saved.id);
+          if (idx === -1) return [saved, ...prevList];
+          if (idx === 0) {
+            const next = prevList.slice();
+            next[0] = saved;
+            return next;
+          }
+          return [saved, ...prevList.filter((item) => item.id !== saved.id)];
+        });
         setSaveStatus('saved');
-        // Mantém updatedAt e histórico diário sincronizados sem disparar novo ciclo de auto-save
-        const goalsChanged =
-          JSON.stringify(saved.writingGoals) !== JSON.stringify(project.writingGoals);
-        if (saved.updatedAt !== project.updatedAt || goalsChanged) {
+
+        // Só atualiza o estado raiz se houve mudança semântica em writingGoals ou ownerEmail;
+        // evita disparar re-render global e 2ª compilação Typst apenas por mudança de `updatedAt`.
+        const prevHistory = project.writingGoals?.dailyHistory ?? [];
+        const nextHistory = saved.writingGoals?.dailyHistory ?? [];
+        const prevLast = prevHistory[prevHistory.length - 1];
+        const nextLast = nextHistory[nextHistory.length - 1];
+        const goalsSemanticallyChanged =
+          prevHistory.length !== nextHistory.length ||
+          prevLast?.date !== nextLast?.date ||
+          prevLast?.totalWords !== nextLast?.totalWords ||
+          prevLast?.netWords !== nextLast?.netWords ||
+          project.writingGoals?.baselineWords !== saved.writingGoals?.baselineWords ||
+          project.writingGoals?.dailyTargetLock?.target !==
+            saved.writingGoals?.dailyTargetLock?.target ||
+          project.writingGoals?.dailyTargetLock?.date !== saved.writingGoals?.dailyTargetLock?.date;
+        const ownerChanged = saved.ownerEmail !== project.ownerEmail;
+
+        if (goalsSemanticallyChanged || ownerChanged) {
           skipNextAutoSaveRef.current = true;
-          setProject((prev) => ({
-            ...prev,
-            updatedAt: saved.updatedAt,
-            ownerEmail: saved.ownerEmail,
-            ...(saved.writingGoals ? { writingGoals: saved.writingGoals } : {}),
-          }));
+          setProject((prev) => {
+            if (prev.id !== saved.id) return prev;
+            return {
+              ...prev,
+              updatedAt: saved.updatedAt,
+              ownerEmail: saved.ownerEmail,
+              ...(saved.writingGoals ? { writingGoals: saved.writingGoals } : {}),
+            };
+          });
         }
       } catch (err) {
         console.error('Erro ao salvar no IndexedDB:', err);
         setSaveStatus('saved');
       }
-    }, 350);
+    }, 900);
 
     return () => clearTimeout(timer);
   }, [project, isStorageReady, projects.length, activeOwner, setProject]);
@@ -567,14 +601,44 @@ export function useProjectWorkspace({
     [setProject, recordHistorySnapshot],
   );
 
+  const hydrationRequestIdRef = useRef(0);
+
+  /**
+   * Hidrata em segundo plano apenas os ponteiros `redija-asset:<hash>` do formato ativo,
+   * preservando eventuais edições feitas pelo usuário enquanto o IndexedDB responde.
+   */
+  const hydrateFormatAssetsInBackground = useCallback(
+    (targetProject: DocumentProject, format: ProjectFormat) => {
+      const refs = collectProjectAssetReferences(targetProject, { scope: 'active', format });
+      if (refs.length === 0) return;
+
+      const projectId = targetProject.id;
+      const requestId = ++hydrationRequestIdRef.current;
+      void resolveProjectAssetDataUrls(refs).then((resolvedAssets) => {
+        if (hydrationRequestIdRef.current !== requestId) return;
+        if (Object.keys(resolvedAssets).length === 0) return;
+        setProject((prev) => {
+          if (prev.id !== projectId) return prev;
+          const hydrated = rehydrateProjectBinaryAssets(prev, resolvedAssets);
+          if (hydrated === prev) return prev;
+          skipNextAutoSaveRef.current = true;
+          return hydrated;
+        });
+      });
+    },
+    [setProject],
+  );
+
   const handleSelectProject = useCallback(
     (selected: DocumentProject) => {
       skipNextAutoSaveRef.current = true;
       clearHistory();
-      setProject(selected);
       setActiveProjectId(selected.id, activeOwner);
+      // Abertura instantânea: libera o editor imediatamente sem bloquear na hidratação de imagens
+      setProject(selected);
+      hydrateFormatAssetsInBackground(selected, getActiveFormat(selected));
     },
-    [clearHistory, setProject, activeOwner],
+    [clearHistory, setProject, activeOwner, hydrateFormatAssetsInBackground],
   );
 
   const handleCreateProject = useCallback(
@@ -730,6 +794,8 @@ export function useProjectWorkspace({
 
   const handleSwitchFormat = useCallback(
     (format: ProjectFormat) => {
+      if (!supportsUnifiedFormats(project)) return;
+      if (getActiveFormat(project) === format) return;
       setProject((prev) => {
         if (!supportsUnifiedFormats(prev)) return prev;
         if (getActiveFormat(prev) === format) return prev;
@@ -738,8 +804,9 @@ export function useProjectWorkspace({
           activeFormat: format,
         };
       });
+      hydrateFormatAssetsInBackground(project, format);
     },
-    [setProject],
+    [project, setProject, hydrateFormatAssetsInBackground],
   );
 
   const handleEnsureFormatVariant = useCallback(
@@ -785,9 +852,10 @@ export function useProjectWorkspace({
       skipNextAutoSaveRef.current = true;
       setProject(updated);
       setActiveProjectId(updated.id, activeOwner);
+      hydrateFormatAssetsInBackground(updated, format);
       return updated;
     },
-    [project, activeOwner, recordHistorySnapshot, setProject],
+    [project, activeOwner, recordHistorySnapshot, setProject, hydrateFormatAssetsInBackground],
   );
 
   const handleGenerateDefenseSlides = useCallback(
@@ -815,9 +883,10 @@ export function useProjectWorkspace({
     setTrashedProjects(trashed);
     if (trashed.some((p) => p.id === project.id)) {
       if (all.length > 0) {
+        const nextActive = (await getProject(all[0].id)) ?? all[0];
         skipNextAutoSaveRef.current = true;
-        setProject(all[0]);
-        setActiveProjectId(all[0].id, activeOwner);
+        setProject(nextActive);
+        setActiveProjectId(nextActive.id, activeOwner);
       } else {
         onEmptyWorkspace();
       }
@@ -874,9 +943,10 @@ export function useProjectWorkspace({
       setTrashedProjects(trashed);
       if (all.length > 0) {
         if (id === project.id) {
+          const nextActive = (await getProject(all[0].id)) ?? all[0];
           skipNextAutoSaveRef.current = true;
-          setProject(all[0]);
-          setActiveProjectId(all[0].id, activeOwner);
+          setProject(nextActive);
+          setActiveProjectId(nextActive.id, activeOwner);
         }
       } else {
         onEmptyWorkspace();
@@ -959,10 +1029,14 @@ export function useProjectWorkspace({
     [activeOwner, isDriveLinked, getDriveAccessToken],
   );
 
-  const handleExportBackup = useCallback((targetProject: DocumentProject) => {
-    const json = serializeBackup(targetProject);
+  const handleExportBackup = useCallback(async (targetProject: DocumentProject) => {
+    const hydrated =
+      collectProjectAssetReferences(targetProject).length > 0
+        ? ((await getProject(targetProject.id)) ?? targetProject)
+        : targetProject;
+    const json = serializeBackup(hydrated);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    triggerBlobDownload(blob, `${targetProject.name.toLowerCase().replace(/\s+/g, '_')}.redija`);
+    triggerBlobDownload(blob, `${hydrated.name.toLowerCase().replace(/\s+/g, '_')}.redija`);
   }, []);
 
   const handleImportBackup = useCallback(

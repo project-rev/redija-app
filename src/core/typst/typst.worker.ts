@@ -35,6 +35,12 @@ import {
   splitCompileFiles,
   WorkerPackageRegistry,
 } from './packageRegistry';
+import {
+  createSerializedCompileQueue,
+  createSerializedTaskQueue,
+  storeWorkerBinaryAssets,
+} from './workerQueueHelpers';
+import { normalizeSyncAnchors, type SyncAnchor } from './syncAnchors';
 
 export interface PageDimension {
   pageOffset: number;
@@ -47,6 +53,10 @@ export interface WorkerCompileRequest {
   type: 'compile-vector' | 'compile-pdf';
   files: Record<string, string>;
   binaryFiles?: Record<string, Uint8Array>;
+  binaryAssetManifest?: Record<string, string>;
+  newBinaryAssets?: Record<string, Uint8Array>;
+  keepArtifactInWorker?: boolean;
+  extractSyncAnchors?: boolean;
   requestedFont?: RequestedFontDescriptor;
   packageArchives?: Record<string, Uint8Array>;
 }
@@ -54,29 +64,41 @@ export interface WorkerCompileRequest {
 export interface WorkerRenderPagesRequest {
   id: number;
   type: 'render-pages';
-  artifact: Uint8Array;
+  artifact?: Uint8Array;
+  artifactId?: number;
   pixelPerPt?: number;
   backgroundColor?: string;
+  /** Índices específicos a rasterizar (em ordem de prioridade). Omitido = todas as páginas. */
+  pageIndices?: number[];
+}
+
+export interface WorkerCancelRenderRequest {
+  type: 'cancel-render';
 }
 
 export interface WorkerGetPagesInfoRequest {
   id: number;
   type: 'get-pages-info';
-  artifact: Uint8Array;
+  artifact?: Uint8Array;
+  artifactId?: number;
 }
 
 export type WorkerRequest =
   | WorkerCompileRequest
   | WorkerRenderPagesRequest
+  | WorkerCancelRenderRequest
   | WorkerGetPagesInfoRequest;
 
 export interface WorkerCompileResponse {
   id: number;
   type: 'compile-vector' | 'compile-pdf';
   artifact?: Uint8Array;
+  artifactId?: number;
   pages?: PageDimension[];
+  syncAnchors?: SyncAnchor[];
   diagnostics: TypstDiagnostic[];
   compileTimeMs: number;
+  superseded?: boolean;
   error?: string;
 }
 
@@ -114,6 +136,29 @@ let activeFontCacheKey = 'bundled';
 let fontUpdateQueue: Promise<void> = Promise.resolve();
 const workerAccessModel = createTypstMemoryAccessModel();
 const workerPackageRegistry = new WorkerPackageRegistry(workerAccessModel);
+const binaryAssetCache = new Map<string, Uint8Array>();
+const compileQueue = createSerializedCompileQueue();
+const renderQueue = createSerializedTaskQueue();
+const MAX_RETAINED_VECTOR_ARTIFACTS = 4;
+const compiledVectorArtifacts = new Map<number, Uint8Array>();
+
+function storeCompiledVectorArtifact(artifactId: number, bytes: Uint8Array): void {
+  if (compiledVectorArtifacts.has(artifactId)) {
+    compiledVectorArtifacts.delete(artifactId);
+  } else if (compiledVectorArtifacts.size >= MAX_RETAINED_VECTOR_ARTIFACTS) {
+    const oldest = compiledVectorArtifacts.keys().next().value;
+    if (oldest !== undefined) compiledVectorArtifacts.delete(oldest);
+  }
+  compiledVectorArtifacts.set(artifactId, bytes);
+}
+
+function resolveVectorArtifact(artifact?: Uint8Array, artifactId?: number): Uint8Array | null {
+  if (artifact) return artifact;
+  if (typeof artifactId === 'number') {
+    return compiledVectorArtifacts.get(artifactId) ?? null;
+  }
+  return null;
+}
 
 function resolveFontUrls(): string[] {
   const origin = self.location?.origin || '';
@@ -297,194 +342,347 @@ async function getRenderer(): Promise<TypstRenderer> {
   return rendererPromise;
 }
 
-self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const data = event.data;
-  const start = performance.now();
 
   if (data.type === 'compile-vector' || data.type === 'compile-pdf') {
-    const { id, type, files, binaryFiles, requestedFont, packageArchives } = data;
-    try {
-      const compiler = await getCompiler();
-      await ensureCompilerFonts(compiler, requestedFont);
-      const { sourceFiles, packageFiles } = splitCompileFiles(files);
-      workerPackageRegistry.setRequestPackages(packageArchives, packageFiles);
-      compiler.resetShadow();
+    const {
+      id,
+      type,
+      files,
+      binaryFiles,
+      binaryAssetManifest,
+      newBinaryAssets,
+      keepArtifactInWorker,
+      extractSyncAnchors,
+      requestedFont,
+      packageArchives,
+    } = data;
 
-      for (const [name, content] of Object.entries(sourceFiles)) {
-        const virtualPath = name.startsWith('/') ? name : `/${name}`;
-        compiler.addSource(virtualPath, content);
-      }
+    // Registra novos binários imediatamente ao receber a mensagem (mesmo se o job for superseded)
+    storeWorkerBinaryAssets(binaryAssetCache, newBinaryAssets);
 
-      if (binaryFiles) {
-        for (const [path, bytes] of Object.entries(binaryFiles)) {
-          const virtualPath = path.startsWith('/') ? path : `/${path}`;
-          compiler.mapShadow(virtualPath, bytes);
-        }
-      }
-
-      const format =
-        type === 'compile-pdf' ? CompileFormatEnum.pdf : CompileFormatEnum.vector;
-
-      const compileResult = await compiler.compile({
-        mainFilePath: '/main.typ',
-        format,
-        diagnostics: 'full',
-      });
-
-      const compileTimeMs = Math.round(performance.now() - start);
-      await evictCompilerCache(compiler);
-      const artifact = compileResult.result;
-      const diagnostics = (compileResult.diagnostics ?? []) as TypstDiagnostic[];
-
-      let pages: PageDimension[] | undefined = undefined;
-
-      // Se for compilação vetorial com sucesso, já extrai os metadados de página no próprio worker
-      if (type === 'compile-vector' && artifact) {
-        try {
-          const renderer = await getRenderer();
-          pages = await renderer.runWithSession(
-            {
-              format: 'vector',
-              artifactContent: artifact,
-            },
-            async (session: RenderSession) => session.retrievePagesInfo(),
-          );
-        } catch (pageErr) {
-          console.warn('Erro ao obter metadados de páginas no compilador:', pageErr);
-        }
-      }
-
-      const response: WorkerCompileResponse = {
-        id,
-        type,
-        artifact,
-        pages,
-        diagnostics,
-        compileTimeMs,
-      };
-
-      if (artifact) {
-        self.postMessage(response, [artifact.buffer]);
-      } else {
+    void compileQueue.enqueue({
+      id,
+      kind: type,
+      onSuperseded: () => {
+        const response: WorkerCompileResponse = {
+          id,
+          type,
+          diagnostics: [],
+          compileTimeMs: 0,
+          superseded: true,
+        };
         self.postMessage(response);
-      }
-    } catch (err) {
-      const compileTimeMs = Math.round(performance.now() - start);
-      const response: WorkerCompileResponse = {
-        id,
-        type,
-        diagnostics: [],
-        compileTimeMs,
-        error: err instanceof Error ? err.message : String(err),
-      };
-      self.postMessage(response);
-    }
-    return;
-  }
+      },
+      run: async () => {
+        const start = performance.now();
+        try {
+          const compiler = await getCompiler();
+          await ensureCompilerFonts(compiler, requestedFont);
 
-  if (data.type === 'get-pages-info') {
-    const { id, artifact } = data;
-    try {
-      const renderer = await getRenderer();
-      const pages = await renderer.runWithSession(
-        {
-          format: 'vector',
-          artifactContent: artifact,
-        },
-        async (session: RenderSession) => session.retrievePagesInfo(),
-      );
-      const res: WorkerGetPagesInfoResponse = { id, type: 'get-pages-info', pages };
-      self.postMessage(res);
-    } catch (err) {
-      const res: WorkerGetPagesInfoResponse = {
-        id,
-        type: 'get-pages-info',
-        error: err instanceof Error ? err.message : String(err),
-      };
-      self.postMessage(res);
-    }
-    return;
-  }
+          if (type === 'compile-vector' && id < compileQueue.getLatestVectorId()) {
+            const response: WorkerCompileResponse = {
+              id,
+              type,
+              diagnostics: [],
+              compileTimeMs: 0,
+              superseded: true,
+            };
+            self.postMessage(response);
+            return;
+          }
 
-  if (data.type === 'render-pages') {
-    const { id, artifact, pixelPerPt = 2.5, backgroundColor = '#ffffff' } = data;
-    latestRenderRequestId = id;
+          const { sourceFiles, packageFiles } = splitCompileFiles(files);
+          workerPackageRegistry.setRequestPackages(packageArchives, packageFiles);
+          compiler.resetShadow();
 
-    try {
-      const renderer = await getRenderer();
-      await renderer.runWithSession(
-        {
-          format: 'vector',
-          artifactContent: artifact,
-        },
-        async (session: RenderSession) => {
-          const pagesInfo = session.retrievePagesInfo();
+          for (const [name, content] of Object.entries(sourceFiles)) {
+            const virtualPath = name.startsWith('/') ? name : `/${name}`;
+            compiler.addSource(virtualPath, content);
+          }
 
-          for (let i = 0; i < pagesInfo.length; i++) {
-            // Se uma solicitação de renderização mais recente chegou, interrompe o trabalho obsoleto
-            if (latestRenderRequestId > id) {
-              return;
-            }
-
-            const info = pagesInfo[i];
-            const widthPx = Math.ceil(info.width * pixelPerPt);
-            const heightPx = Math.ceil(info.height * pixelPerPt);
-
-            if (typeof OffscreenCanvas !== 'undefined') {
-              const offscreen = new OffscreenCanvas(widthPx, heightPx);
-              const ctx = offscreen.getContext('2d');
-              if (ctx) {
-                await renderer.renderCanvas({
-                  renderSession: session,
-                  canvas: ctx as unknown as CanvasRenderingContext2D,
-                  pageOffset: info.pageOffset,
-                  pixelPerPt,
-                  backgroundColor,
-                  dataSelection: {
-                    body: true,
-                  },
-                });
-
-                if (latestRenderRequestId > id) {
-                  return;
-                }
-
-                const imageBitmap = offscreen.transferToImageBitmap();
-                const msg: WorkerPageRenderedMessage = {
-                  id,
-                  type: 'page-rendered',
-                  pageIndex: i,
-                  totalPages: pagesInfo.length,
-                  info,
-                  imageBitmap,
-                  widthPx,
-                  heightPx,
-                };
-                self.postMessage(msg, [imageBitmap]);
+          if (binaryAssetManifest) {
+            for (const [path, hash] of Object.entries(binaryAssetManifest)) {
+              const bytes = binaryAssetCache.get(hash);
+              if (bytes) {
+                // Atualiza recência no cache LRU
+                binaryAssetCache.delete(hash);
+                binaryAssetCache.set(hash, bytes);
+                const virtualPath = path.startsWith('/') ? path : `/${path}`;
+                compiler.mapShadow(virtualPath, bytes);
               }
             }
           }
 
+          if (binaryFiles) {
+            for (const [path, bytes] of Object.entries(binaryFiles)) {
+              const virtualPath = path.startsWith('/') ? path : `/${path}`;
+              compiler.mapShadow(virtualPath, bytes);
+            }
+          }
+
+          const format =
+            type === 'compile-pdf' ? CompileFormatEnum.pdf : CompileFormatEnum.vector;
+
+          let artifact: Uint8Array | undefined;
+          let diagnostics: TypstDiagnostic[];
+          let syncAnchors: SyncAnchor[] | undefined = undefined;
+
+          if (type === 'compile-vector' && extractSyncAnchors) {
+            // Usa `runWithWorld` para compilar o vetor e consultar `<redija-sync>` no mesmo
+            // snapshot já compilado (evita também o bug de duplo `JSON.parse` em `compiler.query`
+            // no `@myriaddreamin/typst.ts@0.8.0-rc4`).
+            const worldResult = await compiler.runWithWorld(
+              { mainFilePath: '/main.typ' },
+              async (world) => {
+                const res = await world.vector({ diagnostics: 'full' });
+                let anchors: SyncAnchor[] | undefined;
+                if (res.result) {
+                  try {
+                    const rawAnchors = await world.query({
+                      selector: '<redija-sync>',
+                      field: 'value',
+                    });
+                    anchors = normalizeSyncAnchors(rawAnchors);
+                  } catch (syncErr) {
+                    console.warn('[TypstSync] Falha ao consultar âncoras de sincronização:', syncErr);
+                  }
+                }
+                return {
+                  result: res.result,
+                  diagnostics: (res.diagnostics ?? []) as TypstDiagnostic[],
+                  syncAnchors: anchors,
+                };
+              },
+            );
+            artifact = worldResult.result;
+            diagnostics = worldResult.diagnostics;
+            syncAnchors = worldResult.syncAnchors;
+          } else {
+            const compileResult = await compiler.compile({
+              mainFilePath: '/main.typ',
+              format,
+              diagnostics: 'full',
+            });
+            artifact = compileResult.result;
+            diagnostics = (compileResult.diagnostics ?? []) as TypstDiagnostic[];
+          }
+
+          const compileTimeMs = Math.round(performance.now() - start);
+          await evictCompilerCache(compiler);
+
+          let pages: PageDimension[] | undefined = undefined;
+
+          // Se for compilação vetorial com sucesso, já extrai os metadados de página no próprio worker
+          if (type === 'compile-vector' && artifact) {
+            if (keepArtifactInWorker) {
+              storeCompiledVectorArtifact(id, artifact);
+            }
+            try {
+              pages = await renderQueue.enqueue(async () => {
+                const renderer = await getRenderer();
+                return renderer.runWithSession(
+                  {
+                    format: 'vector',
+                    artifactContent: artifact,
+                  },
+                  async (session: RenderSession) => session.retrievePagesInfo(),
+                );
+              });
+            } catch (pageErr) {
+              console.warn('Erro ao obter metadados de páginas no compilador:', pageErr);
+            }
+          }
+
+          if (type === 'compile-vector' && artifact && keepArtifactInWorker) {
+            const response: WorkerCompileResponse = {
+              id,
+              type,
+              artifactId: id,
+              pages,
+              syncAnchors,
+              diagnostics,
+              compileTimeMs,
+            };
+            self.postMessage(response);
+            return;
+          }
+
+          const response: WorkerCompileResponse = {
+            id,
+            type,
+            artifact,
+            pages,
+            syncAnchors,
+            diagnostics,
+            compileTimeMs,
+          };
+
+          if (artifact) {
+            self.postMessage(response, [artifact.buffer]);
+          } else {
+            self.postMessage(response);
+          }
+        } catch (err) {
+          const compileTimeMs = Math.round(performance.now() - start);
+          const response: WorkerCompileResponse = {
+            id,
+            type,
+            diagnostics: [],
+            compileTimeMs,
+            error: err instanceof Error ? err.message : String(err),
+          };
+          self.postMessage(response);
+        }
+      },
+    });
+    return;
+  }
+
+  if (data.type === 'get-pages-info') {
+    const { id, artifact, artifactId } = data;
+    void renderQueue.enqueue(async () => {
+      try {
+        const resolved = resolveVectorArtifact(artifact, artifactId);
+        if (!resolved) {
+          throw new Error('Artefato vetorial não disponível no worker.');
+        }
+        const renderer = await getRenderer();
+        const pages = await renderer.runWithSession(
+          {
+            format: 'vector',
+            artifactContent: resolved,
+          },
+          async (session: RenderSession) => session.retrievePagesInfo(),
+        );
+        const res: WorkerGetPagesInfoResponse = { id, type: 'get-pages-info', pages };
+        self.postMessage(res);
+      } catch (err) {
+        const res: WorkerGetPagesInfoResponse = {
+          id,
+          type: 'get-pages-info',
+          error: err instanceof Error ? err.message : String(err),
+        };
+        self.postMessage(res);
+      }
+    });
+    return;
+  }
+
+  if (data.type === 'cancel-render') {
+    latestRenderRequestId = 0;
+    return;
+  }
+
+  if (data.type === 'render-pages') {
+    const {
+      id,
+      artifact,
+      artifactId,
+      pixelPerPt = 2.5,
+      backgroundColor = '#ffffff',
+      pageIndices,
+    } = data;
+    latestRenderRequestId = id;
+
+    void renderQueue.enqueue(async () => {
+      // Descarta imediatamente se já chegou um pedido mais recente ou cancelamento enquanto aguardava na fila
+      if (latestRenderRequestId !== id) {
+        return;
+      }
+      try {
+        const resolved = resolveVectorArtifact(artifact, artifactId);
+        if (!resolved) {
           if (latestRenderRequestId === id) {
             const doneMsg: WorkerRenderPagesDoneMessage = {
               id,
               type: 'render-pages-done',
-              pagesInfo,
+              pagesInfo: [],
             };
             self.postMessage(doneMsg);
           }
-        },
-      );
-    } catch (err) {
-      if (latestRenderRequestId === id) {
-        const doneMsg: WorkerRenderPagesDoneMessage = {
-          id,
-          type: 'render-pages-done',
-          pagesInfo: [],
-          error: err instanceof Error ? err.message : String(err),
-        };
-        self.postMessage(doneMsg);
+          return;
+        }
+        const renderer = await getRenderer();
+        await renderer.runWithSession(
+          {
+            format: 'vector',
+            artifactContent: resolved,
+          },
+          async (session: RenderSession) => {
+            const pagesInfo = session.retrievePagesInfo();
+            const indicesToRender =
+              Array.isArray(pageIndices) && pageIndices.length > 0
+                ? pageIndices.filter((idx) => idx >= 0 && idx < pagesInfo.length)
+                : Array.from({ length: pagesInfo.length }, (_, idx) => idx);
+
+            for (const i of indicesToRender) {
+              // Se uma solicitação de renderização mais recente chegou ou foi cancelada, interrompe
+              if (latestRenderRequestId !== id) {
+                return;
+              }
+
+              const info = pagesInfo[i];
+              const widthPx = Math.ceil(info.width * pixelPerPt);
+              const heightPx = Math.ceil(info.height * pixelPerPt);
+
+              if (typeof OffscreenCanvas !== 'undefined') {
+                const offscreen = new OffscreenCanvas(widthPx, heightPx);
+                const ctx = offscreen.getContext('2d');
+                if (ctx) {
+                  await renderer.renderCanvas({
+                    renderSession: session,
+                    canvas: ctx as unknown as CanvasRenderingContext2D,
+                    pageOffset: info.pageOffset,
+                    pixelPerPt,
+                    backgroundColor,
+                    dataSelection: {
+                      body: true,
+                    },
+                  });
+
+                  if (latestRenderRequestId !== id) {
+                    return;
+                  }
+
+                  const imageBitmap = offscreen.transferToImageBitmap();
+                  const msg: WorkerPageRenderedMessage = {
+                    id,
+                    type: 'page-rendered',
+                    pageIndex: i,
+                    totalPages: pagesInfo.length,
+                    info,
+                    imageBitmap,
+                    widthPx,
+                    heightPx,
+                  };
+                  self.postMessage(msg, [imageBitmap]);
+                }
+              }
+            }
+
+            if (latestRenderRequestId === id) {
+              const doneMsg: WorkerRenderPagesDoneMessage = {
+                id,
+                type: 'render-pages-done',
+                pagesInfo,
+              };
+              self.postMessage(doneMsg);
+            }
+          },
+        );
+      } catch (err) {
+        if (latestRenderRequestId === id) {
+          const doneMsg: WorkerRenderPagesDoneMessage = {
+            id,
+            type: 'render-pages-done',
+            pagesInfo: [],
+            error: err instanceof Error ? err.message : String(err),
+          };
+          self.postMessage(doneMsg);
+        }
       }
-    }
+    });
   }
 };

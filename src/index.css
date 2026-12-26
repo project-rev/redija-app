@@ -347,6 +347,12 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   background: #64748b;
 }
 
+/* Contenção de layout/paint para blocos inativos fora do viewport em documentos longos */
+.rdj-offscreen-block {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
 /* Filtro de Papel Noturno opcional para as folhas A4 do PDF */
 .pdf-paper-night {
   filter: invert(0.88) hue-rotate(180deg) contrast(0.95);
@@ -404,6 +410,49 @@ html.dark .ProseMirror code {
 
 html.dark .ProseMirror a {
   color: var(--color-brand-400);
+}
+
+/* Pílulas de citação e matemática inline também nos blocos estáticos (não focados) */
+cite[data-cite-id] {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.375rem;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 0.85em;
+  background-color: #f0fdfa;
+  color: #115e59;
+  border: 1px solid #99f6e4;
+}
+
+html.dark cite[data-cite-id] {
+  background-color: rgba(15, 118, 110, 0.25);
+  color: #5eead4;
+  border-color: rgba(45, 212, 191, 0.35);
+}
+
+span[data-inline-math] {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.375rem;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background-color: #f8fafc;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+
+html.dark span[data-inline-math] {
+  background-color: #1e293b;
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+/* Garante legibilidade de marca-texto pastel no modo escuro */
+mark {
+  color: #0f172a;
 }
 
 /* Respeita a preferência do sistema por menos movimento (spinners de carregamento continuam) */

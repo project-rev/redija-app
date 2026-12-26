@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDown, ArrowUp, Menu, Move, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, LocateFixed, Menu, Move, Plus, Trash2 } from 'lucide-react';
 
 interface BlockControlsGutterProps {
   blockId: string;
@@ -14,11 +14,12 @@ interface BlockControlsGutterProps {
   onAddBelow: (blockId: string) => void;
   onToggleMenu: (blockId: string) => void;
   onRemove: (blockId: string) => void;
+  onLocateInPdf?: (blockId: string) => void;
   onDragStart: (blockId: string, e: React.DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
 }
 
-export const BlockControlsGutter: React.FC<BlockControlsGutterProps> = ({
+export const BlockControlsGutter = React.memo<BlockControlsGutterProps>(({
   blockId,
   isMenuOpen,
   isCompact = false,
@@ -31,6 +32,7 @@ export const BlockControlsGutter: React.FC<BlockControlsGutterProps> = ({
   onAddBelow,
   onToggleMenu,
   onRemove,
+  onLocateInPdf,
   onDragStart,
   onDragEnd,
 }) => {
@@ -66,6 +68,18 @@ export const BlockControlsGutter: React.FC<BlockControlsGutterProps> = ({
         >
           <Menu className="w-4 h-4" />
         </button>
+
+        {onLocateInPdf && (
+          <button
+            type="button"
+            onClick={() => onLocateInPdf(blockId)}
+            className="touch-target p-1.5 hover:text-brand-700 hover:bg-brand-50 dark:hover:bg-brand-950/40 rounded-md transition-colors flex items-center justify-center"
+            title="Ver este trecho no PDF"
+            aria-label="Ver este trecho no PDF"
+          >
+            <LocateFixed className="w-4 h-4" />
+          </button>
+        )}
 
         {canDelete && (
           <button
@@ -150,6 +164,18 @@ export const BlockControlsGutter: React.FC<BlockControlsGutterProps> = ({
           <Menu className="w-3.5 h-3.5" />
         </button>
 
+        {onLocateInPdf && (
+          <button
+            type="button"
+            onClick={() => onLocateInPdf(blockId)}
+            className="p-1 hover:text-brand-700 hover:bg-brand-50 rounded transition-colors"
+            title="Ver este trecho no PDF (Alt+P)"
+            aria-label="Ver este trecho no PDF"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         {canDelete && (
           <button
             type="button"
@@ -180,4 +206,5 @@ export const BlockControlsGutter: React.FC<BlockControlsGutterProps> = ({
       </div>
     </div>
   );
-};
+});
+BlockControlsGutter.displayName = 'BlockControlsGutter';

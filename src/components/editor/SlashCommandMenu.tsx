@@ -82,21 +82,49 @@ export const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
 }) => {
   const availableOptions = getSlashOptionsForTemplate(templateType);
   const filteredOptions = filterSlashOptions(availableOptions, searchQuery);
+  const [selectedIndex, setSelectedIndex] = React.useState(0);
+  const menuRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const handleMouseDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => document.removeEventListener('mousedown', handleMouseDown);
+  }, [onClose]);
+
+  const activeIndex =
+    filteredOptions.length > 0 ? Math.min(selectedIndex, filteredOptions.length - 1) : 0;
 
   return (
-    <div className="absolute left-0 sm:left-24 top-10 sm:top-9 z-30 w-[min(18rem,calc(100vw-2rem))] max-w-full bg-white border border-slate-200 shadow-xl rounded-xl overflow-hidden text-sm">
+    <div
+      ref={menuRef}
+      className="absolute left-0 sm:left-24 top-10 sm:top-9 z-30 w-[min(18rem,calc(100vw-2rem))] max-w-full bg-white border border-slate-200 shadow-xl rounded-xl overflow-hidden text-sm"
+    >
       <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50">
         <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
         <input
           type="text"
           value={searchQuery}
-          onChange={(e) => onChangeSearch(e.target.value)}
+          onChange={(e) => {
+            setSelectedIndex(0);
+            onChangeSearch(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
+              e.preventDefault();
               onClose();
+            } else if (e.key === 'ArrowDown' && filteredOptions.length > 0) {
+              e.preventDefault();
+              setSelectedIndex((prev) => (prev + 1) % filteredOptions.length);
+            } else if (e.key === 'ArrowUp' && filteredOptions.length > 0) {
+              e.preventDefault();
+              setSelectedIndex((prev) => (prev - 1 + filteredOptions.length) % filteredOptions.length);
             } else if (e.key === 'Enter' && filteredOptions.length > 0) {
               e.preventDefault();
-              onSelect(blockId, filteredOptions[0].type);
+              onSelect(blockId, filteredOptions[activeIndex].type);
             }
           }}
           autoFocus
@@ -144,16 +172,21 @@ export const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
         </button>
       </div>
 
-      <div className="max-h-64 overflow-y-auto py-1 divide-y divide-slate-50">
+      <div className="max-h-64 overflow-y-auto py-1 divide-y divide-slate-50" role="listbox">
         {filteredOptions.length === 0 ? (
           <div className="p-3 text-center text-slate-500">Nenhum bloco encontrado.</div>
         ) : (
-          filteredOptions.map((opt) => (
+          filteredOptions.map((opt, idx) => (
             <button
               key={opt.type}
               type="button"
+              role="option"
+              aria-selected={idx === activeIndex}
+              onMouseEnter={() => setSelectedIndex(idx)}
               onClick={() => onSelect(blockId, opt.type)}
-              className="w-full flex items-start gap-2.5 px-3 py-2 hover:bg-brand-50/70 text-left transition-colors"
+              className={`w-full flex items-start gap-2.5 px-3 py-2 text-left transition-colors ${
+                idx === activeIndex ? 'bg-brand-50/90' : 'hover:bg-brand-50/70'
+              }`}
             >
               <div className="mt-0.5 p-1.5 rounded-md bg-slate-100 shrink-0">
                 {SLASH_ICONS[opt.type]}

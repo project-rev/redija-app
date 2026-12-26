@@ -47,8 +47,14 @@ export const ALLOWED_INSTITUTION_LOGO_MIMES = [
 /**
  * Estima o tamanho real em bytes de uma Data URL (`data:image/...;base64,...`).
  */
-export function getDataUrlByteSize(dataUrl?: string | null): number {
+export function getDataUrlByteSize(
+  dataUrl?: string | null,
+  assetByteSizesByHash?: Record<string, number>,
+): number {
   if (!dataUrl) return 0;
+  if (assetByteSizesByHash && dataUrl in assetByteSizesByHash) {
+    return Math.max(0, assetByteSizesByHash[dataUrl]);
+  }
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx === -1) return new Blob([dataUrl]).size;
   const base64 = dataUrl.slice(commaIdx + 1);
@@ -108,6 +114,9 @@ export function calculateProjectImageBytes(
   if (metadata?.institutionLogoDataUrl) {
     total += getDataUrlByteSize(metadata.institutionLogoDataUrl);
   }
+  if (metadata?.coverBackgroundImageDataUrl) {
+    total += getDataUrlByteSize(metadata.coverBackgroundImageDataUrl);
+  }
 
   for (const block of blocks) {
     if (excludeBlockId && block.id === excludeBlockId) continue;
@@ -125,6 +134,7 @@ export function calculateProjectImageBytes(
 export function countProjectImages(blocks: Block[], metadata?: DocumentMetadata): number {
   let count = 0;
   if (metadata?.institutionLogoDataUrl) count += 1;
+  if (metadata?.coverBackgroundImageDataUrl) count += 1;
   for (const block of blocks) {
     if (block.type === 'image') {
       count += getBlockImages(block).length;
@@ -262,3 +272,209 @@ export function validateProjectQuota(project: DocumentProject): { valid: boolean
   }
   return { valid: true };
 }
+
+// =====================================================================
+// Avisos Não Bloqueantes de Mídia (Soft Warnings — escopo unitário e acumulado)
+// =====================================================================
+
+/**
+ * Limiares centralizados para avisos não bloqueantes de mídia.
+ * Separados em escopo unitário (`file`) e acumulado (`project`).
+ */
+export const MEDIA_ADVISORY_THRESHOLDS = {
+  file: {
+    /** Aviso leve por tamanho de arquivo: 5 MB */
+    sizeInfoBytes: 5 * 1024 * 1024,
+    /** Aviso forte por tamanho de arquivo: 12 MB */
+    sizeWarningBytes: 12 * 1024 * 1024,
+    /** Aviso leve de resolução: maior lado > 2500 px */
+    resolutionInfoMaxSidePx: 2500,
+    /** Aviso leve de resolução por área: > 6 MP */
+    resolutionInfoMaxPixels: 6_000_000,
+    /** Aviso forte de resolução: maior lado > 4500 px */
+    resolutionWarningMaxSidePx: 4500,
+  },
+  project: {
+    /** Aviso leve por quantidade de imagens no projeto */
+    imageCountInfo: 25,
+    /** Aviso forte por quantidade de imagens no projeto */
+    imageCountWarning: 50,
+    /** Aviso leve por soma total de mídia no projeto: 65 MB */
+    totalBytesInfo: 65 * 1024 * 1024,
+    /** Aviso forte por soma total de mídia no projeto: 115 MB */
+    totalBytesWarning: 115 * 1024 * 1024,
+  },
+} as const;
+
+export type MediaAdvisorySeverity = 'info' | 'warning';
+export type MediaAdvisoryScope = 'file' | 'project';
+export type MediaAdvisoryMetric =
+  | 'file_size'
+  | 'image_resolution'
+  | 'project_image_count'
+  | 'project_total_bytes';
+
+export interface MediaAdvisory {
+  id: string;
+  severity: MediaAdvisorySeverity;
+  scope: MediaAdvisoryScope;
+  metric: MediaAdvisoryMetric;
+  message: string;
+}
+
+export interface FileMediaAdvisoryInput {
+  byteSize: number;
+  width?: number;
+  height?: number;
+  mime?: string;
+}
+
+/**
+ * Avalia se um arquivo de imagem individual cruza limiares leves ou fortes
+ * de tamanho em bytes ou resolução em pixels. Nunca bloqueia o upload.
+ */
+export function evaluateFileMediaAdvisory(input: FileMediaAdvisoryInput): MediaAdvisory[] {
+  const advisories: MediaAdvisory[] = [];
+  const byteSize = Number.isFinite(input.byteSize) ? Math.max(0, input.byteSize) : 0;
+
+  if (byteSize >= MEDIA_ADVISORY_THRESHOLDS.file.sizeWarningBytes) {
+    advisories.push({
+      id: 'file:size:warning',
+      severity: 'warning',
+      scope: 'file',
+      metric: 'file_size',
+      message: `Esta imagem pesa ${formatBytes(byteSize)} (acima de 12 MB). Arquivos muito pesados aumentam o uso de RAM/VRAM, deixam a primeira compilação do PDF mais lenta e atrasam o download inicial em outro dispositivo.`,
+    });
+  } else if (byteSize >= MEDIA_ADVISORY_THRESHOLDS.file.sizeInfoBytes) {
+    advisories.push({
+      id: 'file:size:info',
+      severity: 'info',
+      scope: 'file',
+      metric: 'file_size',
+      message: `Esta imagem pesa ${formatBytes(byteSize)} (acima de 5 MB). Imagens grandes podem deixar a primeira compilação do PDF e o download inicial em outro dispositivo um pouco mais lentos.`,
+    });
+  }
+
+  const width =
+    typeof input.width === 'number' && Number.isFinite(input.width) && input.width > 0
+      ? Math.round(input.width)
+      : undefined;
+  const height =
+    typeof input.height === 'number' && Number.isFinite(input.height) && input.height > 0
+      ? Math.round(input.height)
+      : undefined;
+
+  if (width !== undefined && height !== undefined) {
+    const maxSide = Math.max(width, height);
+    const totalPixels = width * height;
+    const megapixels = (totalPixels / 1_000_000).toFixed(1).replace('.', ',');
+
+    if (maxSide > MEDIA_ADVISORY_THRESHOLDS.file.resolutionWarningMaxSidePx) {
+      advisories.push({
+        id: 'file:resolution:warning',
+        severity: 'warning',
+        scope: 'file',
+        metric: 'image_resolution',
+        message: `Resolução muito alta (${width}×${height} px, ${megapixels} MP). Para impressão A4, redimensionar para até ${MEDIA_ADVISORY_THRESHOLDS.file.resolutionInfoMaxSidePx} px reduz bastante o consumo de RAM/VRAM e acelera a primeira compilação do PDF.`,
+      });
+    } else if (
+      maxSide > MEDIA_ADVISORY_THRESHOLDS.file.resolutionInfoMaxSidePx ||
+      totalPixels > MEDIA_ADVISORY_THRESHOLDS.file.resolutionInfoMaxPixels
+    ) {
+      advisories.push({
+        id: 'file:resolution:info',
+        severity: 'info',
+        scope: 'file',
+        metric: 'image_resolution',
+        message: `Resolução alta (${width}×${height} px, ${megapixels} MP). Acima de ${MEDIA_ADVISORY_THRESHOLDS.file.resolutionInfoMaxSidePx} px, o ganho visual na página A4 é mínimo, mas o uso de RAM/VRAM e o tempo da primeira compilação do PDF aumentam.`,
+      });
+    }
+  }
+
+  return advisories;
+}
+
+/**
+ * Avalia o uso acumulado de mídia no projeto inteiro (quantidade de imagens e MB totais).
+ * Nunca bloqueia a edição — retorna avisos informativos/de atenção para transparência.
+ */
+export function evaluateProjectMediaAdvisories(
+  project: DocumentProject,
+  options?: { totalBytesOverride?: number },
+): MediaAdvisory[] {
+  const advisories: MediaAdvisory[] = [];
+  const imageCount = countProjectImages(project.blocks, project.metadata);
+  const totalBytes =
+    typeof options?.totalBytesOverride === 'number' && Number.isFinite(options.totalBytesOverride)
+      ? Math.max(0, options.totalBytesOverride)
+      : calculateProjectImageBytes(project.blocks, project.metadata);
+
+  if (imageCount >= MEDIA_ADVISORY_THRESHOLDS.project.imageCountWarning) {
+    advisories.push({
+      id: 'project:image_count:warning',
+      severity: 'warning',
+      scope: 'project',
+      metric: 'project_image_count',
+      message: `Este projeto reúne ${imageCount} imagens (50 ou mais). Muitas figuras elevam o consumo de RAM/VRAM na compilação local do PDF (Typst WASM) e o tempo de download inicial em outro dispositivo.`,
+    });
+  } else if (imageCount >= MEDIA_ADVISORY_THRESHOLDS.project.imageCountInfo) {
+    advisories.push({
+      id: 'project:image_count:info',
+      severity: 'info',
+      scope: 'project',
+      metric: 'project_image_count',
+      message: `Este projeto já tem ${imageCount} imagens (25 ou mais). A partir dessa quantidade, a primeira compilação do PDF e a abertura inicial em outro dispositivo podem ficar mais lentas.`,
+    });
+  }
+
+  if (totalBytes >= MEDIA_ADVISORY_THRESHOLDS.project.totalBytesWarning) {
+    advisories.push({
+      id: 'project:total_bytes:warning',
+      severity: 'warning',
+      scope: 'project',
+      metric: 'project_total_bytes',
+      message: `O total de mídia do projeto chegou a ${formatBytes(totalBytes)} (acima de 115 MB). Esse volume pode pressionar a RAM/VRAM do navegador no Typst WASM e tornar mais lento o download inicial pelo Google Drive.`,
+    });
+  } else if (totalBytes >= MEDIA_ADVISORY_THRESHOLDS.project.totalBytesInfo) {
+    advisories.push({
+      id: 'project:total_bytes:info',
+      severity: 'info',
+      scope: 'project',
+      metric: 'project_total_bytes',
+      message: `O total de mídia do projeto atingiu ${formatBytes(totalBytes)} (acima de 65 MB). Otimizar figuras grandes ajuda a manter a primeira compilação do PDF e a sincronização inicial em outro dispositivo rápidas.`,
+    });
+  }
+
+  return advisories;
+}
+
+const PROJECT_MEDIA_ADVISORY_DISMISS_PREFIX = 'redija:mediaAdvisoryDismissed:';
+
+/**
+ * Monta a chave persistida de dispensa por `projectId + faixa` (id do aviso acumulado).
+ */
+export function buildProjectAdvisoryDismissalKey(projectId: string, advisoryId: string): string {
+  return `${PROJECT_MEDIA_ADVISORY_DISMISS_PREFIX}${projectId}:${advisoryId}`;
+}
+
+export function isProjectMediaAdvisoryDismissed(projectId: string, advisoryId: string): boolean {
+  if (!projectId || !advisoryId) return false;
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(buildProjectAdvisoryDismissalKey(projectId, advisoryId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissProjectMediaAdvisory(projectId: string, advisoryId: string): void {
+  if (!projectId || !advisoryId) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(buildProjectAdvisoryDismissalKey(projectId, advisoryId), '1');
+  } catch {
+    // Ignora erros de quota/modo privado no localStorage
+  }
+}
+
+

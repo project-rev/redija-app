@@ -47,20 +47,35 @@ const toStr = (v: string | number | undefined): string | undefined =>
 export function cslToReference(item: CslItem): AcademicReference {
   const names = item.author?.length ? item.author : (item.editor ?? []);
   const authors = names.map(formatName).filter(Boolean).join('; ') || 'AUTOR DESCONHECIDO';
-  const [mainTitle, ...subtitleParts] = (item.title ?? 'Sem título').split(':');
+  const rawTitle = (item.title ?? 'Sem título').trim();
+  const colonMatch = rawTitle.match(/^(.+?):\s+(.+)$/);
+  const mainTitle = colonMatch ? colonMatch[1] : rawTitle;
+  const subtitle = colonMatch ? colonMatch[2].trim() : undefined;
   const type = TYPE_MAP[item.type ?? ''] ?? 'book';
+  const isChapter = item.type === 'chapter';
+  const containerTitle = item['container-title']?.trim() || undefined;
+  const chapterEditors =
+    isChapter && item.editor?.length
+      ? item.editor.map(formatName).filter(Boolean).join('; ')
+      : undefined;
+  const chapterInBook =
+    isChapter && containerTitle
+      ? chapterEditors
+        ? `In: ${chapterEditors} (org.). ${containerTitle}`
+        : `In: ${containerTitle}`
+      : undefined;
 
   return {
     id: crypto.randomUUID(),
     type,
     authors,
     title: mainTitle.trim(),
-    subtitle: subtitleParts.length > 0 ? subtitleParts.join(':').trim() : undefined,
+    subtitle: subtitle || chapterInBook,
     edition: toStr(item.edition),
     city: item['publisher-place']?.trim() || '',
     publisher: item.publisher?.trim() || '',
     year: datePart(item.issued),
-    journal: type === 'article' ? item['container-title']?.trim() || undefined : undefined,
+    journal: type === 'article' ? containerTitle : undefined,
     volume: toStr(item.volume),
     issue: toStr(item.issue),
     pages: item.page?.replace(/--/g, '-').trim() || undefined,

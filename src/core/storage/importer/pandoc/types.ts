@@ -111,5 +111,18 @@ export interface ConvertResponse {
   media: Record<string, string>;
   bibliography: CslItem[];
   mainSource?: string;
+  sourceStats?: SourceStats;
+  localPackages?: string[];
+  /** Siglas declaradas com `\newacronym`/`\newabbreviation` ("SIGLA: descrição"). */
+  acronyms?: string[];
   warnings: string[];
+}
+
+/** Contagem de ambientes no fonte LaTeX (espelha `SourceStats` do servidor). */
+export interface SourceStats {
+  tables: number;
+  figures: number;
+  subfigures: number;
+  acronyms: number;
+  listings: number;
 }

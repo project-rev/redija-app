@@ -340,21 +340,26 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </li>
               </ul>
 
-              <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-                <button
-                  type="button"
-                  onClick={onImport}
-                  className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-brand-400"
-                >
-                  <Upload className="w-4 h-4" />
-                  Importar arquivo <span className="text-fg-muted font-normal">(.docx, .tex, .typ, .zip)</span>
-                </button>
+              <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <button
+                    type="button"
+                    onClick={onImport}
+                    className="touch-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-brand-800"
+                  >
+                    <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Importar arquivo
+                  </button>
+                  <span className="text-xs sm:text-sm text-fg-muted">
+                    (.docx, .tex, .typ, .zip)
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setUniverseOpen(true)}
-                  className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-brand-400"
+                  className="touch-target inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 font-medium text-slate-700 dark:text-slate-200 hover:bg-surface-sunken hover:text-brand-700 dark:hover:text-brand-400 transition-colors"
                 >
-                  <Globe className="w-4 h-4" />
+                  <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />
                   Buscar novos modelos
                 </button>
               </div>

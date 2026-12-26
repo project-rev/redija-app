@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { FileEdit, Loader2, PanelLeftOpen, PanelRightOpen } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
@@ -25,13 +25,24 @@ import { JourneyModal } from '@/components/journey/JourneyModal';
 import { ShareAchievementCardModal } from '@/components/journey/ShareAchievementCardModal';
 import { BackupNoticeBanner } from '@/components/BackupNoticeBanner';
 import { LoginScreen } from '@/components/LoginScreen';
-import { DocsPage } from '@/components/docs/DocsPage';
-import { PublicReadPage } from '@/components/public/PublicReadPage';
-import { ModelsPublicPages } from '@/components/modelos/ModelsPublicPages';
-import { OpenSharedProjectScreen } from '@/components/collaboration/OpenSharedProjectScreen';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ImportProgressModal } from '@/components/import/ImportProgressModal';
 import { HelpAssistantModal } from '@/components/help/HelpAssistantModal';
+
+const DocsPage = lazy(() =>
+  import('@/components/docs/DocsPage').then((m) => ({ default: m.DocsPage })),
+);
+const PublicReadPage = lazy(() =>
+  import('@/components/public/PublicReadPage').then((m) => ({ default: m.PublicReadPage })),
+);
+const ModelsPublicPages = lazy(() =>
+  import('@/components/modelos/ModelsPublicPages').then((m) => ({ default: m.ModelsPublicPages })),
+);
+const OpenSharedProjectScreen = lazy(() =>
+  import('@/components/collaboration/OpenSharedProjectScreen').then((m) => ({
+    default: m.OpenSharedProjectScreen,
+  })),
+);
 import { IMPORT_ACCEPT } from '@/core/storage/documentImporter';
 import { PaneRestoreRail } from '@/components/ui/PaneRestoreRail';
 import { useGoogleAuth } from '@/core/auth/GoogleAuthContext';
@@ -61,6 +72,13 @@ import {
   buildReadinessReport,
   type ChecklistNavigationTarget,
 } from '@/core/transpiler/readiness';
+import type { CustomizerTabId } from '@/components/customizer/presets';
+import type {
+  PdfJumpTarget,
+  SidebarAccordionId,
+  SyncNavigationTarget,
+  SyncSectionId,
+} from '@/core/typst/syncAnchors';
 import { scrollBehavior } from '@/core/motion';
 import { useAppRoute } from '@/hooks/useAppRoute';
 import { MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH, usePaneLayout } from '@/hooks/usePaneLayout';
@@ -72,6 +90,7 @@ import { useDriveSyncOrchestrator } from '@/hooks/useDriveSyncOrchestrator';
 import { downloadProjectPdf, useDocumentExport } from '@/hooks/useDocumentExport';
 import { useCustomTemplates } from '@/hooks/useCustomTemplates';
 import { useJourney } from '@/hooks/useJourney';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useWritingGoalReminder } from '@/hooks/useWritingGoalReminder';
 import {
   countProjectWords,
@@ -101,6 +120,15 @@ export const App: React.FC = () => {
     'overview',
   );
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
+  const [customizerInitialTab, setCustomizerInitialTab] = useState<CustomizerTabId>('presets');
+  const [pdfJumpTarget, setPdfJumpTarget] = useState<PdfJumpTarget | null>(null);
+  const pdfJumpNonceRef = useRef(0);
+  const [autoSyncPreview, setAutoSyncPreview] = useState(false);
+  const [sidebarOpenSectionRequest, setSidebarOpenSectionRequest] = useState<{
+    accordion: SidebarAccordionId;
+    nonce: number;
+  } | null>(null);
+  const sidebarAccordionNonceRef = useRef(0);
   const [isReadinessCheckOpen, setIsReadinessCheckOpen] = useState(false);
   const [isBugReportOpen, setIsBugReportOpen] = useState(false);
   const [isHelpAssistantOpen, setIsHelpAssistantOpen] = useState(false);
@@ -286,6 +314,18 @@ export const App: React.FC = () => {
   const hasPosterVariant = useMemo(() => hasFormatVariant(project, 'poster'), [project]);
   const effectiveProject = useMemo(() => getEffectiveProject(project), [project]);
   const exportProject = useMemo(() => getExportProjectForFormat(project), [project]);
+  const debounceResetKey = `${project.id}:${activeFormat}:${project.references.length}:${project.journey?.pdfExports?.length ?? 0}`;
+  const debouncedProject = useDebouncedValue(project, 400, debounceResetKey);
+  const debouncedEffectiveProject = useDebouncedValue(effectiveProject, 400, debounceResetKey);
+
+  const { lintReport: debouncedLintReport, readinessReport } = useMemo(() => {
+    const caps = getTemplateCapabilities(debouncedEffectiveProject);
+    const lint = runDocumentLinter(debouncedEffectiveProject, caps);
+    return {
+      lintReport: lint,
+      readinessReport: buildReadinessReport(debouncedEffectiveProject, caps, lint),
+    };
+  }, [debouncedEffectiveProject]);
 
   const { driveSyncStatus, isSyncingDrive, handleSyncFromDrive, handleEnsureProjectSavedToDrive } =
     useDriveSyncOrchestrator({
@@ -323,12 +363,13 @@ export const App: React.FC = () => {
     openShareCardForAchievement,
     openShareCardForTimelineEvent,
   } = useJourney({
-    project,
+    project: debouncedProject,
     setProject,
     setProjects,
     activeOwner,
     isStorageReady,
     isSessionActive,
+    lintWarningsCount: debouncedLintReport.warnings.length,
   });
 
   const {
@@ -347,7 +388,10 @@ export const App: React.FC = () => {
   });
 
   // Prazos e metas de escrita (RDJ-06)
-  const currentWordCount = useMemo(() => countProjectWords(project.blocks), [project.blocks]);
+  const currentWordCount = useMemo(
+    () => countProjectWords(debouncedProject.blocks),
+    [debouncedProject.blocks],
+  );
   const goalStatus = useMemo(
     () =>
       evaluateWritingGoalStatus(
@@ -643,12 +687,6 @@ export const App: React.FC = () => {
     [handleRestoreFromTrash],
   );
 
-  const readinessReport = useMemo(() => {
-    const caps = getTemplateCapabilities(effectiveProject);
-    const lint = runDocumentLinter(effectiveProject, caps);
-    return buildReadinessReport(effectiveProject, caps, lint);
-  }, [effectiveProject]);
-
   const handleNavigateToChecklistTarget = useCallback(
     (target: ChecklistNavigationTarget) => {
       if (target.kind === 'customizer') {
@@ -662,6 +700,20 @@ export const App: React.FC = () => {
       } else {
         if (isCompact) selectPane('sidebar');
         else if (!showSidebar) toggleSidebar();
+        if (target.kind === 'sidebar-field') {
+          const accordion = target.elementId.startsWith('sb-pre-')
+            ? 'pretextuals'
+            : target.elementId.startsWith('sb-abs-')
+              ? 'abstract'
+              : target.elementId.startsWith('sb-pos-')
+                ? 'posttextuals'
+                : target.elementId.startsWith('sb-id-')
+                  ? 'identification'
+                  : null;
+          if (accordion) {
+            setSidebarOpenSectionRequest({ accordion, nonce: Date.now() });
+          }
+        }
       }
 
       const highlightAndFocus = (el: HTMLElement | null) => {
@@ -676,6 +728,136 @@ export const App: React.FC = () => {
         }, 2200);
       };
 
+      const focusTarget = () => {
+        if (target.kind === 'block') {
+          const el = document.querySelector<HTMLElement>(`[data-block-id="${target.blockId}"]`);
+          highlightAndFocus(el);
+        } else if (target.kind === 'sidebar-field') {
+          const el = document.getElementById(target.elementId);
+          highlightAndFocus(el);
+        } else if (target.kind === 'references') {
+          const el = target.referenceId
+            ? document.querySelector<HTMLElement>(`[data-ref-id="${target.referenceId}"]`)
+            : document.getElementById('sidebar-references');
+          highlightAndFocus(el ?? document.getElementById('sidebar-references'));
+        }
+      };
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          focusTarget();
+          // Segunda tentativa após abertura do accordion da Sidebar
+          window.setTimeout(focusTarget, 80);
+        });
+      });
+    },
+    [isCompact, selectPane, showEditor, toggleEditor, showSidebar, toggleSidebar],
+  );
+
+  const handleOpenTemplateCustomizer = useCallback(() => {
+    setCustomizerInitialTab('presets');
+    setIsCustomizerOpen(true);
+  }, []);
+
+  const handleLocateBlockInPdf = useCallback(
+    (blockId: string) => {
+      if (isCompact) selectPane('preview');
+      else if (!showPreview) togglePreview();
+      if (showCode) setShowCode(false);
+      setPdfJumpTarget({
+        kind: 'block',
+        id: blockId,
+        nonce: ++pdfJumpNonceRef.current,
+      });
+    },
+    [isCompact, selectPane, showPreview, togglePreview, showCode],
+  );
+
+  const handleLocateSectionInPdf = useCallback(
+    (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => {
+      if (isCompact) selectPane('preview');
+      else if (!showPreview) togglePreview();
+      if (showCode) setShowCode(false);
+      setPdfJumpTarget({
+        kind: 'section',
+        id: sectionId,
+        fallbackSectionIds,
+        nonce: ++pdfJumpNonceRef.current,
+      });
+    },
+    [isCompact, selectPane, showPreview, togglePreview, showCode],
+  );
+
+  const handleFocusBlockWithSync = useCallback(
+    (blockId: string) => {
+      broadcastCursor(blockId);
+      if (autoSyncPreview && showPreview && !showCode && !isCompact) {
+        setPdfJumpTarget({
+          kind: 'block',
+          id: blockId,
+          nonce: ++pdfJumpNonceRef.current,
+        });
+      }
+    },
+    [broadcastCursor, autoSyncPreview, showPreview, showCode, isCompact],
+  );
+
+  const handleFocusSidebarSectionWithSync = useCallback(
+    (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => {
+      if (autoSyncPreview && showPreview && !showCode && !isCompact) {
+        setPdfJumpTarget({
+          kind: 'section',
+          id: sectionId,
+          fallbackSectionIds,
+          nonce: ++pdfJumpNonceRef.current,
+        });
+      }
+    },
+    [autoSyncPreview, showPreview, showCode, isCompact],
+  );
+
+  const handleNavigateFromPdf = useCallback(
+    (target: SyncNavigationTarget) => {
+      if (target.kind === 'customizer') {
+        setCustomizerInitialTab(target.tab);
+        setIsCustomizerOpen(true);
+        return;
+      }
+
+      if (target.kind === 'block') {
+        if (isCompact) selectPane('editor');
+        else if (!showEditor) toggleEditor();
+      } else {
+        if (isCompact) selectPane('sidebar');
+        else if (!showSidebar) toggleSidebar();
+        if (target.kind === 'sidebar-field') {
+          setSidebarOpenSectionRequest({
+            accordion: target.accordion,
+            nonce: ++sidebarAccordionNonceRef.current,
+          });
+        }
+      }
+
+      const highlightAndFocus = (el: HTMLElement | null) => {
+        if (!el) return;
+        el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+        el.classList.add('ring-2', 'ring-brand-600', 'ring-offset-2', 'rounded-md');
+        const focusable =
+          el.matches('input, textarea, select, button, [contenteditable="true"]')
+            ? el
+            : el.querySelector<HTMLElement>(
+                '[contenteditable="true"], textarea, input, select, button',
+              );
+        if (focusable && typeof focusable.focus === 'function') {
+          focusable.focus({ preventScroll: true });
+        } else if (typeof el.focus === 'function') {
+          el.focus({ preventScroll: true });
+        }
+        window.setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-brand-600', 'ring-offset-2', 'rounded-md');
+        }, 2200);
+      };
+
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           if (target.kind === 'block') {
@@ -685,15 +867,69 @@ export const App: React.FC = () => {
             const el = document.getElementById(target.elementId);
             highlightAndFocus(el);
           } else if (target.kind === 'references') {
-            const el = target.referenceId
-              ? document.querySelector<HTMLElement>(`[data-ref-id="${target.referenceId}"]`)
-              : document.getElementById('sidebar-references');
-            highlightAndFocus(el ?? document.getElementById('sidebar-references'));
+            highlightAndFocus(document.getElementById('sidebar-references'));
           }
         });
       });
     },
     [isCompact, selectPane, showEditor, toggleEditor, showSidebar, toggleSidebar],
+  );
+  const handleOpenReadinessCheck = useCallback(() => setIsReadinessCheckOpen(true), []);
+  const handleOpenBugReportModal = useCallback(() => setIsBugReportOpen(true), []);
+  const handleOpenBetaNoticeModal = useCallback(() => setIsBetaNoticeOpen(true), []);
+  const handleOpenWelcomeOverview = useCallback(() => {
+    setWelcomeInitialTab('overview');
+    setIsWelcomeModalOpen(true);
+  }, []);
+  const handleOpenAbntGuide = useCallback(() => {
+    setWelcomeInitialTab('abnt');
+    setIsWelcomeModalOpen(true);
+  }, []);
+  const handleOpenGuide = useCallback((mode: ContextualGuideMode) => {
+    setWelcomeInitialTab(mode);
+    setIsWelcomeModalOpen(true);
+  }, []);
+  const handleOpenHelpAssistant = useCallback(() => setIsHelpAssistantOpen(true), []);
+  const handleOpenGoalsModal = useCallback(() => setIsGoalsModalOpen(true), []);
+  const handleOpenAccountSettings = useCallback(() => setIsAccountSettingsOpen(true), []);
+  const handleOpenJourneyModal = useCallback(() => setIsJourneyModalOpen(true), [setIsJourneyModalOpen]);
+  const handleOpenShareCurrentProject = useCallback(() => setShareTargetId(project.id), [project.id]);
+  const handleOpenReferenceFormModal = useCallback(() => {
+    setEditingReference(null);
+    setReferenceModalTab('form');
+    setIsModalOpen(true);
+  }, []);
+  const handleOpenReferenceLibraryModal = useCallback(() => {
+    setEditingReference(null);
+    setReferenceModalTab('library');
+    setIsModalOpen(true);
+  }, []);
+  const handleEditReference = useCallback((ref: AcademicReference) => {
+    setEditingReference(ref);
+    setReferenceModalTab('form');
+    setIsModalOpen(true);
+  }, []);
+  const handleFocusSidebarPane = useCallback(() => focusPane('sidebar'), [focusPane]);
+  const handleFocusEditorPane = useCallback(() => focusPane('editor'), [focusPane]);
+  const handleFocusPreviewPane = useCallback(() => focusPane('preview'), [focusPane]);
+  const handleToggleShowCode = useCallback(() => setShowCode((prev) => !prev), []);
+  const handleMakeEditableCopy = useCallback(() => {
+    void handleDuplicateProject(project.id).then((duplicated) => {
+      if (duplicated) {
+        openProjectRoute(duplicated.id);
+        toast.success(`Cópia editável "${duplicated.name}" criada.`);
+      }
+    });
+  }, [handleDuplicateProject, project.id, openProjectRoute]);
+  const handleGenerateVariantFromEditor = useCallback(
+    (format: 'defense' | 'poster', mode: 'from_work' | 'blank', options?: { overwrite?: boolean }) => {
+      void handleGenerateFormatVariantFromEditor(format, mode, options);
+    },
+    [handleGenerateFormatVariantFromEditor],
+  );
+  const unlockedAchievementsCount = useMemo(
+    () => achievements.filter((a) => a.unlocked).length,
+    [achievements],
   );
 
   const handleResizerKeyDown = (pane: 'sidebar' | 'preview') => (e: React.KeyboardEvent) => {
@@ -709,71 +945,85 @@ export const App: React.FC = () => {
     e.preventDefault();
   };
 
+  const routeFallback = (
+    <div className="min-h-screen flex items-center justify-center bg-surface text-fg-muted">
+      <Loader2 className="w-6 h-6 animate-spin text-brand-700" aria-label="Carregando página" />
+    </div>
+  );
+
   if (route === 'open-shared') {
     return (
-      <OpenSharedProjectScreen
-        fileId={sharedFileId}
-        isAuthenticated={isAuthenticated}
-        isAuthLoading={isAuthLoading}
-        userEmail={user?.email}
-        onLogin={() => login(false)}
-        getValidAccessToken={getValidAccessToken}
-        onProjectLoaded={async (loaded) => {
-          const ownerToSave = user?.email ?? activeOwner;
-          const projectToSave: DocumentProject = {
-            ...loaded,
-            ownerEmail: loaded.ownerEmail || ownerToSave,
-          };
-          await saveProject(projectToSave, false);
-          const refreshed = await listProjects(ownerToSave);
-          setProjects(refreshed);
-          setProject(projectToSave);
-          openProjectRoute(projectToSave.id, { replace: true });
-          toast.success(
-            projectToSave.canEdit === false
-              ? `"${projectToSave.name}" aberto em modo somente leitura.`
-              : `"${projectToSave.name}" aberto para colaboração.`,
-          );
-        }}
-        onGoHome={() => goHomeRoute()}
-      />
+      <Suspense fallback={routeFallback}>
+        <OpenSharedProjectScreen
+          fileId={sharedFileId}
+          isAuthenticated={isAuthenticated}
+          isAuthLoading={isAuthLoading}
+          userEmail={user?.email}
+          onLogin={() => login(false)}
+          getValidAccessToken={getValidAccessToken}
+          onProjectLoaded={async (loaded) => {
+            const ownerToSave = user?.email ?? activeOwner;
+            const projectToSave: DocumentProject = {
+              ...loaded,
+              ownerEmail: loaded.ownerEmail || ownerToSave,
+            };
+            await saveProject(projectToSave, false);
+            const refreshed = await listProjects(ownerToSave);
+            setProjects(refreshed);
+            setProject(projectToSave);
+            openProjectRoute(projectToSave.id, { replace: true });
+            toast.success(
+              projectToSave.canEdit === false
+                ? `"${projectToSave.name}" aberto em modo somente leitura.`
+                : `"${projectToSave.name}" aberto para colaboração.`,
+            );
+          }}
+          onGoHome={() => goHomeRoute()}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'read') {
     return (
-      <PublicReadPage
-        fileId={readFileId}
-        isDark={darkMode}
-        onToggleDarkMode={toggleDarkMode}
-        onNavigateHome={() => navigateTo('/')}
-      />
+      <Suspense fallback={routeFallback}>
+        <PublicReadPage
+          fileId={readFileId}
+          isDark={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          onNavigateHome={() => navigateTo('/')}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'docs') {
     return (
-      <DocsPage
-        isDark={darkMode}
-        onToggleDarkMode={toggleDarkMode}
-        isSessionActive={isSessionActive}
-        initialSectionId={sectionId}
-        onNavigateApp={() => navigateTo('/')}
-      />
+      <Suspense fallback={routeFallback}>
+        <DocsPage
+          isDark={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          isSessionActive={isSessionActive}
+          initialSectionId={sectionId}
+          onNavigateApp={() => navigateTo('/')}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'modelos') {
     return (
-      <ModelsPublicPages
-        modelSlug={modelSlug}
-        darkMode={darkMode}
-        onToggleDarkMode={toggleDarkMode}
-        onNavigateHome={() => navigateTo('/')}
-        onNavigateDocs={() => navigateTo('/docs')}
-        onNavigateToModels={navigateToModels}
-        onUseModel={useModelRoute}
-      />
+      <Suspense fallback={routeFallback}>
+        <ModelsPublicPages
+          modelSlug={modelSlug}
+          darkMode={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          onNavigateHome={() => navigateTo('/')}
+          onNavigateDocs={() => navigateTo('/docs')}
+          onNavigateToModels={navigateToModels}
+          onUseModel={useModelRoute}
+        />
+      </Suspense>
     );
   }
 
@@ -832,17 +1082,14 @@ export const App: React.FC = () => {
         hasProject={projects.length > 0}
         view={isEditorView ? 'editor' : 'home'}
         onGoHome={goHome}
-        onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
-        onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+        onOpenTemplateCustomizer={handleOpenTemplateCustomizer}
+        onOpenReadinessCheck={handleOpenReadinessCheck}
         readinessScore={readinessReport.scoreResult}
-        onOpenBugReportModal={() => setIsBugReportOpen(true)}
-        onOpenBetaNoticeModal={() => setIsBetaNoticeOpen(true)}
-        onOpenWelcomeModal={() => {
-          setWelcomeInitialTab('overview');
-          setIsWelcomeModalOpen(true);
-        }}
-        onOpenFullDocs={() => handleOpenFullDocs()}
-        onOpenHelpAssistant={() => setIsHelpAssistantOpen(true)}
+        onOpenBugReportModal={handleOpenBugReportModal}
+        onOpenBetaNoticeModal={handleOpenBetaNoticeModal}
+        onOpenWelcomeModal={handleOpenWelcomeOverview}
+        onOpenFullDocs={handleOpenFullDocs}
+        onOpenHelpAssistant={handleOpenHelpAssistant}
         onDownloadPdf={handleDownloadPdf}
         isExportingPdf={isExportingPdf}
         onDownloadDocx={handleDownloadDocx}
@@ -860,14 +1107,14 @@ export const App: React.FC = () => {
         onLogout={handleLogout}
         isGuestMode={isGuestMode}
         onExitGuestMode={handleExitGuestMode}
-        onOpenShareModal={() => setShareTargetId(project.id)}
-        onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
+        onOpenShareModal={handleOpenShareCurrentProject}
+        onOpenGoalsModal={handleOpenGoalsModal}
         goalStatus={goalStatus}
-        onOpenAccountSettings={() => setIsAccountSettingsOpen(true)}
+        onOpenAccountSettings={handleOpenAccountSettings}
         showLoginButton={!showBackupNotice}
         gamificationEnabled={gamificationEnabled}
         currentStreak={streakStats.currentStreak}
-        onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
+        onOpenJourneyModal={handleOpenJourneyModal}
       />
 
       {!isEditorView ? (
@@ -934,52 +1181,38 @@ export const App: React.FC = () => {
               fallbackMessage="Ocorreu um erro ao renderizar os metadados ou referências. Seus dados continuam salvos no navegador."
             >
               <Sidebar
-                project={effectiveProject}
+                project={debouncedEffectiveProject}
                 metadata={project.metadata}
                 onChangeMetadata={handleMetadataChange}
                 onChangeSidebarConfig={handleChangeSidebarConfig}
                 references={project.references}
                 activeOwner={activeOwner}
-                onOpenReferenceModal={() => {
-                  setEditingReference(null);
-                  setReferenceModalTab('form');
-                  setIsModalOpen(true);
-                }}
-                onOpenLibraryModal={() => {
-                  setEditingReference(null);
-                  setReferenceModalTab('library');
-                  setIsModalOpen(true);
-                }}
-                onEditReference={(ref) => {
-                  setEditingReference(ref);
-                  setReferenceModalTab('form');
-                  setIsModalOpen(true);
-                }}
+                onOpenReferenceModal={handleOpenReferenceFormModal}
+                onOpenLibraryModal={handleOpenReferenceLibraryModal}
+                onEditReference={handleEditReference}
                 onUpdateReference={handleUpdateReference}
                 onRemoveReference={handleRemoveReference}
-                onOpenTemplateCustomizer={() => setIsCustomizerOpen(true)}
-                onOpenGoalsModal={() => setIsGoalsModalOpen(true)}
-                onOpenReadinessCheck={() => setIsReadinessCheckOpen(true)}
+                onOpenTemplateCustomizer={handleOpenTemplateCustomizer}
+                onOpenGoalsModal={handleOpenGoalsModal}
+                onOpenReadinessCheck={handleOpenReadinessCheck}
+                lintReport={debouncedLintReport}
                 readinessReport={readinessReport}
-                onOpenAbntGuide={() => {
-                  setWelcomeInitialTab('abnt');
-                  setIsWelcomeModalOpen(true);
-                }}
-                onOpenGuide={(mode) => {
-                  setWelcomeInitialTab(mode);
-                  setIsWelcomeModalOpen(true);
-                }}
+                onOpenAbntGuide={handleOpenAbntGuide}
+                onOpenGuide={handleOpenGuide}
                 onMinimize={isCompact || (!showEditor && !showPreview) ? undefined : toggleSidebar}
-                onMaximize={isCompact ? undefined : () => focusPane('sidebar')}
+                onMaximize={isCompact ? undefined : handleFocusSidebarPane}
                 onRestoreLayout={restoreAllPanes}
                 isMaximized={!isCompact && !showEditor && !showPreview}
                 isCompact={isCompact}
                 widthPx={isCompact || (!showEditor && !showPreview) ? undefined : sidebarWidth}
                 gamificationEnabled={gamificationEnabled}
                 streakStats={streakStats}
-                unlockedAchievementsCount={achievements.filter((a) => a.unlocked).length}
+                unlockedAchievementsCount={unlockedAchievementsCount}
                 totalAchievementsCount={achievements.length}
-                onOpenJourneyModal={() => setIsJourneyModalOpen(true)}
+                onOpenJourneyModal={handleOpenJourneyModal}
+                openSectionRequest={sidebarOpenSectionRequest}
+                onLocateInPdf={handleLocateSectionInPdf}
+                onFocusSection={handleFocusSidebarSectionWithSync}
                 readOnly={isReadOnly}
               />
             </ErrorBoundary>
@@ -1027,6 +1260,7 @@ export const App: React.FC = () => {
               fallbackMessage="O editor visual encontrou uma falha temporária. Seus parágrafos e citações continuam preservados com segurança."
             >
               <Editor
+                projectId={project.id}
                 blocks={effectiveProject.blocks}
                 metadata={project.metadata}
                 references={project.references}
@@ -1040,9 +1274,7 @@ export const App: React.FC = () => {
                 hasDefenseVariant={hasDefenseVariant}
                 hasPosterVariant={hasPosterVariant}
                 onSwitchFormat={handleSwitchFormat}
-                onGenerateFormatVariant={(format, mode, options) =>
-                  void handleGenerateFormatVariantFromEditor(format, mode, options)
-                }
+                onGenerateFormatVariant={handleGenerateVariantFromEditor}
                 citationStyle={
                   effectiveProject.templateConfig?.citationStyle ??
                   DEFAULT_TEMPLATE_CONFIG.citationStyle
@@ -1052,27 +1284,17 @@ export const App: React.FC = () => {
                 isFullWidth={isCompact || (!showSidebar && !showPreview)}
                 isCompact={isCompact}
                 activeCollaborators={activeCollaborators}
-                collabYDoc={activeFormat === 'work' ? activeYDoc : null}
+                collabYDoc={isSharedDocument && activeFormat === 'work' ? activeYDoc : null}
                 readOnly={isReadOnly}
-                onMakeCopy={() => {
-                  void handleDuplicateProject(project.id).then((duplicated) => {
-                    if (duplicated) {
-                      openProjectRoute(duplicated.id);
-                      toast.success(`Cópia editável "${duplicated.name}" criada.`);
-                    }
-                  });
-                }}
-                onOpenReferenceModal={() => {
-                  setEditingReference(null);
-                  setReferenceModalTab('form');
-                  setIsModalOpen(true);
-                }}
+                onMakeCopy={handleMakeEditableCopy}
+                onOpenReferenceModal={handleOpenReferenceFormModal}
                 onChangeBlocks={handleBlocksChange}
                 onChangePresentationSettings={handleChangePresentationSettings}
-                onOpenSourceProject={(src) => openProject(src)}
-                onFocusBlock={broadcastCursor}
+                onOpenSourceProject={openProject}
+                onFocusBlock={handleFocusBlockWithSync}
+                onLocateBlockInPdf={handleLocateBlockInPdf}
                 onMinimize={isCompact || (!showSidebar && !showPreview) ? undefined : toggleEditor}
-                onMaximize={isCompact ? undefined : () => focusPane('editor')}
+                onMaximize={isCompact ? undefined : handleFocusEditorPane}
                 onRestoreLayout={restoreAllPanes}
                 isMaximized={!isCompact && !showSidebar && !showPreview}
               />
@@ -1114,7 +1336,7 @@ export const App: React.FC = () => {
               <PdfPreview
                 project={effectiveProject}
                 showCode={showCode}
-                onToggleCode={() => setShowCode(!showCode)}
+                onToggleCode={handleToggleShowCode}
                 onDownloadPdf={handleDownloadPdf}
                 isExportingPdf={isExportingPdf}
                 onDownloadDocx={handleDownloadDocx}
@@ -1123,11 +1345,15 @@ export const App: React.FC = () => {
                 onExportTypst={handleExportTypst}
                 isExportingProject={isExportingProject}
                 onCompiledPagesChange={handleCompiledPagesChange}
+                jumpTarget={pdfJumpTarget}
+                autoSyncEnabled={autoSyncPreview}
+                onToggleAutoSync={() => setAutoSyncPreview((prev) => !prev)}
+                onNavigateToEditor={handleNavigateFromPdf}
                 widthPx={previewWidth}
                 isFullWidth={isCompact || !showEditor}
                 isCompact={isCompact}
                 onMinimize={isCompact || (!showSidebar && !showEditor) ? undefined : togglePreview}
-                onMaximize={isCompact ? undefined : () => focusPane('preview')}
+                onMaximize={isCompact ? undefined : handleFocusPreviewPane}
                 onRestoreLayout={restoreAllPanes}
                 isMaximized={!isCompact && !showSidebar && !showEditor}
               />
@@ -1310,6 +1536,7 @@ export const App: React.FC = () => {
       <TemplateCustomizerModal
         isOpen={isCustomizerOpen}
         onClose={() => setIsCustomizerOpen(false)}
+        initialTab={customizerInitialTab}
         config={effectiveProject.templateConfig ?? DEFAULT_TEMPLATE_CONFIG}
         metadata={project.metadata}
         templateType={effectiveProject.templateType}

@@ -126,6 +126,10 @@ describe('RDJ-03 — Modelo Colaborativo Yjs (.redija v2)', () => {
     expect(parsedRaw.yjsState.length).toBeGreaterThan(10);
     expect(Object.keys(parsedRaw.assets).length).toBe(1);
     expect(Object.values(parsedRaw.assets)[0]).toBe(tinyPng);
+    // O Base64 da imagem deve aparecer uma única vez em todo o JSON (somente em `assets`)
+    expect(json.split(tinyPng).length - 1).toBe(1);
+    // Payload compactado (sem indentação multi-linha)
+    expect(json.includes('\n  ')).toBe(false);
 
     const { project: restored } = parseRedijaPayload(json, { assignNewId: false });
     expect(restored.id).toBe(project.id);
@@ -134,6 +138,15 @@ describe('RDJ-03 — Modelo Colaborativo Yjs (.redija v2)', () => {
     expect(restored.writingGoals?.targetValue).toBe(10000);
     expect(restored.metadata.institutionLogoDataUrl).toBe(tinyPng);
     expect(restored.blocks.find((b) => b.id === 'img-1')?.meta?.imageDataUrl).toBe(tinyPng);
+
+    // Fallback (v2 sem yjsState válido / acima do teto): ainda rehidrata `assets` a partir do snapshot
+    const fallbackPayload = JSON.parse(json) as Record<string, unknown>;
+    delete fallbackPayload.yjsState;
+    const { project: fallbackRestored } = parseRedijaPayload(JSON.stringify(fallbackPayload), {
+      assignNewId: false,
+    });
+    expect(fallbackRestored.metadata.institutionLogoDataUrl).toBe(tinyPng);
+    expect(fallbackRestored.blocks.find((b) => b.id === 'img-1')?.meta?.imageDataUrl).toBe(tinyPng);
   });
 
   it('converte arquivo legado .redija v1 transparentemente para v2 e lança CollabConversionError com backup bruto em JSON inválido', () => {
@@ -263,6 +276,32 @@ describe('RDJ-03 — Modelo Colaborativo Yjs (.redija v2)', () => {
     expect(afterUndo.blocks.find((b) => b.id === 'b2')?.content).toBe('Primeiro parágrafo do estudo.');
     expect(afterUndo.blocks.find((b) => b.id === 'b3')?.content).toBe('Editado remotamente por colega');
   });
+
+  it('syncProjectIntoYDoc com prevProject pula subárvores inalteradas e sincroniza apenas o bloco editado', () => {
+    const base = makeBaseProject();
+    const { ydoc, assets } = projectToYDoc(base);
+
+    const edited: DocumentProject = {
+      ...base,
+      blocks: [
+        base.blocks[0],
+        { ...base.blocks[1], content: 'Parágrafo editado rapidamente.' },
+        base.blocks[2],
+      ],
+    };
+
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    try {
+      syncProjectIntoYDoc(ydoc, edited, assets, LOCAL_YJS_ORIGIN, base);
+      expect(stringifySpy).not.toHaveBeenCalled();
+    } finally {
+      stringifySpy.mockRestore();
+    }
+
+    const restored = yDocToProject(ydoc, assets, edited);
+    expect(restored.blocks.find((b) => b.id === 'b2')?.content).toBe('Parágrafo editado rapidamente.');
+    expect(restored.blocks.find((b) => b.id === 'b3')?.content).toBe('Segundo parágrafo do estudo.');
+  });
 });
 
 describe('RDJ-03 — Google Drive Sharing, Somente Leitura e Rota /abrir', () => {
@@ -365,5 +404,60 @@ describe('RDJ-03 — Servidor Efêmero server-collab (InMemoryCollabHub)', () =>
     hub.removePeer('room-1', editorPeer!);
     expect(hub.hasRoom('room-1')).toBe(false);
     expect(hub.getActiveRoomCount()).toBe(0);
+  });
+
+  it('reconcilia meta de tabelas e formats de forma determinística por updatedAt (sem depender de clientID aleatório)', () => {
+    const base = makeBaseProject({
+      blocks: [
+        {
+          id: 'tbl-1',
+          type: 'table',
+          content: '',
+          meta: {
+            caption: 'Tabela 1',
+            source: 'Autor (2026)',
+            tableMerges: [{ row: 0, col: 0, rowspan: 1, colspan: 2 }],
+          },
+        },
+      ],
+    });
+
+    const olderLocal: DocumentProject = {
+      ...base,
+      updatedAt: '2026-10-10T10:00:00.000Z',
+      blocks: [
+        {
+          ...base.blocks[0],
+          meta: {
+            caption: 'Tabela 1 (antiga)',
+            source: 'Fonte antiga',
+            tableMerges: [{ row: 0, col: 0, rowspan: 1, colspan: 2 }],
+          },
+        },
+      ],
+    };
+
+    const newerRemote: DocumentProject = {
+      ...base,
+      updatedAt: '2026-10-10T12:00:00.000Z',
+      blocks: [
+        {
+          ...base.blocks[0],
+          meta: {
+            caption: 'Tabela 1 (atualizada)',
+            source: 'Fonte atualizada',
+            tableMerges: [{ row: 0, col: 0, rowspan: 2, colspan: 2 }],
+          },
+        },
+      ],
+    };
+
+    // Executa múltiplas vezes para garantir independência do clientID aleatório do Y.Doc
+    for (let i = 0; i < 10; i++) {
+      const { mergedProject } = mergeCollaborativeProjects(olderLocal, newerRemote);
+      expect(mergedProject.blocks[0].meta?.caption).toBe('Tabela 1 (atualizada)');
+      expect(mergedProject.blocks[0].meta?.source).toBe('Fonte atualizada');
+      expect(mergedProject.blocks[0].meta?.tableMerges?.[0]?.rowspan).toBe(2);
+    }
   });
 });

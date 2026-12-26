@@ -21,6 +21,35 @@ const EQUATION_SNIPPETS = [
   { label: '≈', snippet: 'approx ' },
 ];
 
+const CODE_LANGUAGES = [
+  { value: 'python', label: 'Python' },
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'typescript', label: 'TypeScript' },
+  { value: 'sql', label: 'SQL' },
+  { value: 'c', label: 'C' },
+  { value: 'cpp', label: 'C++' },
+  { value: 'csharp', label: 'C#' },
+  { value: 'java', label: 'Java' },
+  { value: 'rust', label: 'Rust' },
+  { value: 'go', label: 'Go' },
+  { value: 'r', label: 'R' },
+  { value: 'matlab', label: 'MATLAB' },
+  { value: 'julia', label: 'Julia' },
+  { value: 'php', label: 'PHP' },
+  { value: 'kotlin', label: 'Kotlin' },
+  { value: 'swift', label: 'Swift' },
+  { value: 'bash', label: 'Bash / Shell' },
+  { value: 'html', label: 'HTML' },
+  { value: 'css', label: 'CSS' },
+  { value: 'json', label: 'JSON' },
+  { value: 'yaml', label: 'YAML' },
+  { value: 'xml', label: 'XML' },
+  { value: 'latex', label: 'LaTeX' },
+  { value: 'typst', label: 'Typst' },
+  { value: 'dockerfile', label: 'Dockerfile' },
+  { value: 'txt', label: 'Pseudocódigo / Texto' },
+];
+
 interface CodeAndMathBlockItemsProps {
   block: Block;
   autoFocus: boolean;
@@ -28,23 +57,30 @@ interface CodeAndMathBlockItemsProps {
   onUpdateMeta: (id: string, meta: NonNullable<Block['meta']>) => void;
 }
 
-export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
+export const CodeAndMathBlockItems = React.memo<CodeAndMathBlockItemsProps>(({
   block,
   autoFocus,
   onUpdateContent,
   onUpdateMeta,
 }) => {
   if (block.type === 'equation') {
+    const isNumbered = block.meta?.equationNumbered !== false;
     return (
       <div className="border border-indigo-200 rounded-xl p-4 bg-indigo-50/30 space-y-3 text-xs">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-indigo-900 flex items-center gap-1.5">
             <Sigma className="w-4 h-4 text-indigo-600" />
             Equação Matemática
           </span>
-          <span className="text-xs text-slate-500">
-            Clique nos botões abaixo para inserir símbolos
-          </span>
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer bg-white px-2 py-1 rounded border border-indigo-200">
+            <input
+              type="checkbox"
+              checked={isNumbered}
+              onChange={(e) => onUpdateMeta(block.id, { equationNumbered: e.target.checked })}
+              className="rounded text-indigo-600"
+            />
+            <span>Numerar equação (1)</span>
+          </label>
         </div>
 
         {/* Barra Visual de Símbolos e Estruturas Matemáticas */}
@@ -63,6 +99,12 @@ export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
 
         <input
           type="text"
+          autoComplete="off"
+          spellCheck={false}
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -74,31 +116,73 @@ export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
   }
 
   if (block.type === 'code') {
+    const lineNumbers = Boolean(block.meta?.codeLineNumbers);
+    const labelPrefix = block.meta?.codeLabelPrefix ?? 'Algoritmo';
+    const hideSource = Boolean(block.meta?.hideSource);
     return (
       <div className="border border-sky-200 rounded-xl p-4 bg-slate-50/80 space-y-3 text-xs">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-slate-800 flex items-center gap-1.5">
             <Code2 className="w-4 h-4 text-sky-600" />
             Bloco de Código-Fonte / Algoritmo
           </span>
-          <select
-            aria-label="Linguagem do código"
-            value={block.meta?.language || 'python'}
-            onChange={(e) => onUpdateMeta(block.id, { language: e.target.value })}
-            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-600"
-          >
-            <option value="python">Python</option>
-            <option value="javascript">JavaScript / TypeScript</option>
-            <option value="sql">SQL</option>
-            <option value="c">C / C++</option>
-            <option value="java">Java</option>
-            <option value="r">R</option>
-            <option value="txt">Pseudocódigo / Texto</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Linguagem do código"
+              value={block.meta?.language || 'python'}
+              onChange={(e) => onUpdateMeta(block.id, { language: e.target.value })}
+              className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-600"
+            >
+              {CODE_LANGUAGES.map((lang) => (
+                <option key={lang.value} value={lang.value}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Prefixo do rótulo do código"
+              value={labelPrefix}
+              onChange={(e) => onUpdateMeta(block.id, { codeLabelPrefix: e.target.value })}
+              title="Prefixo exibido antes do título do código"
+              className="px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-600"
+            >
+              <option value="Algoritmo">Rótulo: Algoritmo</option>
+              <option value="Código">Rótulo: Código</option>
+              <option value="Listagem">Rótulo: Listagem</option>
+              <option value="Quadro">Rótulo: Quadro</option>
+              <option value="none">Sem prefixo</option>
+            </select>
+
+            <label className="inline-flex items-center gap-1 text-xs text-slate-700 cursor-pointer bg-white px-2 py-1 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                checked={lineNumbers}
+                onChange={(e) => onUpdateMeta(block.id, { codeLineNumbers: e.target.checked })}
+                className="rounded text-sky-600"
+              />
+              <span>Nº linhas</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1 text-xs text-slate-700 cursor-pointer bg-white px-2 py-1 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                checked={hideSource}
+                onChange={(e) => onUpdateMeta(block.id, { hideSource: e.target.checked })}
+                className="rounded text-sky-600"
+              />
+              <span>Ocultar fonte</span>
+            </label>
+          </div>
         </div>
 
         <input
           type="text"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.meta?.caption || ''}
           onChange={(e) => onUpdateMeta(block.id, { caption: e.target.value })}
           placeholder="Título do Algoritmo / Código (ex: Cálculo da regressão linear)"
@@ -107,6 +191,12 @@ export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
 
         <textarea
           rows={5}
+          autoComplete="off"
+          spellCheck={false}
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -114,13 +204,20 @@ export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
           className="w-full font-mono text-xs p-3 bg-slate-900 text-slate-100 rounded-lg focus:outline-none leading-relaxed"
         />
 
-        <input
-          type="text"
-          value={block.meta?.source || ''}
-          onChange={(e) => onUpdateMeta(block.id, { source: e.target.value })}
-          placeholder="Fonte (ex: Elaborado pelo autor)"
-          className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-sky-600"
-        />
+        {!hideSource && (
+          <input
+            type="text"
+            autoComplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
+            value={block.meta?.source || ''}
+            onChange={(e) => onUpdateMeta(block.id, { source: e.target.value })}
+            placeholder="Fonte (ex: Elaborado pelo autor)"
+            className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-sky-600"
+          />
+        )}
       </div>
     );
   }
@@ -139,6 +236,12 @@ export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
         </div>
         <textarea
           rows={4}
+          autoComplete="off"
+          spellCheck={false}
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -158,4 +261,5 @@ export const CodeAndMathBlockItems: React.FC<CodeAndMathBlockItemsProps> = ({
       <div className="flex-1 border-t border-dashed border-slate-300" />
     </div>
   );
-};
+});
+CodeAndMathBlockItems.displayName = 'CodeAndMathBlockItems';

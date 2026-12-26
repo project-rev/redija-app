@@ -249,6 +249,19 @@ export const DOCS_SECTIONS: DocTrackSection[] = [
         ],
       },
       {
+        id: 'imagens-otimizacao-limites',
+        badge: 'Imagens & Desempenho',
+        title: 'Figuras (PNG, JPG, WebP e GIF), Avisos de Mídia e Otimização Local',
+        summary:
+          'O editor aceita PNG, JPEG, WebP e GIF até o limite de 250 MB por projeto sem recomprimir seus arquivos sem permissão, exibindo avisos opcionais quando imagens pesadas podem impactar a compilação local.',
+        bullets: [
+          'Avisos unitários não bloqueantes: ao enviar uma figura acima de 5 MB (atenção forte acima de 12 MB) ou resolução acima de 2500 px / 6 MP (forte acima de 4500 px), o bloco exibe o peso e as dimensões com opções de "Otimizar para impressão", "Manter original" ou compressão manual externa (Squoosh).',
+          'Otimização 100% local e opcional em Web Worker: quando acionada por você, redimensiona proporcionalmente para até 2500 px e converte para WebP/JPEG (~85%) fora da thread principal, preservando transparência e mantendo o original caso não haja redução real em bytes.',
+          'Avisos acumulados por projeto: acima de 25/50 imagens ou 65/115 MB totais, um aviso discreto explica o impacto na RAM/VRAM do Typst WASM e no download inicial em outro dispositivo, com botão "Otimizar figuras pesadas" em lote (sequencial e cancelável) e opção de dispensar por faixa.',
+          'Importações de backups .redija e documentos .docx preservam as imagens originais sem recompressão silenciosa.',
+        ],
+      },
+      {
         id: 'ditado-voz-formalizacao',
         badge: 'Acessibilidade & Voz',
         title: 'Ditado por Voz em Português (/ditar) e Formalização Acadêmica',

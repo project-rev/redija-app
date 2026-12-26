@@ -5,7 +5,7 @@ import {
   DocumentProject,
   SidebarConfig,
 } from '@/types/document';
-import { runDocumentLinter } from '@/core/transpiler/linters';
+import { DocumentLintReport, runDocumentLinter } from '@/core/transpiler/linters';
 import { buildReadinessReport, ReadinessReport } from '@/core/transpiler/readiness';
 import {
   ContextualGuideMode,
@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { PaneWindowControls } from '@/components/ui/PaneWindowControls';
 import type { StreakStats } from '@/core/journey/streakTracker';
+import type { SidebarAccordionId, SyncSectionId } from '@/core/typst/syncAnchors';
 
 interface SidebarProps {
   widthPx?: number;
@@ -50,6 +51,7 @@ interface SidebarProps {
   onOpenAbntGuide?: () => void;
   onOpenGuide?: (mode: ContextualGuideMode) => void;
   onOpenReadinessCheck?: () => void;
+  lintReport?: DocumentLintReport;
   readinessReport?: ReadinessReport;
   onRemoveReference: (id: string) => void;
   onMinimize?: () => void;
@@ -65,11 +67,17 @@ interface SidebarProps {
   unlockedAchievementsCount?: number;
   totalAchievementsCount?: number;
   onOpenJourneyModal?: () => void;
+  /** Solicitação externa (ex.: clique no PDF) para expandir uma seção colapsável. */
+  openSectionRequest?: { accordion: SidebarAccordionId; nonce: number } | null;
+  /** Rola a prévia do PDF para a seção correspondente. */
+  onLocateInPdf?: (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => void;
+  /** Notifica foco em uma seção para o modo "Acompanhar edição" no PDF. */
+  onFocusSection?: (sectionId: SyncSectionId, fallbackSectionIds?: SyncSectionId[]) => void;
   /** Modo somente leitura para convidados com permissão de leitura (`canEdit === false`). */
   readOnly?: boolean;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar = React.memo<SidebarProps>(({
   widthPx,
   isCompact = false,
   project,
@@ -87,6 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAbntGuide,
   onOpenGuide,
   onOpenReadinessCheck,
+  lintReport: externalLintReport,
   readinessReport: externalReadinessReport,
   onRemoveReference,
   onMinimize,
@@ -98,6 +107,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   unlockedAchievementsCount = 0,
   totalAchievementsCount = 0,
   onOpenJourneyModal,
+  openSectionRequest,
+  onLocateInPdf,
+  onFocusSection,
   readOnly = false,
 }) => {
   const isFullBleed = isCompact || widthPx == null;
@@ -113,8 +125,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [project, capabilities],
   );
   const lintReport = useMemo(
-    () => runDocumentLinter(project, capabilities),
-    [project, capabilities],
+    () => externalLintReport ?? runDocumentLinter(project, capabilities),
+    [externalLintReport, project, capabilities],
   );
   const readinessReport = useMemo(
     () =>
@@ -262,12 +274,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
             capabilities={capabilities}
             onUpdateField={updateField}
             onOpenTemplateCustomizer={onOpenTemplateCustomizer}
+            forceOpenNonce={
+              openSectionRequest?.accordion === 'identification'
+                ? openSectionRequest.nonce
+                : undefined
+            }
+            onLocateInPdf={
+              onLocateInPdf ? () => onLocateInPdf('cover', ['title_page']) : undefined
+            }
+            onFocusSection={
+              onFocusSection ? () => onFocusSection('cover', ['title_page']) : undefined
+            }
           />
 
           <SidebarPreTextualsSection
             metadata={metadata}
             capabilities={capabilities}
             onUpdateField={updateField}
+            forceOpenNonce={
+              openSectionRequest?.accordion === 'pretextuals'
+                ? openSectionRequest.nonce
+                : undefined
+            }
+            onLocateInPdf={
+              onLocateInPdf
+                ? () =>
+                    onLocateInPdf('approval_sheet', [
+                      'dedicatory',
+                      'acknowledgments',
+                      'epigraph',
+                      'list_figures',
+                      'list_boxes',
+                      'list_tables',
+                      'abbreviations',
+                      'symbols',
+                      'title_page',
+                      'cover',
+                    ])
+                : undefined
+            }
+            onFocusSection={onFocusSection}
           />
 
           <SidebarAbstractSection
@@ -276,6 +322,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             capabilities={capabilities}
             onUpdateField={updateField}
             onUpdateFields={(patch) => onChangeMetadata({ ...metadata, ...patch })}
+            forceOpenNonce={
+              openSectionRequest?.accordion === 'abstract' ? openSectionRequest.nonce : undefined
+            }
+            onLocateInPdf={
+              onLocateInPdf ? () => onLocateInPdf('abstract', ['abstract_foreign']) : undefined
+            }
+            onFocusSection={
+              onFocusSection ? () => onFocusSection('abstract', ['abstract_foreign']) : undefined
+            }
           />
 
           <SidebarReferencesSection
@@ -288,12 +343,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onUpdateReference={onUpdateReference}
             onOpenTemplateCustomizer={onOpenTemplateCustomizer}
             onRemoveReference={onRemoveReference}
+            onLocateInPdf={onLocateInPdf ? () => onLocateInPdf('references') : undefined}
           />
 
           <SidebarPostTextualsSection
             metadata={metadata}
             capabilities={capabilities}
             onUpdateField={updateField}
+            forceOpenNonce={
+              openSectionRequest?.accordion === 'posttextuals'
+                ? openSectionRequest.nonce
+                : undefined
+            }
+            onLocateInPdf={
+              onLocateInPdf
+                ? () => onLocateInPdf('glossary', ['appendices', 'annexes'])
+                : undefined
+            }
+            onFocusSection={onFocusSection}
           />
 
           <SidebarPreservedFieldsSection
@@ -324,4 +391,5 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
     </>
   );
-};
+});
+Sidebar.displayName = 'Sidebar';

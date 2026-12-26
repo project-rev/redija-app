@@ -22,4 +22,46 @@ describe('useDriveSyncOrchestrator helpers', () => {
     };
     expect(getProjectContentSignature(base)).not.toBe(getProjectContentSignature(contentChanged));
   });
+
+  it('getProjectContentSignature usa hashes leves em vez de embutir Base64 e detecta troca de imagem', () => {
+    const base = createProjectFromTemplate('artigo', 'Artigo Figuras');
+    const bigBase64A = `data:image/png;base64,${'A'.repeat(20_000)}`;
+    const bigBase64B = `data:image/png;base64,${'B'.repeat(20_000)}`;
+
+    const withImgA = {
+      ...base,
+      blocks: [
+        ...base.blocks,
+        {
+          id: 'fig-1',
+          type: 'image' as const,
+          content: '',
+          meta: {
+            subImages: [{ id: 'sub-1', dataUrl: bigBase64A, mime: 'image/png', label: '' }],
+          },
+        },
+      ],
+    };
+    const withImgB = {
+      ...base,
+      blocks: [
+        ...base.blocks,
+        {
+          id: 'fig-1',
+          type: 'image' as const,
+          content: '',
+          meta: {
+            subImages: [{ id: 'sub-1', dataUrl: bigBase64B, mime: 'image/png', label: '' }],
+          },
+        },
+      ],
+    };
+
+    const sigA = getProjectContentSignature(withImgA);
+    const sigB = getProjectContentSignature(withImgB);
+
+    expect(sigA).not.toContain('AAAAAAAAAA');
+    expect(sigA.length).toBeLessThan(5_000);
+    expect(sigA).not.toBe(sigB);
+  });
 });

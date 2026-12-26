@@ -3,6 +3,7 @@
 // =====================================================================
 
 import { DEFAULT_TEMPLATE_CONFIG, DocumentProject } from '@/types/document';
+import { getInstitutionalTemplateBySlug } from '@/core/templates/institutions/registry';
 import { TemplateCapabilities } from '@/core/templates/templateCapabilities';
 import { auditCitationsAndReferences, countWords } from '../abntLinter';
 import { DocumentLintReport, LinterWarning } from '../linters/types';
@@ -100,8 +101,23 @@ export function buildReadinessReport(
   project: DocumentProject,
   capabilities: TemplateCapabilities,
   lintReport: DocumentLintReport,
-  institutionalExtension?: InstitutionalChecklistExtension,
+  explicitInstitutionalExtension?: InstitutionalChecklistExtension,
 ): ReadinessReport {
+  const instModel =
+    !explicitInstitutionalExtension && project.institutionalTemplateSlug
+      ? getInstitutionalTemplateBySlug(project.institutionalTemplateSlug)
+      : undefined;
+  const institutionalExtension: InstitutionalChecklistExtension | undefined =
+    explicitInstitutionalExtension ??
+    (instModel
+      ? {
+          institutionName: instModel.institutionName,
+          institutionAcronym: instModel.institutionAcronym,
+          abstractMinWords: instModel.linterOverrides?.abstractMinWords,
+          abstractMaxWords: instModel.linterOverrides?.abstractMaxWords,
+        }
+      : undefined);
+
   const items: ChecklistItem[] = [];
   const handledLintIds = new Set<string>();
   const effectiveType = capabilities.effectiveType;
@@ -536,6 +552,7 @@ export function buildReadinessReport(
 
   if (
     !lintReport.isPausedAbnt &&
+    lintReport.kind === 'sanity' &&
     effectiveType !== 'em_branco' &&
     effectiveType !== 'poster' &&
     effectiveType !== 'universe_custom' &&

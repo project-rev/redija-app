@@ -1,10 +1,14 @@
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { config } from './config.ts';
 import { runPandoc } from './pandoc.ts';
 import { findUnsafeLatexIncludes, findUnsafeTypstIncludes, resolveInside } from './pathSafety.ts';
 import { ImportError, safeUnzip } from './zip.ts';
+
+const execFileAsync = promisify(execFile);
 
 export type SourceFormat = 'docx' | 'latex' | 'markdown' | 'typst';
 
@@ -27,7 +31,21 @@ export interface ConvertResponse {
   bibliography: unknown[];
   /** Fonte do arquivo principal (LaTeX/Typst) para extração de metadados de template no front. */
   mainSource?: string;
+  /** Contagem de ambientes no fonte LaTeX (tabelas, figuras…), para o relatório de compatibilidade. */
+  sourceStats?: SourceStats;
+  /** Pacotes `.sty` do próprio projeto carregados no documento (ex.: `cchetex`). */
+  localPackages?: string[];
+  /** Siglas declaradas com `\newacronym`/`\newabbreviation` ("SIGLA: descrição"). */
+  acronyms?: string[];
   warnings: string[];
+}
+
+export interface SourceStats {
+  tables: number;
+  figures: number;
+  subfigures: number;
+  acronyms: number;
+  listings: number;
 }
 
 const PANDOC_READER: Record<SourceFormat, string> = {
@@ -56,9 +74,9 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 /** Arquivos de texto que o Pandoc lê (principal, incluídos, pacotes e bibliografia). */
-const TEXT_SOURCE_FILE = /\.(tex|latex|typ|md|markdown|bib|sty|cls)$/i;
-/** Os que o serviço também lê para escolher o principal e validar includes. */
-const CACHED_TEXT_FILE = /\.(tex|latex|typ|md|markdown)$/i;
+const TEXT_SOURCE_FILE = /\.(tex|latex|typ|md|markdown|bib|sty|cls|ltx|def|cfg|clo|bbx|cbx)$/i;
+/** Os que o serviço mantém em cache para escolher o principal e validar includes/pacotes locais. */
+const CACHED_TEXT_FILE = /\.(tex|latex|typ|md|markdown|sty|cls|ltx|def|cfg|clo|bbx|cbx)$/i;
 
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -189,7 +207,16 @@ export function normalizeAbntexEnvironments(source: string): string {
     // \setlength antes do primeiro \item impede o Pandoc de reconhecer a lista
     .replace(/\\setlength\s*\{\\(?:parskip|itemsep|parsep|topsep)\}\s*\{[^}]*\}/g, '')
     // Linha-modelo de tabulação (`xxxx \= xxxx \kill`) do ambiente tabbing não é conteúdo
-    .replace(/^[^\n%]*\\kill[ \t]*$/gm, '');
+    .replace(/^[^\n%]*\\kill[ \t]*$/gm, '')
+    // `\centering{...}`: o Pandoc descarta o argumento (a linha "Fonte:" some). Vira um grupo `{...}`
+    .replace(/\\centering\s*\{/g, '{')
+    // `\resizebox{L}{A}{<tabela>}` e similares são só ajuste de tamanho: o Pandoc perderia a tabela
+    .replace(/\\(?:resizebox\*?|scalebox|adjustbox)\s*\{[^{}]*\}\s*(?:\{[^{}]*\}\s*)?\{/g, '{')
+    // Opções do `lstlisting` (literate, basicstyle…) vazam para o código: mantém só a linguagem
+    .replace(/\\begin\{lstlisting\}\s*\[((?:[^[\]]|\[[^\]]*\])*)\]/g, (_w, opts: string) => {
+      const lang = opts.match(/language\s*=\s*\{?([A-Za-z+#]+)\}?/)?.[1];
+      return lang ? `\\begin{lstlisting}[language=${lang}]` : '\\begin{lstlisting}';
+    });
 
   out = out.replace(TABLE_ENV, (env) =>
     env
@@ -197,6 +224,137 @@ export function normalizeAbntexEnvironments(source: string): string {
       .replace(/\\end(?:firsthead|head|foot|lastfoot)\b/g, ''),
   );
   return out;
+}
+
+/** Ambientes de pré-texto cujo conteúdo costuma vir de `\input{...}` e que o Pandoc não expande bem. */
+const INPUT_IN_ENV = /\\begin\{(siglas|simbolos|epigrafe|dedicatoria)\}([\s\S]*?)\\end\{\1\}/g;
+
+const NEWACRONYM = new RegExp(
+  String.raw`\\(?:newacronym|newabbreviation)\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*(${BRACED_ARG})\s*(${BRACED_ARG})(?:\s*${BRACED_ARG})?`,
+  'g',
+);
+
+/** Converte `\newacronym{chave}{SIGLA}{descrição}` (glossaries) em `\item[SIGLA] descrição`. */
+export function acronymsToItems(text: string): string {
+  return text.replace(
+    NEWACRONYM,
+    (_w, short: string, long: string) => `\n\\item[${short.slice(1, -1)}] ${long.slice(1, -1)}\n`,
+  );
+}
+
+/** Deixa o conteúdo da epígrafe só com o texto (sem minipage, flushright, vspace, \textit{…} externo). */
+function simplifyEpigraph(body: string): string {
+  let out = body
+    .replace(/\\(?:begin|end)\{(?:flushright|flushleft|center|minipage)\}(?:\s*\{[^{}]*\})?/g, ' ')
+    .replace(/\\vspace\*?\s*\{[^{}]*\}/g, '')
+    .trim();
+  const wrapped = out.match(/^\\(?:textit|emph)\s*\{([\s\S]*)\}$/);
+  if (wrapped) out = wrapped[1].trim();
+  return out;
+}
+
+/**
+ * Traz o conteúdo de `\input{arquivo}` para dentro dos ambientes siglas/simbolos/epigrafe/dedicatoria
+ * (o Pandoc os deixaria como `Div` vazia) e ajusta o texto para virar lista/parágrafos.
+ */
+export function inlineEnvironmentInputs(
+  source: string,
+  mainFile: string,
+  readText: (f: string) => string | undefined,
+): string {
+  const mainDir = path.posix.dirname(mainFile);
+  const read = (name: string): string | undefined => {
+    const clean = name.trim().replace(/^"|"$/g, '');
+    const base = path.posix.normalize(path.posix.join(mainDir === '.' ? '' : mainDir, clean));
+    for (const candidate of [base, `${base}.tex`]) {
+      const text = readText(candidate);
+      if (text !== undefined) return text;
+    }
+    return undefined;
+  };
+  return source.replace(INPUT_IN_ENV, (whole, env: string, body: string) => {
+    const expanded = stripLatexComments(body).replace(/\\(?:input|include)\s*\{([^}]+)\}/g, (_w, name: string) =>
+      stripLatexComments(read(name) ?? ''),
+    );
+    if (expanded === stripLatexComments(body)) return whole;
+    const content = env === 'epigrafe' ? simplifyEpigraph(expanded) : acronymsToItems(expanded);
+    return `\\begin{${env}}\n${content}\n\\end{${env}}`;
+  });
+}
+
+/**
+ * Coleta os textos `.tex` efetivamente incluídos a partir de `mainFile` (seguindo `\input`/`\include`
+ * não comentados). Evita contar arquivos órfãos/comentados no `.zip` nas estatísticas de compatibilidade.
+ */
+export function collectIncludedTexTexts(
+  mainFile: string,
+  readText: (f: string) => string | undefined,
+): string[] {
+  const mainDir = path.posix.dirname(mainFile);
+  const resolve = (name: string, fromDir: string): string | undefined => {
+    const clean = name.trim().replace(/^"|"$/g, '');
+    if (!clean || clean.includes('\\')) return undefined;
+    for (const baseDir of [fromDir, mainDir]) {
+      const joined = path.posix.normalize(path.posix.join(baseDir === '.' ? '' : baseDir, clean));
+      for (const candidate of [joined, `${joined}.tex`]) {
+        if (readText(candidate) !== undefined) return candidate;
+      }
+    }
+    return undefined;
+  };
+
+  const seen = new Set<string>([mainFile]);
+  const queue = [mainFile];
+  const texts: string[] = [];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const text = readText(current);
+    if (text === undefined) continue;
+    texts.push(text);
+    const currentDir = path.posix.dirname(current);
+    for (const m of stripLatexComments(text).matchAll(/\\(?:input|include|subfile)\s*\{([^}]+)\}/g)) {
+      const target = resolve(m[1], currentDir);
+      if (target && !seen.has(target)) {
+        seen.add(target);
+        queue.push(target);
+      }
+    }
+  }
+  return texts;
+}
+
+/** Siglas de `\newacronym{chave}{SIGLA}{descrição}` nos arquivos incluídos, como "SIGLA: descrição". */
+export function extractAcronyms(texts: string[]): string[] {
+  const seen = new Set<string>();
+  for (const raw of texts) {
+    for (const m of stripLatexComments(raw).matchAll(NEWACRONYM)) {
+      seen.add(`${m[1].slice(1, -1).trim()}: ${m[2].slice(1, -1).trim()}`);
+    }
+  }
+  return [...seen];
+}
+
+/** Totais de ambientes no fonte, para comparar com o que chegou ao projeto (relatório de compatibilidade). */
+export function countSourceStructures(texts: string[]): SourceStats {
+  const stats: SourceStats = { tables: 0, figures: 0, subfigures: 0, acronyms: 0, listings: 0 };
+  for (const raw of texts) {
+    const t = stripLatexComments(raw);
+    // Conta `table`/`quadro` que contêm `tabular`/`longtable` (ignora floats `table` usados só para código)
+    const tableFloats = t.match(/\\begin\{(?:table|quadro)\*?\}[\s\S]*?\\end\{(?:table|quadro)\*?\}/g) ?? [];
+    for (const env of tableFloats) {
+      if (/\\begin\{(?:tabular|tabularx|tabulary|longtable|array)\b/.test(env)) {
+        stats.tables += 1;
+      }
+    }
+    // `longtable` solto fora de `table`/`quadro`
+    const outsideFloats = t.replace(/\\begin\{(?:table|quadro)\*?\}[\s\S]*?\\end\{(?:table|quadro)\*?\}/g, '');
+    stats.tables += (outsideFloats.match(/\\begin\{longtable\}/g) ?? []).length;
+    stats.figures += (t.match(/\\begin\{figure\*?\}/g) ?? []).length;
+    stats.subfigures += (t.match(/\\begin\{subfigure\}/g) ?? []).length;
+    stats.acronyms += (t.match(/\\(?:newacronym|newabbreviation)\b/g) ?? []).length;
+    stats.listings += (t.match(/\\begin\{(?:lstlisting|verbatim|minted)\}/g) ?? []).length;
+  }
+  return stats;
 }
 
 /** Nomes pelos quais os .sty enviados no upload podem ser carregados (`style/ucsal` e `ucsal`). */
@@ -209,6 +367,21 @@ export function localPackageNames(files: string[]): Set<string> {
     names.add(path.posix.basename(withoutExt).toLowerCase());
   }
   return names;
+}
+
+/** Pacotes `.sty` do upload que o documento principal carrega (`\usepackage{./nao_editar/config/cchetex}`). */
+export function usedLocalPackages(mainSource: string, files: string[]): Set<string> {
+  const local = localPackageNames(files);
+  const used = new Set<string>();
+  for (const m of stripLatexComments(mainSource).matchAll(/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)) {
+    for (const raw of m[1].split(',')) {
+      const name = raw.trim().replace(/^\.\//, '').replace(/\.sty$/i, '');
+      if (name && (local.has(name.toLowerCase()) || local.has(path.posix.basename(name).toLowerCase()))) {
+        used.add(path.posix.basename(name));
+      }
+    }
+  }
+  return used;
 }
 
 /** Remove `\usepackage`/`\RequirePackage` de pacotes locais, mantendo os demais da mesma lista. */
@@ -322,25 +495,27 @@ async function convertMathToTypst(
   apiVersion: unknown,
   cwd: string,
 ): Promise<Record<string, string>> {
-  if (expressions.length === 0) return {};
+  const result: Record<string, string> = Object.create(null);
+  if (expressions.length === 0) return result;
   const blocks = expressions.flatMap((tex, i) => [
     { t: 'Para', c: [{ t: 'Str', c: `${MATH_SEPARATOR}${i}` }] },
     { t: 'Para', c: [{ t: 'Math', c: [{ t: 'InlineMath' }, tex] }] },
   ]);
   const doc = { 'pandoc-api-version': apiVersion, meta: {}, blocks };
-  const out = await runPandoc(['-f', 'json', '-t', 'typst', '--wrap=none'], {
+  const out = await runPandoc(['--sandbox', '-f', 'json', '-t', 'typst', '--wrap=none'], {
     cwd,
     stdin: JSON.stringify(doc),
   });
 
-  const result: Record<string, string> = {};
   const parts = out.split(new RegExp(`^${MATH_SEPARATOR}(\\d+)\\s*$`, 'm'));
   // parts = [antes, idx0, conteúdo0, idx1, conteúdo1, ...]
   for (let i = 1; i < parts.length; i += 2) {
     const idx = Number(parts[i]);
     let body = (parts[i + 1] ?? '').trim();
     if (body.startsWith('$') && body.endsWith('$') && body.length >= 2) body = body.slice(1, -1).trim();
-    if (expressions[idx] !== undefined && body) result[expressions[idx]] = body;
+    if (Number.isInteger(idx) && idx >= 0 && idx < expressions.length && body) {
+      result[expressions[idx]] = body;
+    }
   }
   return result;
 }
@@ -371,7 +546,7 @@ async function loadMedia(
     byBase.set(base.replace(/\.[^.]+$/, ''), f);
   }
 
-  const media: Record<string, string> = {};
+  const media: Record<string, string> = Object.create(null);
   let total = 0;
   for (const target of targets) {
     if (/^(https?:|data:)/i.test(target)) continue;
@@ -400,27 +575,56 @@ async function loadMedia(
       warnings.push(`Imagem não encontrada no upload: ${clean}`);
       continue;
     }
-    const mime = IMAGE_MIME[path.extname(found).toLowerCase()];
-    if (!mime) {
+    const ext = path.extname(found).toLowerCase();
+    let mime = IMAGE_MIME[ext];
+    let bytes: Uint8Array;
+    if (!mime && ext === '.pdf') {
+      const converted = await convertPdfFigureToPng(found, root);
+      if (!converted) {
+        warnings.push(`Figura vetorial .pdf não pôde ser convertida automaticamente (converta para PNG/SVG): ${clean}`);
+        continue;
+      }
+      mime = 'image/png';
+      bytes = converted;
+    } else if (!mime) {
       warnings.push(`Formato de imagem não suportado no editor (converta para PNG/JPG): ${clean}`);
       continue;
+    } else {
+      bytes = await readFile(found);
     }
-    const bytes = await readFile(found);
     if (bytes.byteLength > config.maxImageBytes || total + bytes.byteLength > config.maxTotalMediaBytes) {
       warnings.push(`Imagem ignorada por exceder o limite de tamanho: ${clean}`);
       continue;
     }
     total += bytes.byteLength;
-    media[target] = `data:${mime};base64,${bytes.toString('base64')}`;
+    media[target] = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
   }
   return media;
+}
+
+async function convertPdfFigureToPng(pdfPath: string, root: string): Promise<Uint8Array | null> {
+  const outPrefix = path.join(root, `.redija-pdf-fig-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const outPng = `${outPrefix}.png`;
+  try {
+    await execFileAsync(
+      'pdftocairo',
+      ['-png', '-r', '300', '-f', '1', '-l', '1', '-singlefile', pdfPath, outPrefix],
+      { timeout: 15_000 },
+    );
+    const bytes = await readFile(outPng);
+    return bytes;
+  } catch {
+    return null;
+  } finally {
+    await rm(outPng, { force: true }).catch(() => {});
+  }
 }
 
 async function convertBibliographies(bibFiles: string[], root: string, warnings: string[]): Promise<unknown[]> {
   const entries: unknown[] = [];
   for (const bib of bibFiles) {
     try {
-      const out = await runPandoc(['-f', 'bibtex', '-t', 'csljson', path.basename(bib)], {
+      const out = await runPandoc(['--sandbox', '-f', 'bibtex', '-t', 'csljson', '--', path.basename(bib)], {
         cwd: path.dirname(path.join(root, bib)),
       });
       const parsed = JSON.parse(out) as unknown;
@@ -430,6 +634,95 @@ async function convertBibliographies(bibFiles: string[], root: string, warnings:
     }
   }
   return entries;
+}
+
+const LATEX_SOURCE_EXT = /\.(tex|latex|sty|cls|ltx|def|cfg|clo|bbx|cbx)$/i;
+const LOCAL_LATEX_INCLUDE_RE =
+  /\\(?:input|include|subfile|InputIfFileExists|IfFileExists)(?![a-zA-Z@])\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}/g;
+const LOCAL_LATEX_TWO_ARG_INCLUDE_RE =
+  /\\(?:import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom)(?![a-zA-Z@])\s*\{([^}]+)\}\s*\{([^}]+)\}/g;
+const LOCAL_TYPST_INCLUDE_RE = /(?:^|[^\w-])(?:include|import)\b\s*\(?\s*"((?:[^"\\]|\\.)*)"/g;
+
+/**
+ * Inspeciona todos os arquivos LaTeX/pacotes locais (`.tex`, `.sty`, `.cls`, …) e segue
+ * recursivamente quaisquer arquivos incluídos com extensões arbitrárias (ex.: `\input{trecho.txt}`).
+ */
+export async function collectUnsafeLatexIncludesInProject(
+  files: string[],
+  mainFile: string,
+  loadText: (relPath: string) => Promise<string>,
+): Promise<string[]> {
+  const fileSet = new Set(files);
+  const mainDir = path.posix.dirname(mainFile);
+  const queue = files.filter((f) => LATEX_SOURCE_EXT.test(f));
+  const visited = new Set<string>(queue);
+  const problems: string[] = [];
+
+  const enqueueCandidate = (rawRef: string, fromDir: string) => {
+    const clean = rawRef.trim().replace(/^"|"$/g, '');
+    if (!clean || clean.includes('\\')) return;
+    for (const baseDir of [fromDir, mainDir]) {
+      const joined = path.posix.normalize(path.posix.join(baseDir === '.' ? '' : baseDir, clean));
+      for (const candidate of [joined, `${joined}.tex`, `${joined}.sty`, `${joined}.cls`]) {
+        if (fileSet.has(candidate) && !visited.has(candidate)) {
+          visited.add(candidate);
+          queue.push(candidate);
+        }
+      }
+    }
+  };
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const text = await loadText(current);
+    problems.push(...findUnsafeLatexIncludes(text));
+
+    const stripped = stripLatexComments(text);
+    const currentDir = path.posix.dirname(current);
+    for (const m of stripped.matchAll(LOCAL_LATEX_INCLUDE_RE)) {
+      enqueueCandidate(m[1], currentDir);
+    }
+    for (const m of stripped.matchAll(LOCAL_LATEX_TWO_ARG_INCLUDE_RE)) {
+      enqueueCandidate(path.posix.join(m[1].trim(), m[2].trim()), currentDir);
+    }
+  }
+
+  return problems;
+}
+
+/**
+ * Inspeciona todos os arquivos `.typ` e segue recursivamente alvos locais de `include`/`import`
+ * mesmo que usem outra extensão (ex.: `#include "capitulo.txt"`).
+ */
+export async function collectUnsafeTypstIncludesInProject(
+  files: string[],
+  loadText: (relPath: string) => Promise<string>,
+): Promise<string[]> {
+  const fileSet = new Set(files);
+  const queue = files.filter((f) => /\.typ$/i.test(f));
+  const visited = new Set<string>(queue);
+  const problems: string[] = [];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const text = await loadText(current);
+    problems.push(...findUnsafeTypstIncludes(text));
+
+    const currentDir = path.posix.dirname(current);
+    for (const m of text.matchAll(LOCAL_TYPST_INCLUDE_RE)) {
+      const target = m[1];
+      if (!target || target.startsWith('@')) continue;
+      const resolved = target.startsWith('/')
+        ? path.posix.normalize(target.slice(1))
+        : path.posix.normalize(path.posix.join(currentDir === '.' ? '' : currentDir, target));
+      if (fileSet.has(resolved) && !visited.has(resolved)) {
+        visited.add(resolved);
+        queue.push(resolved);
+      }
+    }
+  }
+
+  return problems;
 }
 
 /**
@@ -443,6 +736,7 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
   }
 
   const root = await mkdtemp(path.join(os.tmpdir(), 'redija-import-'));
+  await chmod(root, 0o700).catch(() => {});
   try {
     let files: string[];
     if (uploadFormat === 'zip') {
@@ -458,6 +752,17 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
 
     const textCache = new Map<string, string>();
     const readText = (f: string): string => textCache.get(f) ?? '';
+    const loadOrDecodeText = async (f: string): Promise<string> => {
+      const cached = textCache.get(f);
+      if (cached !== undefined) return cached;
+      const abs = resolveInside(root, f);
+      if (!abs) return '';
+      const { text, transcoded } = decodeTextSource(await readFile(abs));
+      if (transcoded) await writeFile(abs, text, 'utf8');
+      textCache.set(f, text);
+      return text;
+    };
+
     for (const f of files) {
       if (!TEXT_SOURCE_FILE.test(f)) continue;
       const abs = path.join(root, f);
@@ -476,17 +781,13 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
 
     // Bloqueia leituras fora da pasta do upload antes de chamar o Pandoc
     if (format === 'latex') {
-      const unsafe = files
-        .filter((f) => /\.(tex|latex|sty|cls)$/i.test(f))
-        .flatMap((f) => findUnsafeLatexIncludes(textCache.get(f) ?? ''));
+      const unsafe = await collectUnsafeLatexIncludesInProject(files, mainFile, loadOrDecodeText);
       if (unsafe.length > 0) {
         throw new ImportError(`O documento referencia arquivos fora do projeto: ${unsafe.slice(0, 3).join(', ')}`);
       }
     }
     if (format === 'typst') {
-      const unsafe = files
-        .filter((f) => /\.typ$/i.test(f))
-        .flatMap((f) => findUnsafeTypstIncludes(textCache.get(f) ?? ''));
+      const unsafe = await collectUnsafeTypstIncludesInProject(files, loadOrDecodeText);
       if (unsafe.length > 0) {
         throw new ImportError(`O documento referencia arquivos fora do projeto: ${unsafe.slice(0, 3).join(', ')}`);
       }
@@ -502,7 +803,9 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
       let mainAdjusted = textCache.get(mainFile) ?? '';
       for (const f of files.filter((name) => /\.(tex|latex)$/i.test(name))) {
         const original = textCache.get(f) ?? '';
-        let adjusted = moveTableNotesOutside(normalizeAbntexEnvironments(original));
+        let adjusted = moveTableNotesOutside(
+          normalizeAbntexEnvironments(inlineEnvironmentInputs(original, f, (name) => textCache.get(name))),
+        );
         if (ignoreLocalPackages) adjusted = removeLocalPackages(adjusted, localPackages);
         if (adjusted !== original) await writeFile(path.join(root, f), adjusted, 'utf8');
         if (f === mainFile) mainAdjusted = adjusted;
@@ -521,8 +824,13 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
       await writeFile(path.join(mainDir, inputName), stripped, 'utf8');
     }
 
-    const args = ['-f', PANDOC_READER[format], '-t', 'json', inputName];
+    const args: string[] = [];
+    if (format === 'markdown' || (uploadFormat !== 'zip' && format !== 'docx')) {
+      args.push('--sandbox');
+    }
+    args.push('-f', PANDOC_READER[format], '-t', 'json');
     if (format === 'docx') args.push('--extract-media=.redija-media');
+    args.push('--', inputName);
 
     let astJson: string;
     try {
@@ -550,15 +858,36 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
     const allFiles = await listFilesRecursive(root);
     const media = await loadMedia(images, mainDir, root, allFiles, warnings);
 
-    const bibFiles = files.filter((f) => /\.bib$/i.test(f));
-    const bibliography = await convertBibliographies(bibFiles, root, warnings);
-
     let mainSource: string | undefined;
+    let includedTexTexts: string[] | undefined;
     if (format === 'latex') {
       mainSource = expandLatexPreamble(mainFile, (f) => textCache.get(f)).slice(0, config.maxSourceEchoBytes);
+      includedTexTexts = collectIncludedTexTexts(mainFile, (f) => textCache.get(f));
     } else if (format === 'typst') {
       mainSource = (textCache.get(mainFile) ?? '').slice(0, config.maxSourceEchoBytes);
     }
+
+    const allBibFiles = files.filter((f) => /\.bib$/i.test(f));
+    let bibFiles = allBibFiles;
+    if (format === 'latex' && allBibFiles.length > 0) {
+      const texPool = [mainSource ?? '', ...(includedTexTexts ?? [])].join('\n');
+      const declaredBibs = new Set<string>();
+      for (const m of texPool.matchAll(/^[^%\n]*\\(?:bibliography|addbibresource)\s*\{([^}]+)\}/gm)) {
+        for (const raw of m[1].split(',')) {
+          const clean = raw.trim().replace(/^["']|["']$/g, '');
+          if (!clean) continue;
+          const base = path.basename(clean).toLowerCase().replace(/\.bib$/i, '');
+          if (base) declaredBibs.add(base);
+        }
+      }
+      if (declaredBibs.size > 0) {
+        const filtered = allBibFiles.filter((f) =>
+          declaredBibs.has(path.basename(f).toLowerCase().replace(/\.bib$/i, '')),
+        );
+        if (filtered.length > 0) bibFiles = filtered;
+      }
+    }
+    const bibliography = await convertBibliographies(bibFiles, root, warnings);
 
     return {
       format,
@@ -568,6 +897,9 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
       media,
       bibliography,
       mainSource,
+      sourceStats: includedTexTexts ? countSourceStructures(includedTexTexts) : undefined,
+      localPackages: format === 'latex' ? [...usedLocalPackages(textCache.get(mainFile) ?? '', files)] : undefined,
+      acronyms: includedTexTexts ? extractAcronyms(includedTexTexts) : undefined,
       warnings,
     };
   } finally {

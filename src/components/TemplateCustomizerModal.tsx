@@ -35,6 +35,7 @@ export type { TemplateCustomizerApplyPayload };
 interface TemplateCustomizerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: CustomizerTabId;
   config: TemplateConfig;
   metadata: DocumentMetadata;
   templateType?: ProjectTemplateType;
@@ -51,6 +52,7 @@ export const TemplateCustomizerModal: React.FC<TemplateCustomizerModalProps> = (
 
 const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = ({
   onClose,
+  initialTab = 'presets',
   config: initialConfig,
   metadata: initialMetadata,
   templateType: initialTemplateType,
@@ -59,7 +61,7 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
   onChangeConfig,
   onChangeMetadata,
 }) => {
-  const [activeTab, setActiveTab] = useState<CustomizerTabId>('presets');
+  const [activeTab, setActiveTab] = useState<CustomizerTabId>(initialTab);
   const [draftConfig, setDraftConfig] = useState<TemplateConfig>(() => ({ ...initialConfig }));
   const [draftMetadata, setDraftMetadata] = useState<DocumentMetadata>(() => ({
     ...initialMetadata,
@@ -91,10 +93,19 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
     draftConfig.preset === 'presentation' ||
     (draftConfig.preset === 'custom' && draftTemplateType === 'presentation');
 
+  const COSMETIC_PRESET_SAFE_FIELDS = new Set<keyof TemplateConfig>([
+    'coverLogoHeightCm',
+    'coverLogoPosition',
+    'coverLogoAlign',
+    'coverBackgroundOpacity',
+    'runningHeader',
+    'titlePageNatureWidthPct',
+  ]);
+
   const updateField = <K extends keyof TemplateConfig>(key: K, value: TemplateConfig[K]) => {
     setDraftConfig((prev) => ({
       ...prev,
-      preset: 'custom',
+      ...(COSMETIC_PRESET_SAFE_FIELDS.has(key) ? {} : { preset: 'custom' as const }),
       [key]: value,
     }));
   };
@@ -215,6 +226,50 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
     setDraftMetadata((prev) => ({
       ...prev,
       institutionLogoDataUrl: undefined,
+    }));
+  };
+
+  const handleReplaceLogoDataUrl = (dataUrl: string) => {
+    setDraftMetadata((prev) => ({
+      ...prev,
+      institutionLogoDataUrl: dataUrl,
+    }));
+  };
+
+  const handleCoverBgUpload = (file: File) => {
+    const projectBytesWithoutCoverBg = calculateProjectImageBytes(blocks, {
+      ...draftMetadata,
+      coverBackgroundImageDataUrl: undefined,
+    });
+    const check = validateImageUploadForProject(file, projectBytesWithoutCoverBg);
+    if (!check.valid) {
+      toast.error(check.error ?? 'Imagem inválida para fundo da capa.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDraftMetadata((prev) => ({
+          ...prev,
+          coverBackgroundImageDataUrl: reader.result as string,
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleReplaceCoverBgDataUrl = (dataUrl: string) => {
+    setDraftMetadata((prev) => ({
+      ...prev,
+      coverBackgroundImageDataUrl: dataUrl,
+    }));
+  };
+
+  const handleRemoveCoverBg = () => {
+    setDraftMetadata((prev) => ({
+      ...prev,
+      coverBackgroundImageDataUrl: undefined,
     }));
   };
 
@@ -362,7 +417,11 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
               scope={scope}
               onUpdateField={updateField}
               onLogoUpload={handleLogoUpload}
+              onReplaceLogoDataUrl={handleReplaceLogoDataUrl}
               onRemoveLogo={handleRemoveLogo}
+              onCoverBgUpload={handleCoverBgUpload}
+              onReplaceCoverBgDataUrl={handleReplaceCoverBgDataUrl}
+              onRemoveCoverBg={handleRemoveCoverBg}
             />
           )}
         </div>

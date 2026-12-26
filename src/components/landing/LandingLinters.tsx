@@ -26,6 +26,8 @@ interface LinterShowcaseItem {
   summary: string;
   imageLightSrc: string;
   imageDarkSrc: string;
+  imageWidth: number;
+  imageHeight: number;
   imageAlt: string;
   caption: string;
   icon: React.ReactNode;
@@ -43,8 +45,10 @@ const LINTER_ITEMS: LinterShowcaseItem[] = [
       'Audita em tempo real os requisitos das 9 normas ABNT suportadas, diferenciando automaticamente faixas de TCC/Monografia e de Artigo NBR 6022.',
     imageLightSrc: '/images/linters/linter-abnt-light.png',
     imageDarkSrc: '/images/linters/linter-abnt-dark.png',
+    imageWidth: 389,
+    imageHeight: 367,
     imageAlt:
-      'Recorte real do painel Verificador ABNT mostrando selo NBR 14724, diagnóstico de resumo e botão do Guia de Normas ABNT',
+      'Recorte real do painel Verificador ABNT mostrando selo NBR 14724, nota de conformidade, botão Verificar antes de entregar e Guia de Normas ABNT',
     caption: 'Recorte do painel lateral com selo NBR 14724 e diagnóstico do Verificador ABNT',
     icon: <GraduationCap className="w-4 h-4" />,
     checks: [
@@ -64,8 +68,10 @@ const LINTER_ITEMS: LinterShowcaseItem[] = [
       'Adapta a barra lateral para o formato oficial de simpósios da SBC: oculta pré-textuais de TCC e verifica exatamente o que o evento exige.',
     imageLightSrc: '/images/linters/linter-sbc-light.png',
     imageDarkSrc: '/images/linters/linter-sbc-dark.png',
+    imageWidth: 389,
+    imageHeight: 367,
     imageAlt:
-      'Recorte real do painel Verificador SBC mostrando selo SBC, alerta de citação ausente e acesso ao Manual de Submissão SBC',
+      'Recorte real do painel Verificador SBC mostrando selo SBC, nota de conformidade e acesso ao Manual de Submissão SBC',
     caption: 'Verificador SBC monitorando referências citadas e disponibilizando o Manual da SBC',
     icon: <Cpu className="w-4 h-4" />,
     checks: [
@@ -85,8 +91,10 @@ const LINTER_ITEMS: LinterShowcaseItem[] = [
       'Substitui checagens brasileiras por regras internacionais da IEEE: Abstract em inglês, Index Terms, citações numéricas [1] e legendas Fig./TABLE.',
     imageLightSrc: '/images/linters/linter-ieee-light.png',
     imageDarkSrc: '/images/linters/linter-ieee-dark.png',
+    imageWidth: 389,
+    imageHeight: 367,
     imageAlt:
-      'Recorte real do painel Verificador IEEE mostrando selo IEEE, alertas de Abstract e References [n] e botão de Diretrizes IEEE',
+      'Recorte real do painel Verificador IEEE mostrando selo IEEE, nota de conformidade e botão de Diretrizes de Publicação IEEE',
     caption: 'Verificador IEEE auditando tamanho do Abstract e referências numéricas [n]',
     icon: <FileText className="w-4 h-4" />,
     checks: [
@@ -106,8 +114,10 @@ const LINTER_ITEMS: LinterShowcaseItem[] = [
       'Em vez de exigir dezenas de páginas de texto, valida síntese visual e legibilidade para apresentação em congressos e mostras científicas.',
     imageLightSrc: '/images/linters/linter-poster-light.png',
     imageDarkSrc: '/images/linters/linter-poster-dark.png',
+    imageWidth: 389,
+    imageHeight: 367,
     imageAlt:
-      'Recorte real do painel Verificador Pôster com aprovação em verde e selo Pôster A0/A1',
+      'Recorte real do painel Verificador Pôster com aprovação em verde, nota de conformidade e selo Pôster A0/A1',
     caption: 'Verificador Pôster exibindo aprovação em verde e guia de boas práticas visuais',
     icon: <Presentation className="w-4 h-4" />,
     checks: [
@@ -127,6 +137,8 @@ const LINTER_ITEMS: LinterShowcaseItem[] = [
       'Alterou margens, ocultou capa ou personalizou campos da barra lateral? O linter pausa a cobrança estrita sem inundar você de avisos falsos.',
     imageLightSrc: '/images/linters/linter-abnt-modified-light.png',
     imageDarkSrc: '/images/linters/linter-abnt-modified-dark.png',
+    imageWidth: 389,
+    imageHeight: 439,
     imageAlt:
       'Recorte real do painel lateral exibindo o selo âmbar ABNT Modificado e o card Verificador ABNT (Pausado)',
     caption: 'Selo ABNT Modificado e Verificador ABNT (Pausado) após personalizar a estrutura padrão',
@@ -148,6 +160,8 @@ const LINTER_ITEMS: LinterShowcaseItem[] = [
       'Mesmo ao importar pacotes externos da loja oficial Typst Universe ou usar documentos APA 7ª / Livres, um verificador universal protege a integridade do PDF.',
     imageLightSrc: '/images/linters/linter-universe-light.png',
     imageDarkSrc: '/images/linters/linter-universe-dark.png',
+    imageWidth: 389,
+    imageHeight: 367,
     imageAlt:
       'Recorte real do Verificador de Integridade ativo para pacotes do Typst Universe com selo aprovado em verde',
     caption: 'Verificador de Integridade universal validando documento baseado em pacote externo',
@@ -342,6 +356,10 @@ export const LandingLinters: React.FC<LandingLintersProps> = ({
                   <img
                     src={isDark ? current.imageDarkSrc : current.imageLightSrc}
                     alt={current.imageAlt}
+                    width={current.imageWidth}
+                    height={current.imageHeight}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-auto block"
                   />
                 </div>

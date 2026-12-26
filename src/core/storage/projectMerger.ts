@@ -187,6 +187,8 @@ export function mergeMetadata(local: DocumentMetadata, remote: DocumentMetadata)
         ? local.foreignKeywords
         : remote.foreignKeywords,
     institutionLogoDataUrl: local.institutionLogoDataUrl || remote.institutionLogoDataUrl,
+    coverBackgroundImageDataUrl:
+      local.coverBackgroundImageDataUrl || remote.coverBackgroundImageDataUrl,
     dedicatory: local.dedicatory?.trim() || remote.dedicatory,
     acknowledgments: local.acknowledgments?.trim() || remote.acknowledgments,
     epigraph: local.epigraph?.trim() || remote.epigraph,
@@ -199,7 +201,7 @@ export function mergeMetadata(local: DocumentMetadata, remote: DocumentMetadata)
   };
 }
 
-function mergeProjectJourney(
+export function mergeProjectJourney(
   local?: ProjectJourneyData,
   remote?: ProjectJourneyData,
 ): ProjectJourneyData | undefined {
@@ -242,7 +244,7 @@ function mergeProjectJourney(
   };
 }
 
-function mergeProjectFormats(
+export function mergeProjectFormats(
   local?: DocumentProject['formats'],
   remote?: DocumentProject['formats'],
 ): DocumentProject['formats'] | undefined {

@@ -8,9 +8,14 @@ import { getPandocVersion } from './pandoc.ts';
 import { ImportError } from './zip.ts';
 
 const DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const MAX_RATE_LIMIT_TRACKED_KEYS = 5000;
 
-export function isOriginAllowed(origin: string, allowed: readonly string[]): boolean {
-  if (DEV_ORIGIN.test(origin)) return true;
+export function isOriginAllowed(
+  origin: string,
+  allowed: readonly string[],
+  isProduction = process.env.NODE_ENV === 'production',
+): boolean {
+  if ((!isProduction || allowed.length === 0) && DEV_ORIGIN.test(origin)) return true;
   return allowed.some((rule) => {
     if (rule === origin) return true;
     // Suporta curinga de subdomínio, ex.: https://*.vercel.app (previews da Vercel)
@@ -22,17 +27,45 @@ export function isOriginAllowed(origin: string, allowed: readonly string[]): boo
   });
 }
 
-/** Limitador simples por IP (janela de 1 minuto), suficiente para uma única instância. */
-function createRateLimiter(perMinute: number) {
+/**
+ * Extrai o IP do cliente sem confiar no primeiro valor de `X-Forwarded-For` (controlado pelo
+ * remetente). Em proxies reversos como o Railway, o IP real da conexão TCP é anexado ao final
+ * da lista `X-Forwarded-For`.
+ */
+export function extractClientIp(
+  forwardedForHeader: string | undefined,
+  remoteSocketAddress?: string,
+): string {
+  if (forwardedForHeader) {
+    const hops = forwardedForHeader
+      .split(',')
+      .map((ip) => ip.trim())
+      .filter(Boolean);
+    if (hops.length > 0) {
+      return hops[hops.length - 1];
+    }
+  }
+  return remoteSocketAddress?.trim() || 'local';
+}
+
+/** Limitador simples por IP (janela de 1 minuto) com teto fixo de memória. */
+export function createRateLimiter(perMinute: number, maxTrackedKeys = MAX_RATE_LIMIT_TRACKED_KEYS) {
   const hits = new Map<string, { count: number; resetAt: number }>();
   return (key: string): boolean => {
     const now = Date.now();
     const entry = hits.get(key);
     if (!entry || entry.resetAt <= now) {
-      hits.set(key, { count: 1, resetAt: now + 60_000 });
-      if (hits.size > 5000) {
-        for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
+      if (entry) hits.delete(key);
+      if (hits.size >= maxTrackedKeys) {
+        for (const [k, v] of hits) {
+          if (v.resetAt <= now) hits.delete(k);
+        }
+        if (hits.size >= maxTrackedKeys) {
+          const oldestKey = hits.keys().next().value;
+          if (oldestKey !== undefined) hits.delete(oldestKey);
+        }
       }
+      hits.set(key, { count: 1, resetAt: now + 60_000 });
       return true;
     }
     entry.count += 1;
@@ -44,6 +77,13 @@ export function createApp() {
   const app = new Hono();
   const allowRequest = createRateLimiter(config.rateLimitPerMinute);
   let runningJobs = 0;
+
+  const resolveRequestIp = (c: { req: { header: (name: string) => string | undefined }; env?: unknown }): string => {
+    const socketAddr = (
+      c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
+    )?.incoming?.socket?.remoteAddress;
+    return extractClientIp(c.req.header('x-forwarded-for'), socketAddr);
+  };
 
   app.use(
     '*',
@@ -68,7 +108,7 @@ export function createApp() {
         c.json({ error: `Arquivo grande demais (limite: ${Math.round(config.maxUploadBytes / 1024 / 1024)} MB).` }, 413),
     }),
     async (c) => {
-      const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+      const ip = resolveRequestIp(c);
       if (!allowRequest(ip)) {
         return c.json({ error: 'Muitas importações em sequência. Aguarde um minuto e tente de novo.' }, 429);
       }
@@ -119,7 +159,7 @@ export function createApp() {
         c.json({ error: `Projeto grande demais para exportação (limite: ${Math.round(config.maxUploadBytes / 1024 / 1024)} MB).` }, 413),
     }),
     async (c) => {
-      const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+      const ip = resolveRequestIp(c);
       if (!allowRequest(ip)) {
         return c.json({ error: 'Muitas exportações em sequência. Aguarde um minuto e tente de novo.' }, 429);
       }

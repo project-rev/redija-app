@@ -3,10 +3,13 @@ import {
   Building,
   ChevronDown,
   ChevronRight,
+  Crop,
   Globe,
   ImagePlus,
+  LocateFixed,
   Palette,
   Presentation,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -22,6 +25,7 @@ import {
   removeCachedInstitutionLogo,
   saveCachedInstitutionLogo,
 } from '@/core/storage/institutionLogoCache';
+import { ImageEditorModal } from '@/components/editor/ImageEditorModal';
 
 interface SidebarIdentificationSectionProps {
   project?: DocumentProject;
@@ -33,6 +37,9 @@ interface SidebarIdentificationSectionProps {
     value: DocumentMetadata[K],
   ) => void;
   onOpenTemplateCustomizer?: () => void;
+  forceOpenNonce?: number;
+  onLocateInPdf?: () => void;
+  onFocusSection?: () => void;
 }
 
 export const SidebarIdentificationSection: React.FC<SidebarIdentificationSectionProps> = ({
@@ -42,9 +49,18 @@ export const SidebarIdentificationSection: React.FC<SidebarIdentificationSection
   capabilities,
   onUpdateField,
   onOpenTemplateCustomizer,
+  forceOpenNonce,
+  onLocateInPdf,
+  onFocusSection,
 }) => {
   const [isOpen, setIsOpen] = useState(true);
+  const [handledForceNonce, setHandledForceNonce] = useState(forceOpenNonce);
+  if (forceOpenNonce !== handledForceNonce) {
+    setHandledForceNonce(forceOpenNonce);
+    if (forceOpenNonce) setIsOpen(true);
+  }
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [isEditingLogo, setIsEditingLogo] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const hasField = (fieldId: IdentificacaoFieldId) =>
     capabilities.identificacaoFields.includes(fieldId);
@@ -107,24 +123,38 @@ export const SidebarIdentificationSection: React.FC<SidebarIdentificationSection
 
   return (
     <div className="p-3">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        aria-expanded={isOpen}
-        className="w-full flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
-      >
-        <span className="flex items-center gap-2">
-          <Building className="w-3.5 h-3.5 text-slate-500" />
-          {capabilities.identificacaoTitle}
-        </span>
-        {isOpen ? (
-          <ChevronDown className="w-3.5 h-3.5" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5" />
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          aria-expanded={isOpen}
+          className="flex-1 flex items-center justify-between text-left text-xs font-semibold text-slate-700 py-1.5 hover:text-slate-900"
+        >
+          <span className="flex items-center gap-2">
+            <Building className="w-3.5 h-3.5 text-slate-500" />
+            {capabilities.identificacaoTitle}
+          </span>
+          {isOpen ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+        {onLocateInPdf && (
+          <button
+            type="button"
+            onClick={onLocateInPdf}
+            className="p-1 rounded text-slate-400 hover:text-brand-700 hover:bg-brand-50 transition-colors"
+            title="Ver capa e folha de rosto no PDF"
+            aria-label="Ver capa e folha de rosto no PDF"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </button>
         )}
-      </button>
+      </div>
 
       {isOpen && (
-        <div className="space-y-2.5 mt-2.5 pl-2">
+        <div className="space-y-2.5 mt-2.5 pl-2" onFocusCapture={() => onFocusSection?.()}>
           {capabilities.effectiveType === 'poster' && onOpenTemplateCustomizer && (
             <div className="p-2.5 rounded-lg bg-brand-50/60 border border-brand-200 space-y-1.5">
               <div className="text-xs font-medium text-brand-900 flex items-center justify-between">
@@ -327,32 +357,55 @@ export const SidebarIdentificationSection: React.FC<SidebarIdentificationSection
               />
 
               {metadata.institutionLogoDataUrl ? (
-                <div className="flex items-center gap-2.5">
-                  <div className="w-12 h-12 rounded-md border border-slate-200 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
-                    <img
-                      src={metadata.institutionLogoDataUrl}
-                      alt="Prévia do brasão da instituição"
-                      className="max-w-full max-h-full object-contain"
-                    />
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-12 h-12 rounded-md border border-slate-200 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                      <img
+                        src={metadata.institutionLogoDataUrl}
+                        alt="Prévia do brasão da instituição"
+                        className="max-w-full max-h-full object-contain"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingLogo(true)}
+                          className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded border border-brand-200 bg-white hover:bg-brand-50 text-xs font-medium text-brand-700 transition-colors"
+                          title="Recortar, girar ou espelhar o brasão"
+                        >
+                          <Crop className="w-3 h-3" />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => logoInputRef.current?.click()}
+                          className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 transition-colors"
+                        >
+                          <Upload className="w-3 h-3" />
+                          Trocar
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRemoveLogo}
+                        className="inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded border border-red-200 bg-white hover:bg-red-50 text-xs font-medium text-red-700 transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Remover
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                  {onOpenTemplateCustomizer && (
                     <button
                       type="button"
-                      onClick={() => logoInputRef.current?.click()}
-                      className="inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 transition-colors"
+                      onClick={onOpenTemplateCustomizer}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-slate-600 transition-colors"
                     >
-                      <Upload className="w-3 h-3" />
-                      Trocar brasão
+                      <SlidersHorizontal className="w-3 h-3" />
+                      Ajustar tamanho, posição e arte da capa
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleRemoveLogo}
-                      className="inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded border border-red-200 bg-white hover:bg-red-50 text-xs font-medium text-red-700 transition-colors"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      Remover
-                    </button>
-                  </div>
+                  )}
                 </div>
               ) : (
                 <button
@@ -363,6 +416,22 @@ export const SidebarIdentificationSection: React.FC<SidebarIdentificationSection
                   <Upload className="w-3.5 h-3.5" />
                   Enviar brasão (PNG, JPG ou SVG)
                 </button>
+              )}
+
+              {isEditingLogo && metadata.institutionLogoDataUrl && (
+                <ImageEditorModal
+                  isOpen
+                  onClose={() => setIsEditingLogo(false)}
+                  imageSrc={metadata.institutionLogoDataUrl}
+                  title="Editar Brasão da Instituição"
+                  onApply={(result) => {
+                    onUpdateField('institutionLogoDataUrl', result.dataUrl);
+                    if (institutionCacheKey) {
+                      void saveCachedInstitutionLogo(institutionCacheKey, result.dataUrl);
+                    }
+                    setIsEditingLogo(false);
+                  }}
+                />
               )}
 
               <p className="text-[11px] text-slate-500 leading-snug">

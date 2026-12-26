@@ -3,7 +3,6 @@ import JSZip from 'jszip';
 import {
   buildDocxArchive,
   DOCX_CONVERSION_NOTICE_TEXT,
-  DocxExportUnavailableError,
   exportProjectToDocx,
   getDocxFileName,
   isDocxConversionNoticeDismissed,
@@ -233,12 +232,15 @@ describe('Épico RDJ-01: Exportar o trabalho para Word (.docx)', () => {
       expect(getToasts().some((t) => t.message.includes(DOCX_CONVERSION_NOTICE_TEXT))).toBe(false);
     });
 
-    it('Cenário 6: falha com mensagem clara e sem baixar arquivo parcial quando offline ou serviço indisponível', async () => {
+    it('Cenário 6: exporta .docx localmente mesmo offline ou sem serviço remoto disponível', async () => {
       vi.stubEnv('VITE_IMPORT_API_URL', 'http://localhost:9999');
-      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+      const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+      vi.stubGlobal('fetch', fetchMock);
 
       const proj = createProjectFromTemplate('tcc', 'TCC Offline');
-      await expect(exportProjectToDocx(proj)).rejects.toThrow(DocxExportUnavailableError);
+      const res = await exportProjectToDocx(proj);
+      expect(res.bytes.byteLength).toBeGreaterThan(1000);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('exporta trabalho extenso (~60 páginas / 240 parágrafos) em menos de 10 segundos', async () => {

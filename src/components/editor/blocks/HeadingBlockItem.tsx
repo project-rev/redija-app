@@ -27,7 +27,7 @@ const HEADING_CLASSES: Record<'h1' | 'h2' | 'h3' | 'h4' | 'h5', string> = {
   h5: 'font-normal text-sm text-slate-800',
 };
 
-export const HeadingBlockItem: React.FC<HeadingBlockItemProps> = ({
+export const HeadingBlockItem = React.memo<HeadingBlockItemProps>(({
   block,
   sectionNumber,
   isPresentation = false,
@@ -44,6 +44,11 @@ export const HeadingBlockItem: React.FC<HeadingBlockItemProps> = ({
         </span>
         <input
           type="text"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           value={block.content}
           autoFocus={autoFocus}
           onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -80,6 +85,11 @@ export const HeadingBlockItem: React.FC<HeadingBlockItemProps> = ({
       </span>
       <input
         type="text"
+        autoComplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        data-form-type="other"
         value={block.content}
         autoFocus={autoFocus}
         onChange={(e) => onUpdateContent(block.id, e.target.value)}
@@ -98,4 +108,5 @@ export const HeadingBlockItem: React.FC<HeadingBlockItemProps> = ({
       />
     </div>
   );
-};
+});
+HeadingBlockItem.displayName = 'HeadingBlockItem';

@@ -6,6 +6,7 @@ import { ImportFailure, throwIfCancelled } from './errors';
 import { DocumentImporterStrategy, ImportFileInput, ImportOptions, ImportResult } from './types';
 import { findRedijaEntry, importFromRedijaZip } from './redijaZip';
 import { pandocResponseToProject } from './pandoc/astToProject';
+import { analyzeImportCompatibility } from './pandoc/compatibility';
 import { convertWithImportService } from './pandoc/client';
 
 /** Limite de upload do serviço de importação (`MAX_UPLOAD_MB` do servidor). */
@@ -69,7 +70,10 @@ async function importRemote(
     projectNameFrom(file.name, 'Projeto Importado'),
   );
   assertWithinQuota(project);
-  return { project, warnings: response.warnings ?? [] };
+  return {
+    project,
+    warnings: [...(response.warnings ?? []), ...analyzeImportCompatibility(response, project)],
+  };
 }
 
 /** `.redija` ou `.json` com um backup do Redija: importação local. */

@@ -3,8 +3,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 export type ResizingPane = 'sidebar' | 'preview' | null;
 export type PaneId = 'sidebar' | 'editor' | 'preview';
 
-// Abaixo de 1280px os três painéis não cabem lado a lado com folga: usa abas.
-const COMPACT_MQ = '(max-width: 1279px)';
+// Abaixo de 960px usa abas; em notebooks 13" / tablets landscape permite Texto + PDF lado a lado.
+const COMPACT_MQ = '(max-width: 959px)';
 
 /** Largura mínima da área do editor no layout desktop. */
 export const MIN_EDITOR_WIDTH = 480;
@@ -158,6 +158,68 @@ function computePaneWidths(
   return { sidebarWidth, previewWidth, sidebarMax, previewMax };
 }
 
+export interface PaneDragSessionOptions {
+  pane: 'sidebar' | 'preview';
+  getViewportWidth: () => number;
+  applyWidthPx: (pane: 'sidebar' | 'preview', px: number) => void;
+  persistFinal: (pane: 'sidebar' | 'preview') => void;
+  scheduleFrame?: (cb: () => void) => number;
+  cancelFrame?: (id: number) => void;
+}
+
+/**
+ * Controlador de arraste de divisor de painel agrupado em `requestAnimationFrame`.
+ * Evita gravações síncronas em `localStorage` durante `pointermove`, persistindo apenas em `end()`.
+ */
+export function createPaneDragSession({
+  pane,
+  getViewportWidth,
+  applyWidthPx,
+  persistFinal,
+  scheduleFrame = (cb) => requestAnimationFrame(cb),
+  cancelFrame = (id) => cancelAnimationFrame(id),
+}: PaneDragSessionOptions) {
+  let rafId: number | null = null;
+  let pendingClientX: number | null = null;
+
+  const flush = () => {
+    if (pendingClientX === null) return;
+    const clientX = pendingClientX;
+    pendingClientX = null;
+    if (pane === 'sidebar') {
+      applyWidthPx('sidebar', clientX);
+    } else {
+      applyWidthPx('preview', getViewportWidth() - clientX);
+    }
+  };
+
+  return {
+    move(clientX: number) {
+      pendingClientX = clientX;
+      if (rafId !== null) return;
+      rafId = scheduleFrame(() => {
+        rafId = null;
+        flush();
+      });
+    },
+    end() {
+      if (rafId !== null) {
+        cancelFrame(rafId);
+        rafId = null;
+      }
+      flush();
+      persistFinal(pane);
+    },
+    cancel() {
+      if (rafId !== null) {
+        cancelFrame(rafId);
+        rafId = null;
+      }
+      pendingClientX = null;
+    },
+  };
+}
+
 export function usePaneLayout() {
   const [isCompact, setIsCompact] = useState<boolean>(readIsCompact);
   const [viewportWidth, setViewportWidth] = useState<number>(currentViewportWidth);
@@ -168,6 +230,14 @@ export function usePaneLayout() {
     readSavedRatio(PREVIEW_RATIO_KEY, LEGACY_PREVIEW_PX_KEY, DEFAULT_PREVIEW_RATIO),
   );
   const [resizingPane, setResizingPane] = useState<ResizingPane>(null);
+  const sidebarRatioRef = useRef(sidebarRatio);
+  const previewRatioRef = useRef(previewRatio);
+  useEffect(() => {
+    sidebarRatioRef.current = sidebarRatio;
+  }, [sidebarRatio]);
+  useEffect(() => {
+    previewRatioRef.current = previewRatio;
+  }, [previewRatio]);
 
   // Estado inicial calculado uma única vez (sem ler refs durante o render)
   const [initialPanes] = useState(() => {
@@ -333,12 +403,21 @@ export function usePaneLayout() {
     return () => mql.removeEventListener('change', onChange);
   }, [applyDesktopPanes, selectPane]);
 
-  // Recalcula as larguras quando a janela muda (os painéis crescem e encolhem)
+  // Recalcula as larguras quando a janela muda (agrupado por frame para evitar reflows em rajada)
   useEffect(() => {
-    const handleResize = () => setViewportWidth(window.innerWidth);
-    handleResize();
+    let rafId: number | null = null;
+    const handleResize = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        setViewportWidth(window.innerWidth);
+      });
+    };
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, []);
 
   // Aplica o tema e acompanha o sistema enquanto o usuário não escolheu um tema
@@ -355,16 +434,18 @@ export function usePaneLayout() {
   }, [hasSavedTheme]);
 
   const setPaneWidthPx = useCallback(
-    (pane: 'sidebar' | 'preview', px: number) => {
+    (pane: 'sidebar' | 'preview', px: number, shouldPersist = true) => {
       const vw = window.innerWidth;
       if (pane === 'sidebar') {
         const next = clamp(px, MIN_SIDEBAR_WIDTH, sidebarMax) / vw;
+        sidebarRatioRef.current = next;
         setSidebarRatio(next);
-        persistRatio(SIDEBAR_RATIO_KEY, next);
+        if (shouldPersist) persistRatio(SIDEBAR_RATIO_KEY, next);
       } else {
         const next = clamp(px, MIN_PREVIEW_WIDTH, previewMax) / vw;
+        previewRatioRef.current = next;
         setPreviewRatio(next);
-        persistRatio(PREVIEW_RATIO_KEY, next);
+        if (shouldPersist) persistRatio(PREVIEW_RATIO_KEY, next);
       }
     },
     [sidebarMax, previewMax],
@@ -373,24 +454,32 @@ export function usePaneLayout() {
   /** Redimensiona um painel pelo teclado (setas nos divisores). */
   const nudgePane = useCallback(
     (pane: 'sidebar' | 'preview', deltaPx: number) => {
-      setPaneWidthPx(pane, (pane === 'sidebar' ? sidebarWidth : previewWidth) + deltaPx);
+      setPaneWidthPx(pane, (pane === 'sidebar' ? sidebarWidth : previewWidth) + deltaPx, true);
     },
     [setPaneWidthPx, sidebarWidth, previewWidth],
   );
 
-  // Pointer-based resize (mouse + touch)
+  // Pointer-based resize (mouse + touch) agrupado em requestAnimationFrame;
+  // grava no localStorage apenas ao encerrar o arraste (pointerup/pointercancel).
   useEffect(() => {
     if (!resizingPane) return;
 
-    const handlePointerMove = (e: PointerEvent) => {
-      if (resizingPane === 'sidebar') {
-        setPaneWidthPx('sidebar', e.clientX);
-      } else if (resizingPane === 'preview') {
-        setPaneWidthPx('preview', window.innerWidth - e.clientX);
-      }
-    };
+    const drag = createPaneDragSession({
+      pane: resizingPane,
+      getViewportWidth: () => window.innerWidth,
+      applyWidthPx: (pane, px) => setPaneWidthPx(pane, px, false),
+      persistFinal: (pane) => {
+        if (pane === 'sidebar') {
+          persistRatio(SIDEBAR_RATIO_KEY, sidebarRatioRef.current);
+        } else {
+          persistRatio(PREVIEW_RATIO_KEY, previewRatioRef.current);
+        }
+      },
+    });
 
+    const handlePointerMove = (e: PointerEvent) => drag.move(e.clientX);
     const handlePointerUp = () => {
+      drag.end();
       setResizingPane(null);
     };
 
@@ -398,6 +487,7 @@ export function usePaneLayout() {
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerUp);
     return () => {
+      drag.cancel();
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
