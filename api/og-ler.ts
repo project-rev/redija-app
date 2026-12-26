@@ -89,7 +89,8 @@ export function createOgLerHandler(
   return async function ogLerHandler(req: NodeLikeOgRequest, res?: NodeLikeOgResponse) {
     const isWebStandard = !res;
     const sendHtml = (status: number, html: string) => {
-      const cacheHeader = 'public, s-maxage=300, stale-while-revalidate=3600';
+      const cacheHeader =
+        status === 200 ? 'public, s-maxage=300, stale-while-revalidate=3600' : 'no-store';
       if (isWebStandard) {
         return new Response(html, {
           status,
@@ -126,7 +127,7 @@ export function createOgLerHandler(
 
     const info = extractWorkInfoFromDriveMeta(fileId, driveMeta);
     const html = buildPublicReadOgHtml(info, origin);
-    return sendHtml(info.available ? 200 : 200, html);
+    return sendHtml(info.available ? 200 : 404, html);
   };
 }
 

@@ -823,10 +823,20 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
 
       {/* Painel de Diagnósticos / Erros */}
       {(diagnostics.length > 0 || runtimeError) && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs text-red-800 space-y-1 shrink-0">
-          <div className="flex items-center gap-1.5 font-semibold text-red-900">
-            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-            <span>Atenção na compilação do documento</span>
+        <div
+          role="alert"
+          className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs text-red-800 space-y-1 shrink-0"
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold text-red-900">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <span>Atenção na compilação do documento</span>
+            </span>
+            {pages.length > 0 && (
+              <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                Prévia desatualizada
+              </span>
+            )}
           </div>
           {runtimeError && <p className="text-xs text-red-700">{runtimeError}</p>}
           {diagnostics.map((d, idx) => (

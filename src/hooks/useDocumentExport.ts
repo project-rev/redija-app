@@ -59,7 +59,7 @@ export async function downloadProjectPdf(
 
     const pdfBytes = new Uint8Array(result.pdf);
     const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-    triggerBlobDownload(blob, `${project.name.toLowerCase().replace(/\s+/g, '_')}.pdf`);
+    triggerBlobDownload(blob, `${getCleanProjectSlug(project.name)}.pdf`);
     onPdfExported?.(project);
 
     // Sincroniza em segundo plano uma cópia do PDF compilado no Google Drive se autenticado
@@ -210,7 +210,7 @@ export function useDocumentExport({
   const handleExportTypst = useCallback(() => {
     const code = generateStandaloneTypst(project);
     const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
-    triggerBlobDownload(blob, `${project.name.toLowerCase().replace(/\s+/g, '_')}.typ`);
+    triggerBlobDownload(blob, `${getCleanProjectSlug(project.name)}.typ`);
   }, [project]);
 
   return {

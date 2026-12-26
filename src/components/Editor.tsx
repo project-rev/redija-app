@@ -437,6 +437,76 @@ export const Editor = React.memo<EditorProps>(({
     [addBlock],
   );
 
+  const splitBlock = useCallback(
+    (id: string, beforeHtml: string, afterHtml: string, nextType: BlockType = 'paragraph') => {
+      if (readOnlyRef.current) return;
+      const currentBlocks = blocksRef.current;
+      const index = currentBlocks.findIndex((b) => b.id === id);
+      if (index === -1) return;
+      const newId = crypto.randomUUID();
+      const newBlock: Block = {
+        id: newId,
+        type: nextType,
+        content: afterHtml,
+        meta: createDefaultMetaForType(nextType),
+      };
+      const next = [...currentBlocks];
+      next[index] = { ...next[index], content: beforeHtml };
+      next.splice(index + 1, 0, newBlock);
+      onChangeBlocksRef.current(next);
+      setActiveMenuBlockId(null);
+      setMenuSearch('');
+      setFocusedBlockId(newId);
+    },
+    [],
+  );
+
+  const mergeBlockWithPrevious = useCallback((id: string, remainingHtml: string) => {
+    if (readOnlyRef.current) return;
+    const currentBlocks = blocksRef.current;
+    const index = currentBlocks.findIndex((b) => b.id === id);
+    if (index <= 0) return;
+    const prev = currentBlocks[index - 1];
+    const mergeableTypes: BlockType[] = ['paragraph', 'bullet', 'numbered', 'quote_long'];
+    if (!mergeableTypes.includes(prev.type)) return;
+
+    const stripOuterP = (html: string) =>
+      html.trim().replace(/^<p>/i, '').replace(/<\/p>$/i, '');
+    const leftInner = stripOuterP(prev.content || '');
+    const rightInner = stripOuterP(remainingHtml || '');
+    const combined =
+      leftInner && rightInner
+        ? `<p>${leftInner}${rightInner}</p>`
+        : leftInner
+          ? `<p>${leftInner}</p>`
+          : rightInner
+            ? `<p>${rightInner}</p>`
+            : '';
+
+    const next = currentBlocks
+      .map((b, i) => (i === index - 1 ? { ...b, content: combined } : b))
+      .filter((b) => b.id !== id);
+    onChangeBlocksRef.current(next);
+    setFocusedBlockId(prev.id);
+  }, []);
+
+  const navigateAdjacentBlock = useCallback((id: string, direction: 'up' | 'down') => {
+    const currentBlocks = blocksRef.current;
+    const index = currentBlocks.findIndex((b) => b.id === id);
+    if (index === -1) return;
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    const target = currentBlocks[targetIndex];
+    if (!target) return;
+    setFocusedBlockId(target.id);
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-block-id="${target.id}"]`);
+      const focusable = row?.querySelector<HTMLElement>(
+        '.ProseMirror, textarea, input[type="text"]',
+      );
+      focusable?.focus();
+    });
+  }, []);
+
   const addNewSlide = () => {
     const titleId = crypto.randomUUID();
     const bulletId = crypto.randomUUID();
@@ -1607,6 +1677,9 @@ export const Editor = React.memo<EditorProps>(({
               onAddBelow={addBelowDefault}
               onAddParagraphBelow={addParagraphBelow}
               onAddBlock={addBlock}
+              onSplitBlock={splitBlock}
+              onMergeWithPrevious={mergeBlockWithPrevious}
+              onNavigateBlock={navigateAdjacentBlock}
               onToggleMenu={handleToggleMenu}
               onOpenSlashMenu={handleOpenSlashMenu}
               onChangeMenuSearch={setMenuSearch}

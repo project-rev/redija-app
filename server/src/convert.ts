@@ -1,10 +1,14 @@
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { config } from './config.ts';
 import { runPandoc } from './pandoc.ts';
 import { findUnsafeLatexIncludes, findUnsafeTypstIncludes, resolveInside } from './pathSafety.ts';
 import { ImportError, safeUnzip } from './zip.ts';
+
+const execFileAsync = promisify(execFile);
 
 export type SourceFormat = 'docx' | 'latex' | 'markdown' | 'typst';
 
@@ -571,20 +575,49 @@ async function loadMedia(
       warnings.push(`Imagem não encontrada no upload: ${clean}`);
       continue;
     }
-    const mime = IMAGE_MIME[path.extname(found).toLowerCase()];
-    if (!mime) {
+    const ext = path.extname(found).toLowerCase();
+    let mime = IMAGE_MIME[ext];
+    let bytes: Uint8Array;
+    if (!mime && ext === '.pdf') {
+      const converted = await convertPdfFigureToPng(found, root);
+      if (!converted) {
+        warnings.push(`Figura vetorial .pdf não pôde ser convertida automaticamente (converta para PNG/SVG): ${clean}`);
+        continue;
+      }
+      mime = 'image/png';
+      bytes = converted;
+    } else if (!mime) {
       warnings.push(`Formato de imagem não suportado no editor (converta para PNG/JPG): ${clean}`);
       continue;
+    } else {
+      bytes = await readFile(found);
     }
-    const bytes = await readFile(found);
     if (bytes.byteLength > config.maxImageBytes || total + bytes.byteLength > config.maxTotalMediaBytes) {
       warnings.push(`Imagem ignorada por exceder o limite de tamanho: ${clean}`);
       continue;
     }
     total += bytes.byteLength;
-    media[target] = `data:${mime};base64,${bytes.toString('base64')}`;
+    media[target] = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
   }
   return media;
+}
+
+async function convertPdfFigureToPng(pdfPath: string, root: string): Promise<Uint8Array | null> {
+  const outPrefix = path.join(root, `.redija-pdf-fig-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const outPng = `${outPrefix}.png`;
+  try {
+    await execFileAsync(
+      'pdftocairo',
+      ['-png', '-r', '300', '-f', '1', '-l', '1', '-singlefile', pdfPath, outPrefix],
+      { timeout: 15_000 },
+    );
+    const bytes = await readFile(outPng);
+    return bytes;
+  } catch {
+    return null;
+  } finally {
+    await rm(outPng, { force: true }).catch(() => {});
+  }
 }
 
 async function convertBibliographies(bibFiles: string[], root: string, warnings: string[]): Promise<unknown[]> {
@@ -703,6 +736,7 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
   }
 
   const root = await mkdtemp(path.join(os.tmpdir(), 'redija-import-'));
+  await chmod(root, 0o700).catch(() => {});
   try {
     let files: string[];
     if (uploadFormat === 'zip') {
@@ -824,9 +858,6 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
     const allFiles = await listFilesRecursive(root);
     const media = await loadMedia(images, mainDir, root, allFiles, warnings);
 
-    const bibFiles = files.filter((f) => /\.bib$/i.test(f));
-    const bibliography = await convertBibliographies(bibFiles, root, warnings);
-
     let mainSource: string | undefined;
     let includedTexTexts: string[] | undefined;
     if (format === 'latex') {
@@ -835,6 +866,28 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
     } else if (format === 'typst') {
       mainSource = (textCache.get(mainFile) ?? '').slice(0, config.maxSourceEchoBytes);
     }
+
+    const allBibFiles = files.filter((f) => /\.bib$/i.test(f));
+    let bibFiles = allBibFiles;
+    if (format === 'latex' && allBibFiles.length > 0) {
+      const texPool = [mainSource ?? '', ...(includedTexTexts ?? [])].join('\n');
+      const declaredBibs = new Set<string>();
+      for (const m of texPool.matchAll(/^[^%\n]*\\(?:bibliography|addbibresource)\s*\{([^}]+)\}/gm)) {
+        for (const raw of m[1].split(',')) {
+          const clean = raw.trim().replace(/^["']|["']$/g, '');
+          if (!clean) continue;
+          const base = path.basename(clean).toLowerCase().replace(/\.bib$/i, '');
+          if (base) declaredBibs.add(base);
+        }
+      }
+      if (declaredBibs.size > 0) {
+        const filtered = allBibFiles.filter((f) =>
+          declaredBibs.has(path.basename(f).toLowerCase().replace(/\.bib$/i, '')),
+        );
+        if (filtered.length > 0) bibFiles = filtered;
+      }
+    }
+    const bibliography = await convertBibliographies(bibFiles, root, warnings);
 
     return {
       format,

@@ -22,7 +22,6 @@ import { PRESETS } from '@/components/customizer/presets';
 import { sanitizeCustomFontFamily } from '@/core/typst/fontCatalog';
 import { getBlockImages } from '@/core/storage/imageQuota';
 import { hydrateProjectAssets } from '@/core/storage/db';
-import { getImportApiUrl } from '@/core/storage/importer/pandoc/client';
 import {
   decodeHtmlEntities,
   sanitizeLinkUrl,
@@ -2413,111 +2412,11 @@ ${docRelsItems.join('\n')}
   };
 }
 
-const EXPORT_TIMEOUT_MS = 30_000;
-
 /**
- * Exporta um projeto para `.docx`.
- * - Se o navegador estiver explicitamente offline (`navigator.onLine === false`), falha com
- *   `DocxExportUnavailableError` (Cenário 6 de RDJ-01.1).
- * - Se `VITE_IMPORT_API_URL` estiver configurada, envia para `POST /export` no serviço de conversão
- *   (que processa em pasta temporária sem persistir dados); caso o serviço não responda, lança
- *   `DocxExportUnavailableError` para exibir a opção "Tentar novamente" sem baixar arquivo parcial.
- * - Caso contrário, gera o `.docx` localmente no navegador.
+ * Exporta um projeto para `.docx` 100% localmente no navegador (local-first, offline-ready),
+ * garantindo hidratação prévia de todos os assets do IndexedDB.
  */
 export async function exportProjectToDocx(project: DocumentProject): Promise<DocxExportResult> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new DocxExportUnavailableError(
-      'Você está offline. Conecte-se à internet e clique em "Tentar novamente" para exportar em .docx.',
-    );
-  }
-
   const hydratedProject = await hydrateProjectAssets(project, { scope: 'all' });
-  const localResult = await buildDocxArchive(hydratedProject);
-  const baseUrl = getImportApiUrl();
-  if (!baseUrl) {
-    return localResult;
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), EXPORT_TIMEOUT_MS);
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/export`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileName: localResult.fileName,
-        docxBase64: uint8ToBase64(localResult.bytes),
-        warnings: localResult.warnings,
-      }),
-      signal: controller.signal,
-    });
-  } catch {
-    throw new DocxExportUnavailableError(
-      'O serviço de conversão para .docx não está respondendo no momento. Verifique sua conexão e tente novamente.',
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-
-  if (!response.ok) {
-    let message = 'O serviço de conversão para .docx está indisponível no momento.';
-    try {
-      const errBody = (await response.json()) as { error?: string };
-      if (errBody?.error) message = errBody.error;
-    } catch {
-      // mantém mensagem padrão
-    }
-    throw new DocxExportUnavailableError(message);
-  }
-
-  const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    const data = (await response.json()) as {
-      docxBase64?: string;
-      warnings?: string[];
-    };
-    if (!data.docxBase64) {
-      throw new DocxExportUnavailableError('Resposta incompleta do serviço de conversão.');
-    }
-    const serverBytes = base64ToUint8(data.docxBase64);
-    if (serverBytes.byteLength === 0) {
-      throw new DocxExportUnavailableError('O arquivo .docx retornado pelo serviço está vazio.');
-    }
-    return {
-      ...localResult,
-      bytes: serverBytes,
-      blob: new Blob([serverBytes as BlobPart], { type: DOCX_MIME_TYPE }),
-      warnings: data.warnings ?? localResult.warnings,
-    };
-  }
-
-  const buf = await response.arrayBuffer();
-  if (buf.byteLength === 0) {
-    throw new DocxExportUnavailableError('O arquivo .docx retornado pelo serviço está vazio.');
-  }
-  const serverBytes = new Uint8Array(buf);
-  return {
-    ...localResult,
-    bytes: serverBytes,
-    blob: new Blob([serverBytes as BlobPart], { type: DOCX_MIME_TYPE }),
-  };
-}
-
-function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
-function base64ToUint8(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
+  return buildDocxArchive(hydratedProject);
 }

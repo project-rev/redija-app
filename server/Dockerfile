@@ -5,9 +5,9 @@ FROM node:24-bookworm-slim
 ARG PANDOC_VERSION=3.6.4
 ARG TARGETARCH=amd64
 
-# Pandoc oficial (binário estático do release no GitHub)
+# Pandoc oficial (binário estático do release no GitHub) + poppler-utils (pdftocairo para figuras .pdf)
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl \
+  && apt-get install -y --no-install-recommends ca-certificates curl poppler-utils \
   && curl -fsSL -o /tmp/pandoc.deb \
      "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-${TARGETARCH}.deb" \
   && dpkg -i /tmp/pandoc.deb \

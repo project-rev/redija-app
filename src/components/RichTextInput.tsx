@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, EditorContent, Extension } from '@tiptap/react';
+import { DOMSerializer } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration';
 import Underline from '@tiptap/extension-underline';
@@ -75,17 +76,125 @@ function buildTiptapNodesFromText(text: string): Array<Record<string, unknown>> 
   return nodes;
 }
 
+const SAFE_STATIC_PREVIEW_TAGS = new Set([
+  'P',
+  'STRONG',
+  'B',
+  'EM',
+  'I',
+  'U',
+  'S',
+  'DEL',
+  'CODE',
+  'SUP',
+  'SUB',
+  'BR',
+  'A',
+  'SPAN',
+  'CITE',
+  'MARK',
+]);
+
+const SAFE_STATIC_PREVIEW_ATTRS: Record<string, Set<string>> = {
+  A: new Set(['href', 'title', 'target', 'rel']),
+  CITE: new Set(['data-cite-id', 'data-cite-mode', 'data-cite-page', 'data-fallback-label']),
+  SPAN: new Set(['data-inline-math', 'data-math', 'data-latex', 'class']),
+  MARK: new Set(['data-color']),
+};
+
+function isSafeStaticHref(href: string): boolean {
+  let normalized = '';
+  for (let i = 0; i < href.length; i++) {
+    const code = href.charCodeAt(i);
+    if (code > 32) normalized += href[i];
+  }
+  normalized = normalized.toLowerCase();
+  if (!normalized) return false;
+  if (normalized.startsWith('#') || normalized.startsWith('/')) return true;
+  return (
+    normalized.startsWith('https://') ||
+    normalized.startsWith('http://') ||
+    normalized.startsWith('mailto:')
+  );
+}
+
+function sanitizeStaticPreviewNode(node: Node, outDoc: Document): Node | null {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return outDoc.createTextNode(node.textContent ?? '');
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return null;
+  }
+
+  const el = node as Element;
+  const tag = el.tagName.toUpperCase();
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IFRAME' || tag === 'OBJECT' || tag === 'EMBED' || tag === 'SVG' || tag === 'MATH') {
+    return null;
+  }
+
+  if (!SAFE_STATIC_PREVIEW_TAGS.has(tag)) {
+    const frag = outDoc.createDocumentFragment();
+    for (const child of Array.from(el.childNodes)) {
+      const cleanChild = sanitizeStaticPreviewNode(child, outDoc);
+      if (cleanChild) frag.appendChild(cleanChild);
+    }
+    return frag;
+  }
+
+  const cleanEl = outDoc.createElement(tag.toLowerCase());
+  const allowedAttrs = SAFE_STATIC_PREVIEW_ATTRS[tag];
+  if (allowedAttrs) {
+    for (const attr of Array.from(el.attributes)) {
+      const attrName = attr.name.toLowerCase();
+      if (!allowedAttrs.has(attrName)) continue;
+      if (attrName === 'href') {
+        if (isSafeStaticHref(attr.value)) {
+          cleanEl.setAttribute('href', attr.value.trim());
+        } else {
+          cleanEl.setAttribute('href', '#');
+        }
+        continue;
+      }
+      if (attrName === 'target') {
+        cleanEl.setAttribute('target', '_blank');
+        cleanEl.setAttribute('rel', 'noopener noreferrer');
+        continue;
+      }
+      cleanEl.setAttribute(attrName, attr.value);
+    }
+  }
+
+  for (const child of Array.from(el.childNodes)) {
+    const cleanChild = sanitizeStaticPreviewNode(child, outDoc);
+    if (cleanChild) cleanEl.appendChild(cleanChild);
+  }
+  return cleanEl;
+}
+
 /**
- * Higieniza defensivamente o HTML estático antes de exibir blocos inativos sem TipTap,
- * bloqueando scripts, handlers inline (`on*`) e URLs `javascript:`.
+ * Higieniza defensivamente o HTML estático via DOMParser com whitelist estrita de tags,
+ * atributos e protocolos antes de renderizar blocos inativos sem TipTap (proteção XSS).
  */
 function sanitizeStaticPreviewHtml(html: string): string {
-  return html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-    .replace(/\s+on[a-z]+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '')
-    .replace(/href\s*=\s*(?:'javascript:[^']*'|"javascript:[^"]*"|javascript:[^\s>]+)/gi, 'href="#"');
+  if (!html) return '';
+  if (typeof DOMParser === 'undefined' || typeof document === 'undefined') {
+    return html
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  try {
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const container = document.createElement('div');
+    for (const child of Array.from(parsed.body.childNodes)) {
+      const clean = sanitizeStaticPreviewNode(child, document);
+      if (clean) container.appendChild(clean);
+    }
+    return container.innerHTML;
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -116,6 +225,9 @@ interface RichTextInputProps {
   onEnter?: () => void;
   onBackspaceEmpty?: () => void;
   onSlashCommand?: () => void;
+  onSplitBlock?: (beforeHtml: string, afterHtml: string) => void;
+  onMergeWithPrevious?: (remainingHtml: string) => void;
+  onNavigateBlock?: (direction: 'up' | 'down') => void;
 }
 
 type PendingOpenAction = 'math' | 'citation' | null;
@@ -145,6 +257,9 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
   onEnter,
   onBackspaceEmpty,
   onSlashCommand,
+  onSplitBlock,
+  onMergeWithPrevious,
+  onNavigateBlock,
   initialOpenAction = null,
   initialClickCoords = null,
 }) => {
@@ -196,6 +311,9 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
   const onBackspaceEmptyRef = useRef(onBackspaceEmpty);
   const onSlashCommandRef = useRef(onSlashCommand);
   const onTriggerDictationRef = useRef(onTriggerDictation);
+  const onSplitBlockRef = useRef(onSplitBlock);
+  const onMergeWithPreviousRef = useRef(onMergeWithPrevious);
+  const onNavigateBlockRef = useRef(onNavigateBlock);
   const readOnlyRef = useRef(readOnly);
 
   useEffect(() => {
@@ -204,10 +322,24 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
     onBackspaceEmptyRef.current = onBackspaceEmpty;
     onSlashCommandRef.current = onSlashCommand;
     onTriggerDictationRef.current = onTriggerDictation;
+    onSplitBlockRef.current = onSplitBlock;
+    onMergeWithPreviousRef.current = onMergeWithPrevious;
+    onNavigateBlockRef.current = onNavigateBlock;
     readOnlyRef.current = readOnly;
-  }, [onChange, onEnter, onBackspaceEmpty, onSlashCommand, onTriggerDictation, readOnly]);
+  }, [
+    onChange,
+    onEnter,
+    onBackspaceEmpty,
+    onSlashCommand,
+    onTriggerDictation,
+    onSplitBlock,
+    onMergeWithPrevious,
+    onNavigateBlock,
+    readOnly,
+  ]);
 
-  // Extensão memorizada para interceptar Enter, Backspace em vazio e '/' no início
+  // Extensão memorizada para interceptar Enter (com split no cursor), Backspace (merge/remover),
+  // setas ↑/↓ entre blocos e '/' no início
   const KeyboardShortcuts = useMemo(
     () =>
       Extension.create({
@@ -216,7 +348,7 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
           return {
             Enter: ({ editor: ed }) => {
               if (popoverOpenRef.current) return false;
-              const { from } = ed.state.selection;
+              const { from, to } = ed.state.selection;
               const lookbehind = ed.state.doc.textBetween(Math.max(0, from - 10), from, '\n');
               if (/\/ditar$/i.test(lookbehind) && onTriggerDictationRef.current) {
                 ed.chain()
@@ -224,6 +356,21 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
                   .deleteRange({ from: from - 6, to: from })
                   .run();
                 onTriggerDictationRef.current();
+                return true;
+              }
+              const docEnd = ed.state.doc.content.size - 1;
+              if (onSplitBlockRef.current && from > 1 && to < docEnd) {
+                const tailSlice = ed.state.doc.slice(to);
+                const container = document.createElement('div');
+                const domFragment = DOMSerializer.fromSchema(ed.schema).serializeFragment(
+                  tailSlice.content,
+                );
+                container.appendChild(domFragment);
+                const afterHtml = container.innerHTML === '<p></p>' ? '' : container.innerHTML;
+                ed.chain().deleteRange({ from, to: docEnd }).run();
+                const beforeRaw = ed.getHTML();
+                const beforeHtml = beforeRaw === '<p></p>' ? '' : beforeRaw;
+                onSplitBlockRef.current(beforeHtml, afterHtml);
                 return true;
               }
               if (onEnterRef.current) {
@@ -245,6 +392,28 @@ const RichTextEditorInstance: React.FC<RichTextEditorInstanceProps> = ({
                 onBackspaceEmptyRef.current
               ) {
                 onBackspaceEmptyRef.current();
+                return true;
+              }
+              const { from, to } = ed.state.selection;
+              if (from === 1 && to === 1 && onMergeWithPreviousRef.current) {
+                const html = ed.getHTML();
+                onMergeWithPreviousRef.current(html === '<p></p>' ? '' : html);
+                return true;
+              }
+              return false;
+            },
+            ArrowUp: ({ editor: ed }) => {
+              if (popoverOpenRef.current || !onNavigateBlockRef.current) return false;
+              if (ed.view.endOfTextblock('up')) {
+                onNavigateBlockRef.current('up');
+                return true;
+              }
+              return false;
+            },
+            ArrowDown: ({ editor: ed }) => {
+              if (popoverOpenRef.current || !onNavigateBlockRef.current) return false;
+              if (ed.view.endOfTextblock('down')) {
+                onNavigateBlockRef.current('down');
                 return true;
               }
               return false;

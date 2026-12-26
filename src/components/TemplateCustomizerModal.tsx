@@ -93,10 +93,19 @@ const TemplateCustomizerModalContent: React.FC<TemplateCustomizerModalProps> = (
     draftConfig.preset === 'presentation' ||
     (draftConfig.preset === 'custom' && draftTemplateType === 'presentation');
 
+  const COSMETIC_PRESET_SAFE_FIELDS = new Set<keyof TemplateConfig>([
+    'coverLogoHeightCm',
+    'coverLogoPosition',
+    'coverLogoAlign',
+    'coverBackgroundOpacity',
+    'runningHeader',
+    'titlePageNatureWidthPct',
+  ]);
+
   const updateField = <K extends keyof TemplateConfig>(key: K, value: TemplateConfig[K]) => {
     setDraftConfig((prev) => ({
       ...prev,
-      preset: 'custom',
+      ...(COSMETIC_PRESET_SAFE_FIELDS.has(key) ? {} : { preset: 'custom' as const }),
       [key]: value,
     }));
   };

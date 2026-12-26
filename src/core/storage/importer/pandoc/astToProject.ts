@@ -4,10 +4,13 @@ import {
   DocumentMetadata,
   DocumentProject,
   ProjectTemplateType,
+  SubImageItem,
+  TableMergeRange,
 } from '@/types/document';
 import { createProjectFromTemplate } from '../../projectTemplates';
 import {
   createProjectFromInstitutionalTemplate,
+  getAllInstitutionalTemplates,
   getInstitutionalTemplateBySlug,
 } from '@/core/templates/institutions';
 import { cslToReference } from './cslToReference';
@@ -170,12 +173,77 @@ function mathToTypst(tex: string, ctx: MapContext): string | null {
   return converted && converted.trim() ? converted.trim() : null;
 }
 
+type PandocAttr = [string, string[], [string, string][]];
+
+const CONTENT_WIDTH_CM = 16; // A4 (21cm) - margens ABNT (3cm + 2cm)
+
+function getAttrValue(attr: unknown, key: string): string | undefined {
+  if (!Array.isArray(attr) || !Array.isArray(attr[2])) return undefined;
+  const pair = (attr[2] as [string, string][]).find(
+    (entry) => Array.isArray(entry) && entry[0]?.toLowerCase() === key.toLowerCase(),
+  );
+  return pair?.[1]?.trim() || undefined;
+}
+
+/** Converte medidas CSS/LaTeX/Word (`4.2cm`, `42mm`, `1.5in`, `120pt`, `0.5\textwidth`, `60%`) para cm. */
+function parsePandocDimensionCm(raw?: string): number | undefined {
+  if (!raw) return undefined;
+  const s = raw.trim().toLowerCase();
+  const pct = s.match(/^([\d.]+)\s*%$/);
+  if (pct) return (Number.parseFloat(pct[1]) / 100) * CONTENT_WIDTH_CM;
+  const texFrac = s.match(/^([\d.]+)\s*\\(?:textwidth|linewidth|columnwidth)$/);
+  if (texFrac) return Number.parseFloat(texFrac[1]) * CONTENT_WIDTH_CM;
+  const unit = s.match(/^([\d.]+)\s*(cm|mm|in|pt|px)$/);
+  if (!unit) return undefined;
+  const val = Number.parseFloat(unit[1]);
+  if (!Number.isFinite(val) || val <= 0) return undefined;
+  switch (unit[2]) {
+    case 'cm':
+      return val;
+    case 'mm':
+      return val / 10;
+    case 'in':
+      return val * 2.54;
+    case 'pt':
+      return val * 0.0352778;
+    case 'px':
+      return val * 0.0264583;
+    default:
+      return undefined;
+  }
+}
+
+/** Converte `width` de um nó `Image` do Pandoc para percentual (20–100) usado em `meta.imageWidth`. */
+function parsePandocImageWidthPct(attr?: unknown): number | undefined {
+  const rawWidth = getAttrValue(attr, 'width');
+  if (!rawWidth) return undefined;
+  const s = rawWidth.trim().toLowerCase();
+  const pct = s.match(/^([\d.]+)\s*%$/);
+  if (pct) {
+    const n = Math.round(Number.parseFloat(pct[1]));
+    return Number.isFinite(n) ? Math.max(20, Math.min(100, n)) : undefined;
+  }
+  const texFrac = s.match(/^([\d.]+)\s*\\(?:textwidth|linewidth|columnwidth)$/);
+  if (texFrac) {
+    const n = Math.round(Number.parseFloat(texFrac[1]) * 100);
+    return Number.isFinite(n) ? Math.max(20, Math.min(100, n)) : undefined;
+  }
+  const cm = parsePandocDimensionCm(rawWidth);
+  if (cm !== undefined) {
+    const n = Math.round((cm / CONTENT_WIDTH_CM) * 100);
+    return Number.isFinite(n) ? Math.max(20, Math.min(100, n)) : undefined;
+  }
+  return undefined;
+}
+
 function imageBlock(
   target: string,
   captionText: string,
   ctx: MapContext,
+  attr?: PandocAttr | unknown,
 ): Block {
   const dataUrl = ctx.media[target];
+  const imageWidth = parsePandocImageWidthPct(attr);
   return {
     id: newId(),
     type: 'image',
@@ -184,6 +252,7 @@ function imageBlock(
       caption: captionText || 'Figura importada',
       source: 'Arquivo importado',
       ...(dataUrl ? { imageDataUrl: dataUrl } : {}),
+      ...(imageWidth !== undefined ? { imageWidth } : {}),
     },
   };
 }
@@ -259,7 +328,7 @@ function inlinesToHtml(inlines: PandocInline[], ctx: MapContext): string {
         break;
       }
       case 'Image':
-        ctx.pendingImages.push(imageBlock(node.c[2][0], inlinesToText(node.c[1]), ctx));
+        ctx.pendingImages.push(imageBlock(node.c[2][0], inlinesToText(node.c[1]), ctx, node.c[0]));
         break;
       case 'Note': {
         const noteText = blocksToHtmlInline(node.c, ctx);
@@ -494,6 +563,8 @@ class BlockMapper {
 
   /** Logotipo encontrado na capa do modelo (data URL), usado como brasão da instituição. */
   coverLogo?: string;
+  /** Altura original do brasão na capa (em cm), quando informada no AST. */
+  coverLogoHeightCm?: number;
 
   private captureCoverLogo(blocks: PandocBlock[]): void {
     if (this.coverLogo) return;
@@ -505,9 +576,18 @@ class BlockMapper {
       }
       const n = node as { t?: string; c?: unknown };
       if (n.t === 'Image') {
-        const target = (n.c as [unknown, unknown, [string, string]])[2]?.[0];
+        const parts = n.c as [unknown, unknown, [string, string]];
+        const target = parts[2]?.[0];
         const data = target ? this.ctx.media[target] : undefined;
-        if (data) this.coverLogo = data;
+        if (data) {
+          this.coverLogo = data;
+          const heightCm =
+            parsePandocDimensionCm(getAttrValue(parts[0], 'height')) ??
+            parsePandocDimensionCm(getAttrValue(parts[0], 'width'));
+          if (heightCm !== undefined) {
+            this.coverLogoHeightCm = Math.round(Math.max(1.2, Math.min(6.5, heightCm)) * 10) / 10;
+          }
+        }
         return;
       }
       if (n.c) visit(n.c);
@@ -744,18 +824,56 @@ class BlockMapper {
   }
 
   private processTable(block: Extract<PandocBlock, { t: 'Table' }>): void {
-    const [, caption, , head, bodies] = block.c;
-    const rowText = (row: [unknown, [unknown, unknown, number, number, PandocBlock[]][]]) =>
-      row[1].map((cell) => blocksToText(cell[4]).replace(/\n/g, ' '));
+    const [, caption, , head, bodies, foot] = block.c;
+    type PandocCell = [unknown, unknown, number, number, PandocBlock[]];
+    type PandocRow = [unknown, PandocCell[]];
 
-    const headRows = head[1].map((r) => rowText(r));
-    const bodyRows = bodies.flatMap((b) => [...b[2], ...b[3]].map((r) => rowText(r)));
-    let headers = headRows[0] ?? [];
-    let rows = bodyRows;
-    if (headers.length === 0 && rows.length > 0) {
-      headers = rows[0];
-      rows = rows.slice(1);
+    const rawHeadRows = (head[1] ?? []) as PandocRow[];
+    const rawBodyRows = bodies.flatMap((b) => [...b[2], ...b[3]]) as PandocRow[];
+    const rawFootRows = ((foot as [unknown, PandocRow[]] | undefined)?.[1] ?? []) as PandocRow[];
+    const allRawRows: PandocRow[] = [...rawHeadRows, ...rawBodyRows, ...rawFootRows];
+    if (allRawRows.length === 0) return;
+
+    const grid: string[][] = [];
+    const occupied = new Set<string>();
+    const merges: TableMergeRange[] = [];
+
+    for (let rIdx = 0; rIdx < allRawRows.length; rIdx++) {
+      const cells = allRawRows[rIdx][1];
+      if (!grid[rIdx]) grid[rIdx] = [];
+      let cIdx = 0;
+      for (const cell of cells) {
+        while (occupied.has(`${rIdx}:${cIdx}`)) cIdx++;
+        const rowspan = Math.max(1, Number(cell[2]) || 1);
+        const colspan = Math.max(1, Number(cell[3]) || 1);
+        const text = blocksToText(cell[4]).replace(/\n/g, ' ').trim();
+        grid[rIdx][cIdx] = text;
+
+        if (rowspan > 1 || colspan > 1) {
+          merges.push({ row: rIdx, col: cIdx, rowspan, colspan });
+        }
+        for (let dr = 0; dr < rowspan; dr++) {
+          for (let dc = 0; dc < colspan; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            occupied.add(`${rIdx + dr}:${cIdx + dc}`);
+            if (!grid[rIdx + dr]) grid[rIdx + dr] = [];
+            if (grid[rIdx + dr][cIdx + dc] === undefined) {
+              grid[rIdx + dr][cIdx + dc] = '';
+            }
+          }
+        }
+        cIdx += colspan;
+      }
     }
+
+    const colCount = Math.max(...grid.map((r) => r.length), 0);
+    if (colCount === 0) return;
+    const normalizedGrid = grid.map((r) =>
+      Array.from({ length: colCount }, (_, i) => r[i] ?? ''),
+    );
+
+    const headers = normalizedGrid[0] ?? [];
+    const rows = normalizedGrid.slice(1);
     if (headers.length === 0) return;
 
     const captionText = blocksToText(caption[1]);
@@ -766,7 +884,8 @@ class BlockMapper {
       content: '',
       meta: {
         headers,
-        rows: rows.map((r) => headers.map((_, idx) => r[idx] ?? '')),
+        rows,
+        ...(merges.length > 0 ? { tableMerges: merges } : {}),
         caption: (captionMatch ? captionMatch[2] : captionText) || 'Tabela importada',
         source: 'Arquivo importado',
       },
@@ -825,6 +944,30 @@ class BlockMapper {
         const captionText = blocksToText(caption[1]);
         const before = this.out.length;
         this.processBlocks(content);
+        const emitted = this.out.slice(before);
+        const imageBlocks = emitted.filter((b) => b.type === 'image');
+        if (imageBlocks.length > 1) {
+          // Consolida subfiguras (\begin{subfigure}) em um único bloco com meta.subImages (até 4 imagens)
+          const [primary, ...extras] = imageBlocks;
+          const subImages: SubImageItem[] = extras.slice(0, 3).map((extra, idx) => ({
+            id: extra.id,
+            dataUrl: extra.meta?.imageDataUrl ?? '',
+            label:
+              extra.meta?.caption && extra.meta.caption !== 'Figura importada'
+                ? extra.meta.caption
+                : `(${String.fromCharCode(97 + idx + 1)})`,
+          }));
+          primary.meta = {
+            ...primary.meta,
+            subImages: [...(primary.meta?.subImages ?? []), ...subImages].slice(0, 3),
+          };
+          const extraIds = new Set(extras.slice(0, 3).map((e) => e.id));
+          for (let i = this.out.length - 1; i >= before; i--) {
+            if (extraIds.has(this.out[i].id)) {
+              this.out.splice(i, 1);
+            }
+          }
+        }
         const img = this.out.slice(before).find(isFloat);
         if (img && captionText) {
           const m = captionText.match(CAPTION_RE);
@@ -992,18 +1135,62 @@ function metadataFromAst(meta: Record<string, PandocMetaValue>): {
 /* Projeto base (template + metadados do preâmbulo)                            */
 /* -------------------------------------------------------------------------- */
 
-function isUnebLatex(response: ConvertResponse): boolean {
-  if (response.format !== 'latex') return false;
-  if ((response.localPackages ?? []).some((p) => /cchetex/i.test(p))) return true;
-  const source = response.mainSource ?? '';
-  return /universidade\s+do\s+estado\s+da\s+bahia|\bUNEB\b/i.test(source);
+function detectInstitutionalTemplate(
+  response: ConvertResponse,
+  plainText: string,
+) {
+  const localPkgs = (response.localPackages ?? []).join(' ');
+  const haystack = [
+    localPkgs,
+    (response.mainSource ?? '').slice(0, 12_000),
+    plainText.slice(0, 2_000),
+  ]
+    .join('\n')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const templates = getAllInstitutionalTemplates();
+  for (const model of templates) {
+    // 1. Pacote .sty local específico (ex.: cchetex -> UNEB)
+    if (
+      localPkgs &&
+      (model.aliases ?? []).some(
+        (alias) =>
+          alias.length >= 4 &&
+          new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(localPkgs),
+      )
+    ) {
+      return model;
+    }
+    // 2. Nome oficial completo da instituição
+    const normName = model.institutionName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (
+      normName.length >= 6 &&
+      new RegExp(normName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(haystack)
+    ) {
+      return model;
+    }
+    // 3. Sigla oficial exata em maiúsculas (ex.: UNEB, USP, UNICAMP, UFMG, IFSP, PUC-SP)
+    const acronym = model.institutionAcronym
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (
+      acronym.length >= 3 &&
+      new RegExp(`\\b${acronym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(haystack)
+    ) {
+      return model;
+    }
+  }
+  return undefined;
 }
 
 function baseProjectFor(response: ConvertResponse, projectName: string, plainText: string): DocumentProject {
   const source = response.mainSource ?? '';
-  if (isUnebLatex(response)) {
-    const unebModel = getInstitutionalTemplateBySlug('uneb-tcc');
-    if (unebModel) return createProjectFromInstitutionalTemplate(unebModel, { customName: projectName });
+  const detectedInstitutional = detectInstitutionalTemplate(response, plainText);
+  if (detectedInstitutional) {
+    return createProjectFromInstitutionalTemplate(detectedInstitutional, { customName: projectName });
   }
   let template: ProjectTemplateType;
   if (response.format === 'latex') template = detectLatexTemplate(source);
@@ -1126,8 +1313,12 @@ export function pandocResponseToProject(response: ConvertResponse, projectName: 
 
   clearTemplatePlaceholders(metadata, base.templateType, base.institutionalTemplateSlug);
 
-  // Aproveita o brasão/logotipo encontrado na capa do documento original
+  // Aproveita o brasão/logotipo encontrado na capa do documento original (e sua altura real)
   if (mapper.coverLogo) metadata.institutionLogoDataUrl = mapper.coverLogo;
+  const templateConfig =
+    mapper.coverLogoHeightCm && base.templateConfig
+      ? { ...base.templateConfig, coverLogoHeightCm: mapper.coverLogoHeightCm }
+      : base.templateConfig;
 
   let references: AcademicReference[] = bibRefs.map(({ ref }) => ref);
   if (references.length === 0) {
@@ -1135,14 +1326,12 @@ export function pandocResponseToProject(response: ConvertResponse, projectName: 
       .map(parseReferenceParagraph)
       .filter((r): r is AcademicReference => r !== null);
   }
-  if (references.length === 0 && (response.format === 'latex' || response.format === 'typst')) {
-    references = base.references;
-  }
 
   return {
     ...base,
     name: projectName,
     metadata,
+    ...(templateConfig ? { templateConfig } : {}),
     blocks: blocks.length > 0 ? blocks : base.blocks,
     references,
     updatedAt: new Date().toISOString(),

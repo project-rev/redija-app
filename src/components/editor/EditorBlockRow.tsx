@@ -66,6 +66,9 @@ export interface EditorBlockRowProps {
   onChangeBlockType: (id: string, type: BlockType) => void;
   onUpdateContent: (id: string, content: string) => void;
   onUpdateMeta: (id: string, meta: NonNullable<Block['meta']>) => void;
+  onSplitBlock?: (id: string, beforeHtml: string, afterHtml: string, nextType?: BlockType) => void;
+  onMergeWithPrevious?: (id: string, remainingHtml: string) => void;
+  onNavigateBlock?: (id: string, direction: 'up' | 'down') => void;
   onUploadImage: (blockId: string, file: File) => void;
   onUploadImages: (blockId: string, files: File[], replaceIndex?: number) => void;
   onRemoveSubImage: (blockId: string, index: number) => void;
@@ -128,6 +131,9 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
   onChangeBlockType,
   onUpdateContent,
   onUpdateMeta,
+  onSplitBlock,
+  onMergeWithPrevious,
+  onNavigateBlock,
   onUploadImage,
   onUploadImages,
   onRemoveSubImage,
@@ -193,6 +199,9 @@ export const EditorBlockRow = React.memo<EditorBlockRowProps>(({
           onRemoveBlock={onRemoveBlock}
           onChangeBlockType={onChangeBlockType}
           onOpenSlashMenu={onOpenSlashMenu}
+          onSplitBlock={onSplitBlock}
+          onMergeWithPrevious={onMergeWithPrevious}
+          onNavigateBlock={onNavigateBlock}
         />
       );
     }

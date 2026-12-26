@@ -689,6 +689,20 @@ export const App: React.FC = () => {
       } else {
         if (isCompact) selectPane('sidebar');
         else if (!showSidebar) toggleSidebar();
+        if (target.kind === 'sidebar-field') {
+          const accordion = target.elementId.startsWith('sb-pre-')
+            ? 'pretextuals'
+            : target.elementId.startsWith('sb-abs-')
+              ? 'abstract'
+              : target.elementId.startsWith('sb-pos-')
+                ? 'posttextuals'
+                : target.elementId.startsWith('sb-id-')
+                  ? 'identification'
+                  : null;
+          if (accordion) {
+            setSidebarOpenSectionRequest({ accordion, nonce: Date.now() });
+          }
+        }
       }
 
       const highlightAndFocus = (el: HTMLElement | null) => {
@@ -703,20 +717,26 @@ export const App: React.FC = () => {
         }, 2200);
       };
 
+      const focusTarget = () => {
+        if (target.kind === 'block') {
+          const el = document.querySelector<HTMLElement>(`[data-block-id="${target.blockId}"]`);
+          highlightAndFocus(el);
+        } else if (target.kind === 'sidebar-field') {
+          const el = document.getElementById(target.elementId);
+          highlightAndFocus(el);
+        } else if (target.kind === 'references') {
+          const el = target.referenceId
+            ? document.querySelector<HTMLElement>(`[data-ref-id="${target.referenceId}"]`)
+            : document.getElementById('sidebar-references');
+          highlightAndFocus(el ?? document.getElementById('sidebar-references'));
+        }
+      };
+
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          if (target.kind === 'block') {
-            const el = document.querySelector<HTMLElement>(`[data-block-id="${target.blockId}"]`);
-            highlightAndFocus(el);
-          } else if (target.kind === 'sidebar-field') {
-            const el = document.getElementById(target.elementId);
-            highlightAndFocus(el);
-          } else if (target.kind === 'references') {
-            const el = target.referenceId
-              ? document.querySelector<HTMLElement>(`[data-ref-id="${target.referenceId}"]`)
-              : document.getElementById('sidebar-references');
-            highlightAndFocus(el ?? document.getElementById('sidebar-references'));
-          }
+          focusTarget();
+          // Segunda tentativa após abertura do accordion da Sidebar
+          window.setTimeout(focusTarget, 80);
         });
       });
     },
