@@ -141,12 +141,21 @@ test.describe('Épico 11 (RDJ-11) — Jornada do TCC, conquistas, sequência e p
     const ctxA = await browser.newContext();
     await drive.attach(ctxA, 'A');
     await routeUniversePackages(ctxA);
+    await ctxA.route('**/api/auth/google/refresh', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          accessToken: 'e2e_access_token',
+          expiresIn: 3600,
+          user: profile,
+        }),
+      }),
+    );
     await ctxA.addInitScript(
       ({ acc }) => {
         localStorage.setItem('redija:beta_notice_dismissed', 'true');
         localStorage.setItem('redija:userProfile', JSON.stringify(acc));
-        localStorage.setItem('redija:accessToken', 'e2e_access_token');
-        localStorage.setItem('redija:tokenExpiresAt', String(Date.now() + 3_600_000));
       },
       { acc: profile },
     );
@@ -166,12 +175,21 @@ test.describe('Épico 11 (RDJ-11) — Jornada do TCC, conquistas, sequência e p
     const ctxB = await browser.newContext();
     await drive.attach(ctxB, 'B');
     await routeUniversePackages(ctxB);
+    await ctxB.route('**/api/auth/google/refresh', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          accessToken: 'e2e_access_token',
+          expiresIn: 3600,
+          user: profile,
+        }),
+      }),
+    );
     await ctxB.addInitScript(
       ({ acc }) => {
         localStorage.setItem('redija:beta_notice_dismissed', 'true');
         localStorage.setItem('redija:userProfile', JSON.stringify(acc));
-        localStorage.setItem('redija:accessToken', 'e2e_access_token');
-        localStorage.setItem('redija:tokenExpiresAt', String(Date.now() + 3_600_000));
       },
       { acc: profile },
     );

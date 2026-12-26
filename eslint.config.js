@@ -24,7 +24,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['server/**/*.ts', 'server-collab/**/*.ts', '.railway/**/*.ts'],
+    files: ['api/**/*.ts', 'server/**/*.ts', 'server-collab/**/*.ts', '.railway/**/*.ts'],
     languageOptions: {
       globals: globals.node,
     },

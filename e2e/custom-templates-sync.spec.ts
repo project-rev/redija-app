@@ -25,13 +25,29 @@ async function openDevice(
   const context = await browser.newContext();
   await drive.attach(context, name);
   await routeUniversePackages(context);
+  await context.route('**/api/auth/google/refresh', (route) => {
+    if (options.signedIn) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          accessToken: 'e2e_access_token',
+          expiresIn: 3600,
+          user: ACCOUNT,
+        }),
+      });
+    }
+    return route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'session_missing' }),
+    });
+  });
   await context.addInitScript(
     ({ profile, signedIn }) => {
       localStorage.setItem('redija:beta_notice_dismissed', 'true');
       if (signedIn) {
         localStorage.setItem('redija:userProfile', JSON.stringify(profile));
-        localStorage.setItem('redija:accessToken', 'e2e_access_token');
-        localStorage.setItem('redija:tokenExpiresAt', String(Date.now() + 3_600_000));
       }
     },
     { profile: ACCOUNT, signedIn: options.signedIn },

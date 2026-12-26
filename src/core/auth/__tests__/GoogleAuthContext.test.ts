@@ -7,9 +7,15 @@ import {
   persistAuthStorageItem,
   readAuthStorageItem,
   removeAuthStorageItem,
+  purgeLegacyAuthTokenStorage,
 } from '../GoogleAuthContext';
+import {
+  createHybridTokenCoordinator,
+  exchangeGoogleAuthCode,
+  refreshGoogleSession,
+} from '../hybridAuthClient';
 
-describe('GoogleAuthContext: Chaves de Armazenamento e Lógica de Persistência de Sessão', () => {
+describe('GoogleAuthContext: Autenticação Híbrida (RAM-only + Single-Flight + Resiliência Offline)', () => {
   const mockLocalStorage: Record<string, string> = {};
   const mockSessionStorage: Record<string, string> = {};
 
@@ -62,7 +68,7 @@ describe('GoogleAuthContext: Chaves de Armazenamento e Lógica de Persistência 
     expect(TOKEN_EXPIRES_AT_STORAGE_KEY).toBe('redija:tokenExpiresAt');
   });
 
-  it('grava e recupera perfil de usuário no localStorage', () => {
+  it('grava e recupera perfil de usuário (hint visual) no localStorage', () => {
     const user: GoogleUserProfile = {
       id: 'sub_123',
       name: 'Pesquisador ABNT',
@@ -77,50 +83,191 @@ describe('GoogleAuthContext: Chaves de Armazenamento e Lógica de Persistência 
     expect(parsed.email).toBe('pesquisador@usp.br');
   });
 
-  it('grava token e expiração com margem de segurança', () => {
-    const token = 'ya29.test_token';
-    const expiresIn = 3600;
-    const expiresAt = Date.now() + expiresIn * 1000;
+  it('limpa chaves legadas de token do localStorage e sessionStorage no boot', () => {
+    mockLocalStorage[ACCESS_TOKEN_STORAGE_KEY] = 'ya29.legacy_local';
+    mockLocalStorage[TOKEN_EXPIRES_AT_STORAGE_KEY] = '9999999999999';
+    mockSessionStorage[ACCESS_TOKEN_STORAGE_KEY] = 'ya29.legacy_session';
+    mockSessionStorage[TOKEN_EXPIRES_AT_STORAGE_KEY] = '9999999999999';
 
-    persistAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY, token);
-    persistAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY, String(expiresAt));
+    purgeLegacyAuthTokenStorage();
 
-    const storedToken = readAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY);
-    const storedExpiresAt = Number(readAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY));
-
-    expect(storedToken).toBe(token);
-    expect(storedExpiresAt).toBeGreaterThan(Date.now() + 60_000);
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(TOKEN_EXPIRES_AT_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(TOKEN_EXPIRES_AT_STORAGE_KEY)).toBeNull();
   });
 
-  it('detecta tokens expirados no storage', () => {
-    const token = 'ya29.expired_token';
-    // Expirou há 10 segundos
-    const expiresAt = Date.now() - 10_000;
+  it('mantém accessToken exclusivamente em RAM após login (exchange) e refresh, sem gravar em Web Storage', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url) === '/api/auth/google/exchange') {
+        return new Response(
+          JSON.stringify({
+            accessToken: 'ya29.from_exchange',
+            expiresIn: 3599,
+            user: {
+              id: 'sub_1',
+              email: 'pesquisador@usp.br',
+              name: 'Pesquisador',
+              picture: '',
+            },
+            hasRefreshSession: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          accessToken: 'ya29.from_refresh',
+          expiresIn: 3599,
+          user: {
+            id: 'sub_1',
+            email: 'pesquisador@usp.br',
+            name: 'Pesquisador',
+            picture: '',
+          },
+        }),
+        { status: 200 },
+      );
+    });
 
-    persistAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY, token);
-    persistAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY, String(expiresAt));
+    const coordinator = createHybridTokenCoordinator({
+      refreshSession: () => refreshGoogleSession(fetchMock),
+    });
 
-    const storedExpiresAt = Number(readAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY));
-    const isValid = storedExpiresAt > Date.now() + 60_000;
+    const exchangeResult = await exchangeGoogleAuthCode('4/0CodeTest', fetchMock);
+    expect(exchangeResult.ok).toBe(true);
+    if (exchangeResult.ok) {
+      coordinator.setToken(exchangeResult.data.accessToken, exchangeResult.data.expiresIn);
+    }
 
-    expect(isValid).toBe(false);
+    expect(coordinator.getCachedToken()).toBe('ya29.from_exchange');
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull();
+
+    // Simula F5 (RAM zerada) e executa refresh via cookie HttpOnly
+    coordinator.clearToken();
+    const refreshedToken = await coordinator.getValidToken(false);
+    expect(refreshedToken).toBe('ya29.from_refresh');
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull();
   });
 
-  it('remove todas as credenciais no logout (localStorage e sessionStorage)', () => {
+  it('dispara apenas 1 POST /api/auth/google/refresh para chamadas concorrentes a getValidToken (single-flight)', async () => {
+    let resolveFetch!: (res: Response) => void;
+    const fetchMock = vi.fn<typeof fetch>(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    const coordinator = createHybridTokenCoordinator({
+      refreshSession: () => refreshGoogleSession(fetchMock),
+    });
+
+    // 5 chamadas simultâneas (ex.: Drive Sync + Collab + Share + Journey + Templates)
+    const calls = Promise.all([
+      coordinator.getValidToken(false),
+      coordinator.getValidToken(false),
+      coordinator.getValidToken(false),
+      coordinator.getValidToken(false),
+      coordinator.getValidToken(false),
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl, calledInit] = fetchMock.mock.calls[0]!;
+    expect(calledUrl).toBe('/api/auth/google/refresh');
+    expect(calledInit?.method).toBe('POST');
+    expect(calledInit?.credentials).toBe('same-origin');
+    expect((calledInit?.headers as Record<string, string>)?.['X-Requested-With']).toBe(
+      'redija-app',
+    );
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          accessToken: 'ya29.single_flight_token',
+          expiresIn: 3600,
+          user: { id: 'u1', email: 'u1@usp.br', name: 'U1', picture: '' },
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const tokens = await calls;
+    expect(tokens).toEqual([
+      'ya29.single_flight_token',
+      'ya29.single_flight_token',
+      'ya29.single_flight_token',
+      'ya29.single_flight_token',
+      'ya29.single_flight_token',
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserva usuário local (sem deslogar) em falha de rede/offline ou erro 5xx no refresh do boot', async () => {
+    const cachedUser: GoogleUserProfile = {
+      id: 'sub_offline',
+      name: 'Usuário Offline',
+      email: 'offline@ufmg.br',
+      picture: '',
+    };
+    persistAuthStorageItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(cachedUser));
+
+    const onSessionRevoked = vi.fn();
+
+    // 1) Falha de rede (TypeError: Failed to fetch)
+    const networkFailFetch = vi.fn<typeof fetch>(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const offlineCoordinator = createHybridTokenCoordinator({
+      refreshSession: () => refreshGoogleSession(networkFailFetch),
+      onSessionRevoked,
+    });
+
+    const tokenOffline = await offlineCoordinator.refreshSingleFlight();
+    expect(tokenOffline).toBeNull();
+    expect(onSessionRevoked).not.toHaveBeenCalled();
+    expect(readAuthStorageItem(USER_PROFILE_STORAGE_KEY)).not.toBeNull();
+
+    // 2) Erro transitório 502 do backend
+    const serverErrorFetch = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ error: 'provider_unreachable' }), { status: 502 }),
+    );
+    const serverErrorCoordinator = createHybridTokenCoordinator({
+      refreshSession: () => refreshGoogleSession(serverErrorFetch),
+      onSessionRevoked,
+    });
+
+    const token502 = await serverErrorCoordinator.refreshSingleFlight();
+    expect(token502).toBeNull();
+    expect(onSessionRevoked).not.toHaveBeenCalled();
+    expect(readAuthStorageItem(USER_PROFILE_STORAGE_KEY)).not.toBeNull();
+  });
+
+  it('aciona onSessionRevoked quando /api/auth/google/refresh retorna 401 session_revoked', async () => {
+    const onSessionRevoked = vi.fn();
+    const revokedFetch = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ error: 'session_revoked' }), { status: 401 }),
+    );
+
+    const coordinator = createHybridTokenCoordinator({
+      refreshSession: () => refreshGoogleSession(revokedFetch),
+      onSessionRevoked,
+    });
+
+    const token = await coordinator.refreshSingleFlight();
+    expect(token).toBeNull();
+    expect(onSessionRevoked).toHaveBeenCalledTimes(1);
+  });
+
+  it('remove credenciais locais no logout (localStorage e sessionStorage)', () => {
     persistAuthStorageItem(USER_PROFILE_STORAGE_KEY, '{"id":"1"}');
-    persistAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY, 'token123');
-    persistAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY, '123456');
-
     removeAuthStorageItem(USER_PROFILE_STORAGE_KEY);
-    removeAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY);
-    removeAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY);
-
     expect(readAuthStorageItem(USER_PROFILE_STORAGE_KEY)).toBeNull();
-    expect(readAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull();
-    expect(readAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY)).toBeNull();
   });
 
-  it('recupera de QuotaExceededError purgando snapshots de emergência antigos e salva sessão', () => {
+  it('recupera de QuotaExceededError purgando snapshots de emergência antigos e salva perfil', () => {
     mockLocalStorage['redija:emergency_backup:old_1'] = 'big_orphan_payload';
     const originalSetItem = localStorage.setItem;
     let firstAttempt = true;
