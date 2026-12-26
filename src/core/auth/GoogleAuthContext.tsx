@@ -1,11 +1,19 @@
 // =====================================================================
-// RedijaApp — Contexto de Autenticação Google Identity Services (GIS)
-// Arquitetura de Sessão: Token persistido com controle de expiração (1 hora)
-// Sem popups intrusivos em F5 ou auto-save, preservando sessão e Drive Sync
+// RedijaApp — Contexto de Autenticação Híbrida (HttpOnly Refresh + RAM Access Token)
+// Arquitetura de Sessão:
+//   - Refresh Token cifrado em cookie HttpOnly (Path=/api/auth, 30 dias)
+//   - Access Token mantido EXCLUSIVAMENTE em RAM (useRef), nunca em Web Storage
+//   - Chamadas à Google Drive API continuam diretas (zero-proxy)
 // =====================================================================
 
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 import { purgeAllEmergencySnapshots } from '@/core/storage/emergencyBackup';
+import {
+  createHybridTokenCoordinator,
+  exchangeGoogleAuthCode,
+  logoutGoogleSession,
+  refreshGoogleSession,
+} from './hybridAuthClient';
 
 export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const FULL_AUTH_SCOPE = `openid email profile ${GOOGLE_DRIVE_SCOPE}`;
@@ -36,11 +44,22 @@ const GoogleAuthContext = createContext<GoogleAuthContextValue | undefined>(unde
 export const USER_PROFILE_STORAGE_KEY = 'redija:userProfile';
 export const ACCESS_TOKEN_STORAGE_KEY = 'redija:accessToken';
 export const TOKEN_EXPIRES_AT_STORAGE_KEY = 'redija:tokenExpiresAt';
+const DEV_MOCK_USER_ID = 'dev_mock_user_1';
+const DEV_MOCK_TOKEN = 'mock_dev_token_xyz';
+
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+const RAW_AUTH_MODE = (import.meta.env.VITE_AUTH_MODE || '').trim().toLowerCase();
+
+function shouldStartInLegacyGisMode(): boolean {
+  if (RAW_AUTH_MODE === 'gis_legacy') return true;
+  if (RAW_AUTH_MODE === 'hybrid') return false;
+  return Boolean(import.meta.env.DEV);
+}
 
 /**
- * Grava uma chave de sessão no localStorage com recuperação automática de cota
- * (limpa snapshots de emergência órfãos em caso de QuotaExceededError) e espelho em sessionStorage.
+ * Grava uma chave de metadado de sessão (ex.: perfil visual) no localStorage com recuperação
+ * automática de cota e espelho em sessionStorage.
+ * Tokens de acesso NÃO devem ser persistidos com esta função.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function persistAuthStorageItem(key: string, value: string): boolean {
@@ -119,20 +138,12 @@ export function removeAuthStorageItem(key: string): void {
 }
 
 /**
- * Lê o token de acesso persistido e valida se ainda está no período de validade
- * com margem de segurança de 60 segundos antes da expiração.
+ * Remove chaves legadas de access_token que possam ter sido gravadas por versões anteriores (v0.6.0-beta).
  */
-function getStoredTokenData(): { token: string | null; expiresAt: number } {
-  try {
-    const token = readAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY);
-    const expiresAt = Number(readAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY) || 0);
-    if (token && expiresAt > Date.now() + 60_000) {
-      return { token, expiresAt };
-    }
-    return { token: null, expiresAt: 0 };
-  } catch {
-    return { token: null, expiresAt: 0 };
-  }
+// eslint-disable-next-line react-refresh/only-export-components
+export function purgeLegacyAuthTokenStorage(): void {
+  removeAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY);
+  removeAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY);
 }
 
 export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -145,45 +156,78 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
-  // Limpa snapshots de emergência órfãos acumulados em versões anteriores para evitar QuotaExceededError
+  const userRef = useRef<GoogleUserProfile | null>(user);
   useEffect(() => {
-    purgeAllEmergencySnapshots();
-  }, []);
+    userRef.current = user;
+  }, [user]);
 
-  // Token persistido e mantido em sincronia com o localStorage/sessionStorage.
-  // Permite recargas de página (F5) sem perder a sessão e sem disparar popups de login.
-  const initialTokenData = getStoredTokenData();
-  const accessTokenRef = useRef<string | null>(initialTokenData.token);
-  const tokenExpiresAtRef = useRef<number>(initialTokenData.expiresAt);
+  // Fallback transparente para GIS legado (somente em RAM) quando em `vite dev` sem `/api/auth`
+  const useLegacyGisRef = useRef<boolean>(shouldStartInLegacyGisMode());
+  const needsConsentRef = useRef<boolean>(false);
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const isConfigured = Boolean(
-    GOOGLE_CLIENT_ID && !GOOGLE_CLIENT_ID.includes('seu_client_id_aqui')
+    GOOGLE_CLIENT_ID && !GOOGLE_CLIENT_ID.includes('seu_client_id_aqui'),
   );
 
   const clearError = () => setError(null);
 
-  /**
-   * Atualiza ou remove o token e sua expiração em memória e no storage.
-   */
-  const saveToken = useCallback((token: string | null, expiresInSeconds = 0) => {
-    accessTokenRef.current = token;
-    if (token && expiresInSeconds > 0) {
-      const expiresAt = Date.now() + expiresInSeconds * 1000;
-      tokenExpiresAtRef.current = expiresAt;
-      persistAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY, token);
-      persistAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY, String(expiresAt));
-    } else {
-      tokenExpiresAtRef.current = 0;
-      removeAuthStorageItem(ACCESS_TOKEN_STORAGE_KEY);
-      removeAuthStorageItem(TOKEN_EXPIRES_AT_STORAGE_KEY);
-    }
+  const applyAuthenticatedUser = useCallback((profile: GoogleUserProfile) => {
+    userRef.current = profile;
+    setUser(profile);
+    persistAuthStorageItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    removeAuthStorageItem('redija:guestMode');
   }, []);
 
+  const clearLocalUserSession = useCallback(() => {
+    userRef.current = null;
+    setUser(null);
+    removeAuthStorageItem(USER_PROFILE_STORAGE_KEY);
+    removeAuthStorageItem('redija:guestMode');
+    purgeLegacyAuthTokenStorage();
+  }, []);
+
+  // Coordenador em RAM (accessToken + single-flight pendingRefresh), inicializado sob demanda fora do render
+  const tokenCoordinatorRef = useRef<ReturnType<typeof createHybridTokenCoordinator> | null>(null);
+  const getTokenCoordinator = useCallback(() => {
+    if (!tokenCoordinatorRef.current) {
+      tokenCoordinatorRef.current = createHybridTokenCoordinator({
+        refreshSession: () => refreshGoogleSession(),
+        onSessionRestored: (data) => {
+          applyAuthenticatedUser(data.user);
+        },
+        onSessionRevoked: () => {
+          clearLocalUserSession();
+        },
+        onEndpointNotFound: () => {
+          if (import.meta.env.DEV) {
+            useLegacyGisRef.current = true;
+          }
+        },
+      });
+    }
+    return tokenCoordinatorRef.current;
+  }, [applyAuthenticatedUser, clearLocalUserSession]);
+
+  // No mount inicial:
+  // 1) Purga snapshots órfãos e eventuais tokens legados em Web Storage
+  // 2) Dispara bootstrap silencioso via /api/auth/google/refresh quando em modo híbrido e online
+  useEffect(() => {
+    purgeAllEmergencySnapshots();
+    purgeLegacyAuthTokenStorage();
+
+    const isDevMock = userRef.current?.id === DEV_MOCK_USER_ID;
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+
+    if (!isDevMock && !useLegacyGisRef.current && isOnline) {
+      void getTokenCoordinator().refreshSingleFlight();
+    }
+  }, [getTokenCoordinator]);
+
   /**
-   * Busca os dados do perfil público do usuário com o token de acesso.
+   * Busca os dados do perfil público do usuário (utilizado no fallback GIS legado em dev).
    */
   const fetchUserInfo = async (token: string): Promise<GoogleUserProfile> => {
     const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -202,26 +246,77 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   /**
-   * Solicita um novo Access Token via Google Identity Services TokenClient.
-   * Se promptMode for '' (vazio), o Google solicita permissões APENAS na primeira vez
-   * que o usuário conectar; em logins subsequentes, conecta direto sem re-pedir permissões.
+   * Solicita Authorization Code via GIS initCodeClient (ux_mode: 'popup').
    */
-  const requestTokenFromGoogle = useCallback(
+  const requestAuthCodeFromGoogle = useCallback(
+    (promptConsent = false, userHint?: string): Promise<string> => {
+      return new Promise((resolve, reject) => {
+        if (!isConfigured) {
+          return reject(
+            new Error(
+              'VITE_GOOGLE_CLIENT_ID não configurado. Adicione suas credenciais no arquivo .env.',
+            ),
+          );
+        }
+
+        if (!window.google?.accounts?.oauth2?.initCodeClient) {
+          return reject(
+            new Error(
+              'O SDK do Google Identity Services ainda não foi carregado. Verifique sua conexão.',
+            ),
+          );
+        }
+
+        const shouldForceConsent = promptConsent || needsConsentRef.current || !userHint;
+        const client = window.google.accounts.oauth2.initCodeClient({
+          client_id: GOOGLE_CLIENT_ID,
+          scope: FULL_AUTH_SCOPE,
+          ux_mode: 'popup',
+          access_type: 'offline',
+          prompt: shouldForceConsent ? 'consent' : undefined,
+          hint: userHint || undefined,
+          select_account: promptConsent ? true : undefined,
+          callback: (response) => {
+            if (response.error) {
+              return reject(new Error(response.error_description || response.error));
+            }
+            if (!response.code) {
+              return reject(new Error('Nenhum código de autorização retornado pelo Google.'));
+            }
+            resolve(response.code);
+          },
+          error_callback: (err: unknown) => {
+            const msg = err instanceof Error ? err.message : 'Falha na comunicação com o Google.';
+            reject(new Error(msg));
+          },
+        });
+
+        client.requestCode();
+      });
+    },
+    [isConfigured],
+  );
+
+  /**
+   * Fallback de desenvolvimento local (vite dev sem vercel dev):
+   * Solicita Access Token via GIS initTokenClient mantendo-o apenas em RAM.
+   */
+  const requestTokenFromGoogleLegacy = useCallback(
     (promptMode = '', userHint?: string): Promise<{ token: string; expiresIn: number }> => {
       return new Promise((resolve, reject) => {
         if (!isConfigured) {
           return reject(
             new Error(
-              'VITE_GOOGLE_CLIENT_ID não configurado. Adicione suas credenciais no arquivo .env.'
-            )
+              'VITE_GOOGLE_CLIENT_ID não configurado. Adicione suas credenciais no arquivo .env.',
+            ),
           );
         }
 
-        if (!window.google?.accounts?.oauth2) {
+        if (!window.google?.accounts?.oauth2?.initTokenClient) {
           return reject(
             new Error(
-              'O SDK do Google Identity Services ainda não foi carregado. Verifique sua conexão.'
-            )
+              'O SDK do Google Identity Services ainda não foi carregado. Verifique sua conexão.',
+            ),
           );
         }
 
@@ -254,46 +349,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
       });
     },
-    [isConfigured]
-  );
-
-  /**
-   * Obtém um token de acesso válido:
-   * - Retorna o token em memória/storage se ainda estiver válido (>60 segundos restantes).
-   * - Caso contrário, se interactive for true (ex: clique explícito do usuário), solicita novo token.
-   * - Se interactive for false (ex: auto-save em segundo plano), retorna null sem abrir popups intrusivos.
-   */
-  const getValidAccessToken = useCallback(
-    async (interactive = false): Promise<string | null> => {
-      const now = Date.now();
-      // Revalida também caso o token tenha sido renovado em outra aba
-      if (!accessTokenRef.current || tokenExpiresAtRef.current <= now + 60_000) {
-        const stored = getStoredTokenData();
-        if (stored.token) {
-          accessTokenRef.current = stored.token;
-          tokenExpiresAtRef.current = stored.expiresAt;
-        }
-      }
-
-      if (accessTokenRef.current && tokenExpiresAtRef.current > now + 60_000) {
-        return accessTokenRef.current;
-      }
-
-      // Se expirou e é uma chamada interativa disparada pelo usuário, renova via popup do Google
-      if (user && interactive) {
-        try {
-          const { token, expiresIn } = await requestTokenFromGoogle('', user.email);
-          saveToken(token, expiresIn);
-          return token;
-        } catch (err: unknown) {
-          console.warn('Renovação de token cancelada ou expirada:', err);
-          return null;
-        }
-      }
-
-      return null;
-    },
-    [user, requestTokenFromGoogle, saveToken]
+    [isConfigured],
   );
 
   /**
@@ -305,23 +361,41 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setError(null);
 
       try {
-        // Documentação Google Identity Services (GIS):
-        // prompt: '' (vazio) -> O usuário só recebe o popup de concessão de permissões
-        // na primeira vez. Em logins seguintes, o Google autentica direto sem re-pedir permissões!
+        if (!useLegacyGisRef.current) {
+          const code = await requestAuthCodeFromGoogle(promptConsent, userRef.current?.email);
+          const exchangeResult = await exchangeGoogleAuthCode(code);
+
+          if (exchangeResult.ok) {
+            const { accessToken, expiresIn, user: profile, hasRefreshSession } =
+              exchangeResult.data;
+            needsConsentRef.current = !hasRefreshSession;
+            getTokenCoordinator().setToken(accessToken, expiresIn);
+            applyAuthenticatedUser(profile);
+            return accessToken;
+          }
+
+          // Se em dev sem vercel dev (/api/auth/google/exchange retorna 404), faz fallback transparente
+          if (import.meta.env.DEV && exchangeResult.isNotFound) {
+            useLegacyGisRef.current = true;
+          } else {
+            throw new Error(
+              exchangeResult.errorMessage || 'Falha ao concluir autenticação com o servidor.',
+            );
+          }
+        }
+
+        // Fallback GIS legado (mantendo token apenas em RAM, nunca em Web Storage)
         const promptMode = promptConsent ? 'consent' : '';
-        const { token, expiresIn } = await requestTokenFromGoogle(promptMode, user?.email);
-
-        saveToken(token, expiresIn);
-
+        const { token, expiresIn } = await requestTokenFromGoogleLegacy(
+          promptMode,
+          userRef.current?.email,
+        );
+        getTokenCoordinator().setToken(token, expiresIn);
         const profile = await fetchUserInfo(token);
-        setUser(profile);
-        persistAuthStorageItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-        removeAuthStorageItem('redija:guestMode');
-
+        applyAuthenticatedUser(profile);
         return token;
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : 'Falha ao autenticar com o Google.';
-        // Não exibe erro se o usuário apenas fechou a janela de login
         if (!message.includes('popup_closed') && !message.includes('access_denied')) {
           setError(message);
         }
@@ -330,7 +404,56 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setIsLoading(false);
       }
     },
-    [requestTokenFromGoogle, saveToken, user?.email]
+    [
+      requestAuthCodeFromGoogle,
+      requestTokenFromGoogleLegacy,
+      applyAuthenticatedUser,
+      getTokenCoordinator,
+    ],
+  );
+
+  /**
+   * Obtém um token de acesso válido (exclusivamente em RAM):
+   * - Retorna o token em memória se ainda estiver válido (>60s restantes).
+   * - Em modo híbrido, tenta renovação silenciosa single-flight via POST /api/auth/google/refresh.
+   * - Se falhar e interactive === true, dispara popup de login com consentimento para emitir novo refresh_token.
+   */
+  const getValidAccessToken = useCallback(
+    async (interactive = false): Promise<string | null> => {
+      const coordinator = getTokenCoordinator();
+      if (userRef.current?.id === DEV_MOCK_USER_ID) {
+        return coordinator.getRawToken() || DEV_MOCK_TOKEN;
+      }
+
+      const cached = coordinator.getCachedToken();
+      if (cached) {
+        return cached;
+      }
+
+      if (!useLegacyGisRef.current) {
+        return coordinator.getValidToken(interactive, async () => {
+          return login(true);
+        });
+      }
+
+      // Fallback GIS legado em dev
+      if (userRef.current && interactive) {
+        try {
+          const { token, expiresIn } = await requestTokenFromGoogleLegacy(
+            '',
+            userRef.current.email,
+          );
+          coordinator.setToken(token, expiresIn);
+          return token;
+        } catch (err: unknown) {
+          console.warn('Renovação de token cancelada ou expirada:', err);
+          return null;
+        }
+      }
+
+      return null;
+    },
+    [login, requestTokenFromGoogleLegacy, getTokenCoordinator],
   );
 
   /**
@@ -338,24 +461,21 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
    */
   const loginDevMock = useCallback(() => {
     const mockUser: GoogleUserProfile = {
-      id: 'dev_mock_user_1',
+      id: DEV_MOCK_USER_ID,
       name: 'Vinicius Candeias (Dev)',
       email: 'vinicandeias@gmail.com',
-      picture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces',
+      picture:
+        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces',
     };
-    saveToken('mock_dev_token_xyz', 3600);
-    setUser(mockUser);
+    getTokenCoordinator().setToken(DEV_MOCK_TOKEN, 3600);
     setError(null);
-    persistAuthStorageItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(mockUser));
-    removeAuthStorageItem('redija:guestMode');
-  }, [saveToken]);
+    applyAuthenticatedUser(mockUser);
+  }, [applyAuthenticatedUser, getTokenCoordinator]);
 
   /**
    * Efetua Logout limpo:
-   * - Limpa o token em memória, localStorage e o estado do usuário
-   * - Remove metadados da sessão local
-   * - NÃO revoga permissões na API do Google (pois revogar deletaria a autorização concedida
-   *   fazendo com que o usuário precisasse marcar tudo de novo no próximo login).
+   * - Limpa o token em RAM e o estado local do usuário
+   * - Limpa o cookie HttpOnly redija_rt no backend (sem revogar permissões no Google)
    */
   const logout = useCallback(() => {
     if (window.google?.accounts?.id?.disableAutoSelect) {
@@ -366,32 +486,54 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }
 
-    saveToken(null);
-    setUser(null);
+    const wasDevMock = userRef.current?.id === DEV_MOCK_USER_ID;
+    getTokenCoordinator().clearToken();
     setError(null);
-    removeAuthStorageItem(USER_PROFILE_STORAGE_KEY);
-    removeAuthStorageItem('redija:guestMode');
-  }, [saveToken]);
+    clearLocalUserSession();
+
+    if (!wasDevMock && !useLegacyGisRef.current) {
+      void logoutGoogleSession(false);
+    }
+  }, [clearLocalUserSession, getTokenCoordinator]);
 
   /**
    * Revoga expressamente todas as permissões concedidas pelo usuário no Google (Desconexão profunda).
    */
   const revokeAccess = useCallback(async (): Promise<void> => {
+    const wasDevMock = userRef.current?.id === DEV_MOCK_USER_ID;
+    const coordinator = getTokenCoordinator();
+    const currentRamToken = coordinator.getRawToken() || null;
+
+    if (window.google?.accounts?.id?.disableAutoSelect) {
+      try {
+        window.google.accounts.id.disableAutoSelect();
+      } catch {
+        // Ignora
+      }
+    }
+
+    coordinator.clearToken();
+    setError(null);
+    clearLocalUserSession();
+
+    if (wasDevMock) {
+      return;
+    }
+
     try {
-      const token = accessTokenRef.current || (await getValidAccessToken(false));
-      if (token && typeof window.google?.accounts?.oauth2?.revoke === 'function') {
+      if (!useLegacyGisRef.current) {
+        await logoutGoogleSession(true);
+      } else if (currentRamToken && typeof window.google?.accounts?.oauth2?.revoke === 'function') {
         await new Promise<void>((resolve) => {
-          window.google!.accounts.oauth2.revoke(token, () => {
+          window.google!.accounts.oauth2.revoke(currentRamToken, () => {
             resolve();
           });
         });
       }
     } catch (err) {
       console.warn('Erro ao revogar permissões no Google:', err);
-    } finally {
-      logout();
     }
-  }, [getValidAccessToken, logout]);
+  }, [clearLocalUserSession, getTokenCoordinator]);
 
   return (
     <GoogleAuthContext.Provider
@@ -422,4 +564,3 @@ export const useGoogleAuth = (): GoogleAuthContextValue => {
   }
   return context;
 };
-

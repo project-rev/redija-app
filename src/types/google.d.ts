@@ -38,7 +38,35 @@ declare namespace google {
         requestAccessToken: (overrideConfig?: OverridableTokenClientConfig) => void;
       }
 
+      interface CodeResponse {
+        code?: string;
+        scope?: string;
+        state?: string;
+        error?: string;
+        error_description?: string;
+        error_uri?: string;
+      }
+
+      interface CodeClientConfig {
+        client_id: string;
+        scope: string;
+        ux_mode?: 'popup' | 'redirect';
+        redirect_uri?: string;
+        access_type?: 'offline' | 'online';
+        prompt?: string;
+        hint?: string;
+        select_account?: boolean;
+        state?: string;
+        callback: (response: CodeResponse) => void;
+        error_callback?: (error: unknown) => void;
+      }
+
+      interface CodeClient {
+        requestCode: () => void;
+      }
+
       function initTokenClient(config: TokenClientConfig): TokenClient;
+      function initCodeClient(config: CodeClientConfig): CodeClient;
       function revoke(accessToken: string, done?: () => void): void;
     }
 
