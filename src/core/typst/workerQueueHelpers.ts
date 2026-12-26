@@ -97,3 +97,26 @@ export function createSerializedCompileQueue() {
     },
   };
 }
+
+/**
+ * Fila assíncrona estritamente sequencial (mutex) para o singleton `TypstRenderer` no Worker.
+ * O objeto WASM/Rust do `TypstRenderer` não é reentrante: duas chamadas concorrentes a
+ * `runWithSession` / `renderCanvas` (por exemplo, `render-pages` sobrepondo-se a outro
+ * `render-pages`, `get-pages-info` ou `retrievePagesInfo` pós-compilação) disparam
+ * `recursive use of an object detected which would lead to unsafe aliasing in rust`.
+ */
+export function createSerializedTaskQueue() {
+  let tail: Promise<void> = Promise.resolve();
+
+  return {
+    enqueue<T>(run: () => Promise<T>): Promise<T> {
+      const next = tail.then(run, run);
+      tail = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
+    },
+  };
+}
+
