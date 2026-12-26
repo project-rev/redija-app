@@ -14,7 +14,7 @@ import {
   resolveAuthEnvConfig,
   sendAuthJsonResponse,
   shouldUseSecureCookie,
-} from '../_sessionCookie.ts';
+} from '../_sessionCookie.js';
 
 const MAX_CODE_LENGTH = 2048;
 const DEFAULT_RATE_LIMIT_MAX = 20;
