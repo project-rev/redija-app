@@ -223,6 +223,12 @@ export const Editor = React.memo<EditorProps>(({
     if (metadata?.institutionLogoDataUrl && isAssetReference(metadata.institutionLogoDataUrl)) {
       hashes.add(metadata.institutionLogoDataUrl);
     }
+    if (
+      metadata?.coverBackgroundImageDataUrl &&
+      isAssetReference(metadata.coverBackgroundImageDataUrl)
+    ) {
+      hashes.add(metadata.coverBackgroundImageDataUrl);
+    }
     for (const block of blocks) {
       if (block.type !== 'image') continue;
       for (const item of getBlockImages(block)) {
@@ -232,7 +238,7 @@ export const Editor = React.memo<EditorProps>(({
       }
     }
     return Array.from(hashes);
-  }, [blocks, metadata?.institutionLogoDataUrl]);
+  }, [blocks, metadata?.institutionLogoDataUrl, metadata?.coverBackgroundImageDataUrl]);
 
   useEffect(() => {
     const missing = referencedAssetHashes.filter((hash) => assetByteSizesByHash[hash] === undefined);
@@ -248,12 +254,23 @@ export const Editor = React.memo<EditorProps>(({
   }, [referencedAssetHashes, assetByteSizesByHash]);
 
   const totalProjectImageBytes = useMemo(() => {
-    if (!hasAnyImageBlock && !metadata?.institutionLogoDataUrl) return 0;
+    if (
+      !hasAnyImageBlock &&
+      !metadata?.institutionLogoDataUrl &&
+      !metadata?.coverBackgroundImageDataUrl
+    ) {
+      return 0;
+    }
     let total = 0;
     if (metadata?.institutionLogoDataUrl) {
       total += isAssetReference(metadata.institutionLogoDataUrl)
         ? (assetByteSizesByHash[metadata.institutionLogoDataUrl] ?? 0)
         : getDataUrlByteSize(metadata.institutionLogoDataUrl);
+    }
+    if (metadata?.coverBackgroundImageDataUrl) {
+      total += isAssetReference(metadata.coverBackgroundImageDataUrl)
+        ? (assetByteSizesByHash[metadata.coverBackgroundImageDataUrl] ?? 0)
+        : getDataUrlByteSize(metadata.coverBackgroundImageDataUrl);
     }
     for (const block of blocks) {
       if (block.type !== 'image') continue;
@@ -264,11 +281,23 @@ export const Editor = React.memo<EditorProps>(({
       }
     }
     return total;
-  }, [hasAnyImageBlock, blocks, metadata?.institutionLogoDataUrl, assetByteSizesByHash]);
+  }, [
+    hasAnyImageBlock,
+    blocks,
+    metadata?.institutionLogoDataUrl,
+    metadata?.coverBackgroundImageDataUrl,
+    assetByteSizesByHash,
+  ]);
 
   const effectiveProjectId = projectId || 'local-project';
   const projectMediaAdvisories = useMemo(() => {
-    if (!hasAnyImageBlock && !metadata?.institutionLogoDataUrl) return [];
+    if (
+      !hasAnyImageBlock &&
+      !metadata?.institutionLogoDataUrl &&
+      !metadata?.coverBackgroundImageDataUrl
+    ) {
+      return [];
+    }
     return evaluateProjectMediaAdvisories(
       {
         id: effectiveProjectId,

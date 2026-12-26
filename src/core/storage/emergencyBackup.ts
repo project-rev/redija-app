@@ -79,7 +79,13 @@ export function estimateProjectChars(project: DocumentProject, limit = MAX_SNAPS
     return total > limit;
   };
 
-  if (add(project.name) || add(project.metadata.institutionLogoDataUrl)) return total;
+  if (
+    add(project.name) ||
+    add(project.metadata.institutionLogoDataUrl) ||
+    add(project.metadata.coverBackgroundImageDataUrl)
+  ) {
+    return total;
+  }
   if (
     add(project.metadata.title) ||
     add(project.metadata.abstract) ||

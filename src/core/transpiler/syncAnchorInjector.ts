@@ -182,63 +182,63 @@ export function injectTemplateSyncAnchors(
     ],
     // Folha de aprovação (após pagebreak)
     [
-      'if incluir-folha-aprovacao {\n    pagebreak()',
-      `if incluir-folha-aprovacao {\n    pagebreak()\n    ${formatSectionAnchorCode('approval_sheet', 'Folha de aprovação')}`,
+      'if pre-el == "approval_page" and incluir-folha-aprovacao {\n      pagebreak()',
+      `if pre-el == "approval_page" and incluir-folha-aprovacao {\n      pagebreak()\n      ${formatSectionAnchorCode('approval_sheet', 'Folha de aprovação')}`,
     ],
     // Dedicatória (após pagebreak)
     [
-      'if dedicatoria != none {\n    pagebreak()',
-      `if dedicatoria != none {\n    pagebreak()\n    ${formatSectionAnchorCode('dedicatory', 'Dedicatória')}`,
+      'else if pre-el == "dedicatory" and dedicatoria != none {\n      pagebreak()',
+      `else if pre-el == "dedicatory" and dedicatoria != none {\n      pagebreak()\n      ${formatSectionAnchorCode('dedicatory', 'Dedicatória')}`,
     ],
     // Agradecimentos (após pagebreak)
     [
-      'if agradecimentos != none {\n    pagebreak()',
-      `if agradecimentos != none {\n    pagebreak()\n    ${formatSectionAnchorCode('acknowledgments', 'Agradecimentos')}`,
+      'else if pre-el == "acknowledgments" and agradecimentos != none {\n      pagebreak()',
+      `else if pre-el == "acknowledgments" and agradecimentos != none {\n      pagebreak()\n      ${formatSectionAnchorCode('acknowledgments', 'Agradecimentos')}`,
     ],
     // Epígrafe (após pagebreak)
     [
-      'if epigrafe != none {\n    pagebreak()',
-      `if epigrafe != none {\n    pagebreak()\n    ${formatSectionAnchorCode('epigraph', 'Epígrafe')}`,
+      'else if pre-el == "epigraph" and epigrafe != none {\n      pagebreak()',
+      `else if pre-el == "epigraph" and epigrafe != none {\n      pagebreak()\n      ${formatSectionAnchorCode('epigraph', 'Epígrafe')}`,
     ],
     // Resumo (após pagebreak/v)
     [
       'align(center, text(weight: "bold")[#lbl-resumo])',
-      `${formatSectionAnchorCode('abstract', 'Resumo')}\n    align(center, text(weight: "bold")[#lbl-resumo])`,
+      `${formatSectionAnchorCode('abstract', 'Resumo')}\n      align(center, text(weight: "bold")[#lbl-resumo])`,
     ],
     // Abstract (após pagebreak/v)
     [
       'align(center, text(weight: "bold")[ABSTRACT])',
-      `${formatSectionAnchorCode('abstract_foreign', 'Abstract')}\n    align(center, text(weight: "bold")[ABSTRACT])`,
+      `${formatSectionAnchorCode('abstract_foreign', 'Abstract')}\n      align(center, text(weight: "bold")[ABSTRACT])`,
     ],
     // Lista de Ilustrações (após pagebreak)
     [
-      'if lista-figuras {\n    pagebreak()',
-      `if lista-figuras {\n    pagebreak()\n    ${formatSectionAnchorCode('list_figures', 'Lista de ilustrações')}`,
+      'else if pre-el == "figures_list" and lista-figuras {\n      pagebreak()',
+      `else if pre-el == "figures_list" and lista-figuras {\n      pagebreak()\n      ${formatSectionAnchorCode('list_figures', 'Lista de ilustrações')}`,
     ],
     // Lista de Quadros (após pagebreak)
     [
-      'if lista-quadros {\n    pagebreak()',
-      `if lista-quadros {\n    pagebreak()\n    ${formatSectionAnchorCode('list_boxes', 'Lista de quadros')}`,
+      'else if pre-el == "boxes_list" and lista-quadros {\n      pagebreak()',
+      `else if pre-el == "boxes_list" and lista-quadros {\n      pagebreak()\n      ${formatSectionAnchorCode('list_boxes', 'Lista de quadros')}`,
     ],
     // Lista de Tabelas (após pagebreak)
     [
-      'if lista-tabelas {\n    pagebreak()',
-      `if lista-tabelas {\n    pagebreak()\n    ${formatSectionAnchorCode('list_tables', 'Lista de tabelas')}`,
+      'else if pre-el == "tables_list" and lista-tabelas {\n      pagebreak()',
+      `else if pre-el == "tables_list" and lista-tabelas {\n      pagebreak()\n      ${formatSectionAnchorCode('list_tables', 'Lista de tabelas')}`,
     ],
     // Lista de Abreviaturas e Siglas (após pagebreak)
     [
-      'if siglas != none {\n    pagebreak()',
-      `if siglas != none {\n    pagebreak()\n    ${formatSectionAnchorCode('abbreviations', 'Abreviaturas e siglas')}`,
+      'else if pre-el == "abbreviations" and siglas != none {\n      pagebreak()',
+      `else if pre-el == "abbreviations" and siglas != none {\n      pagebreak()\n      ${formatSectionAnchorCode('abbreviations', 'Abreviaturas e siglas')}`,
     ],
     // Lista de Símbolos (após pagebreak)
     [
-      'if simbolos != none {\n    pagebreak()',
-      `if simbolos != none {\n    pagebreak()\n    ${formatSectionAnchorCode('symbols', 'Lista de símbolos')}`,
+      'else if pre-el == "symbols" and simbolos != none {\n      pagebreak()',
+      `else if pre-el == "symbols" and simbolos != none {\n      pagebreak()\n      ${formatSectionAnchorCode('symbols', 'Lista de símbolos')}`,
     ],
     // Sumário (após pagebreak)
     [
-      'if incluir-sumario {\n    pagebreak()',
-      `if incluir-sumario {\n    pagebreak()\n    ${formatSectionAnchorCode('toc', 'Sumário')}`,
+      'if incluir-sumario {\n        pagebreak()',
+      `if incluir-sumario {\n        pagebreak()\n        ${formatSectionAnchorCode('toc', 'Sumário')}`,
     ],
   ];
 

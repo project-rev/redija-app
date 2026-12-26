@@ -1,19 +1,31 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  Crop,
   ExternalLink,
   Grid2X2,
   Image as ImageIcon,
   Info,
   Loader2,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { Block, ImageGridLayout } from '@/types/document';
+import {
+  Block,
+  BlockCaptionPosition,
+  HorizontalAlign,
+  ImageGridLayout,
+} from '@/types/document';
 import {
   calculateBlockImageBytes,
   formatBytes,
@@ -25,6 +37,7 @@ import {
 } from '@/core/storage/imageQuota';
 import { isAssetReference } from '@/core/collaboration/yjsDocument';
 import { getCachedAssetObjectUrl, resolveAssetObjectUrl } from '@/core/storage/db';
+import { ImageEditorModal } from '../ImageEditorModal';
 
 export interface FileImageAdvisoryEntry {
   imageId: string;
@@ -124,10 +137,23 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
   onDismissOptimizationFeedback,
 }) => {
   const [isDragOverFile, setIsDragOverFile] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const images = getBlockImages(block);
   const blockBytes = calculateBlockImageBytes(block);
   const canAddMore = images.length < MAX_IMAGES_PER_BLOCK;
   const currentLayout: ImageGridLayout = block.meta?.imageLayout ?? 'auto';
+  const currentWidthPct = Math.min(100, Math.max(10, Number(block.meta?.imageWidthPct) || 75));
+  const currentAlign: HorizontalAlign = block.meta?.imageAlign ?? 'center';
+  const currentCaptionPos: BlockCaptionPosition = block.meta?.captionPosition ?? 'inherit';
+  const hideSource = Boolean(block.meta?.hideSource);
+  const hasBorder = Boolean(block.meta?.imageBorder);
+  const maxHeightCm = block.meta?.imageMaxHeightCm;
+  const currentRatios = block.meta?.imageColumnRatios;
+  const ratioKey =
+    currentRatios && currentRatios.length === 2
+      ? `${currentRatios[0]}:${currentRatios[1]}`
+      : '1:1';
 
   const handleFilesSelected = (fileList: FileList | File[] | null, replaceIndex?: number) => {
     if (!fileList) return;
@@ -143,6 +169,36 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
   const handleUpdateSubLabel = (idx: number, nextLabel: string) => {
     const nextSubImages = images.map((item, i) =>
       i === idx ? { ...item, label: nextLabel } : item,
+    );
+    onUpdateMeta(block.id, {
+      subImages: nextSubImages,
+      imageDataUrl: undefined,
+      imageMime: undefined,
+    });
+  };
+
+  const handleMoveSubImage = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= images.length) return;
+    const next = [...images];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    onUpdateMeta(block.id, {
+      subImages: next,
+      imageDataUrl: undefined,
+      imageMime: undefined,
+    });
+  };
+
+  const handleApplyImageEdit = (idx: number, dataUrl: string, mime: string) => {
+    if (images.length <= 1 && !block.meta?.subImages?.length) {
+      onUpdateMeta(block.id, {
+        imageDataUrl: dataUrl,
+        imageMime: mime,
+      });
+      return;
+    }
+    const nextSubImages = images.map((item, i) =>
+      i === idx ? { ...item, dataUrl, mime } : item,
     );
     onUpdateMeta(block.id, {
       subImages: nextSubImages,
@@ -245,21 +301,41 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
             </div>
           )}
 
-          <select
-            aria-label="Largura da figura na página"
-            value={block.meta?.imageWidthPct || 75}
-            onChange={(e) =>
-              onUpdateMeta(block.id, {
-                imageWidthPct: Number(e.target.value) as 50 | 75 | 100,
-              })
-            }
-            title="Largura da figura na folha A4 do PDF"
-            className="px-2 py-1 text-xs bg-white border border-slate-200 rounded text-slate-700"
+          {/* Largura contínua (10% a 100%) com presets rápidos */}
+          <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded px-2 py-0.5">
+            <span className="text-[11px] text-slate-500">Largura</span>
+            <input
+              type="range"
+              aria-label="Largura da figura na página"
+              min={10}
+              max={100}
+              step={5}
+              value={currentWidthPct}
+              onChange={(e) =>
+                onUpdateMeta(block.id, {
+                  imageWidthPct: Number(e.target.value),
+                })
+              }
+              className="w-16 accent-brand-700 cursor-pointer"
+            />
+            <span className="text-[11px] font-semibold text-slate-700 w-8 text-right">
+              {currentWidthPct}%
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition-colors ${
+              showAdvanced
+                ? 'bg-brand-50 border-brand-300 text-brand-800'
+                : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
+            }`}
+            title="Altura máxima, alinhamento, moldura, posição da legenda e fonte"
           >
-            <option value={50}>Largura: 50%</option>
-            <option value={75}>Largura: 75%</option>
-            <option value={100}>Largura: 100%</option>
-          </select>
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Ajustes</span>
+          </button>
 
           {canAddMore && (
             <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium text-xs shadow-2xs">
@@ -300,6 +376,131 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
           )}
         </div>
       </div>
+
+      {/* Painel de Ajustes Avançados da Figura */}
+      {showAdvanced && (
+        <div className="p-2.5 rounded-lg bg-white border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-slate-600">
+              Altura máx. (cm)
+            </label>
+            <input
+              type="number"
+              min={2}
+              max={25}
+              step={0.5}
+              placeholder="Auto"
+              value={maxHeightCm ?? ''}
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                onUpdateMeta(block.id, {
+                  imageMaxHeightCm: raw === '' ? undefined : Math.min(25, Math.max(2, Number(raw))),
+                });
+              }}
+              className="w-full px-2 py-1 text-xs bg-slate-50 border border-slate-200 rounded"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <span className="block text-[11px] font-medium text-slate-600">Alinhamento</span>
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'left', icon: AlignLeft, label: 'Esquerda' },
+                  { id: 'center', icon: AlignCenter, label: 'Centro' },
+                  { id: 'right', icon: AlignRight, label: 'Direita' },
+                ] as const
+              ).map(({ id, icon: Icon, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onUpdateMeta(block.id, { imageAlign: id })}
+                  title={label}
+                  className={`flex-1 inline-flex items-center justify-center py-1 rounded border ${
+                    currentAlign === id
+                      ? 'bg-brand-50 border-brand-400 text-brand-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-slate-600">
+              Posição da legenda
+            </label>
+            <select
+              value={currentCaptionPos}
+              onChange={(e) =>
+                onUpdateMeta(block.id, {
+                  captionPosition: e.target.value as BlockCaptionPosition,
+                })
+              }
+              className="w-full px-2 py-1 text-xs bg-slate-50 border border-slate-200 rounded text-slate-700"
+            >
+              <option value="inherit">Padrão do modelo</option>
+              <option value="top">Acima (ABNT)</option>
+              <option value="bottom">Abaixo (IEEE / APA)</option>
+            </select>
+          </div>
+
+          <div className="flex flex-col justify-center gap-1.5">
+            <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hasBorder}
+                onChange={(e) => onUpdateMeta(block.id, { imageBorder: e.target.checked })}
+                className="rounded text-brand-700"
+              />
+              <span>Moldura / borda sutil</span>
+            </label>
+            <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hideSource}
+                onChange={(e) => onUpdateMeta(block.id, { hideSource: e.target.checked })}
+                className="rounded text-brand-700"
+              />
+              <span>Ocultar linha &quot;Fonte:&quot;</span>
+            </label>
+          </div>
+
+          {images.length === 2 && currentLayout !== 'stack' && (
+            <div className="sm:col-span-2 lg:col-span-4 flex items-center gap-2 pt-1 border-t border-slate-100">
+              <span className="text-[11px] font-medium text-slate-600">
+                Proporção lado a lado:
+              </span>
+              {(
+                [
+                  { key: '1:1', label: '1 : 1 (Iguais)', ratios: undefined },
+                  { key: '2:1', label: '2 : 1 (Esquerda maior)', ratios: [2, 1] },
+                  { key: '1:2', label: '1 : 2 (Direita maior)', ratios: [1, 2] },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() =>
+                    onUpdateMeta(block.id, {
+                      imageColumnRatios: opt.ratios ? [...opt.ratios] : undefined,
+                    })
+                  }
+                  className={`px-2 py-0.5 rounded text-[11px] border ${
+                    ratioKey === opt.key
+                      ? 'bg-brand-700 text-white border-brand-700'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Barra de Quota de Armazenamento de Imagens do Projeto (250 MB) */}
       <div className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs">
@@ -533,6 +734,37 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
                     className="max-h-52 object-contain rounded"
                   />
                   <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                    {images.length > 1 && idx > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleMoveSubImage(idx, -1)}
+                        className="p-1 rounded bg-white/90 hover:bg-white border border-slate-200 text-slate-700 shadow-2xs"
+                        title="Mover imagem para a esquerda"
+                        aria-label="Mover imagem para a esquerda"
+                      >
+                        <ArrowLeft className="w-3 h-3" />
+                      </button>
+                    )}
+                    {images.length > 1 && idx < images.length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleMoveSubImage(idx, 1)}
+                        className="p-1 rounded bg-white/90 hover:bg-white border border-slate-200 text-slate-700 shadow-2xs"
+                        title="Mover imagem para a direita"
+                        aria-label="Mover imagem para a direita"
+                      >
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditingIndex(idx)}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 hover:bg-white border border-slate-200 text-xs font-medium text-brand-700 shadow-2xs"
+                      title="Recortar, girar ou espelhar esta imagem"
+                    >
+                      <Crop className="w-3 h-3" />
+                      <span>Editar</span>
+                    </button>
                     <label
                       className="cursor-pointer px-1.5 py-0.5 rounded bg-white/90 hover:bg-white border border-slate-200 text-xs font-medium text-slate-700 shadow-2xs"
                       title="Trocar esta imagem"
@@ -603,24 +835,44 @@ export const ImageBlockItem = React.memo<ImageBlockItemProps>(({
       )}
 
       {/* Fonte na base */}
-      <div>
-        <label className="text-xs font-semibold uppercase text-slate-500 block mb-0.5">
-          Fonte Inferior
-        </label>
-        <input
-          type="text"
-          autoComplete="off"
-          data-1p-ignore="true"
-          data-lpignore="true"
-          data-bwignore="true"
-          data-form-type="other"
-          value={block.meta?.source || ''}
-          onChange={(e) => onUpdateMeta(block.id, { source: e.target.value })}
-          placeholder="Ex: Elaborado pelo autor (2026)"
-          aria-label="Fonte da figura"
-          className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-brand-600"
+      {!hideSource && (
+        <div>
+          <label className="text-xs font-semibold uppercase text-slate-500 block mb-0.5">
+            Fonte Inferior
+          </label>
+          <input
+            type="text"
+            autoComplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
+            value={block.meta?.source || ''}
+            onChange={(e) => onUpdateMeta(block.id, { source: e.target.value })}
+            placeholder="Ex: Elaborado pelo autor (2026)"
+            aria-label="Fonte da figura"
+            className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-brand-600"
+          />
+        </div>
+      )}
+
+      {editingIndex !== null && images[editingIndex] && (
+        <ImageEditorModal
+          isOpen
+          onClose={() => setEditingIndex(null)}
+          imageSrc={images[editingIndex].dataUrl}
+          imageMime={images[editingIndex].mime}
+          title={
+            images.length > 1
+              ? `Editar Imagem (${String.fromCharCode(97 + editingIndex)})`
+              : 'Editar Imagem da Figura'
+          }
+          onApply={(result) => {
+            handleApplyImageEdit(editingIndex, result.dataUrl, result.mime);
+            setEditingIndex(null);
+          }}
         />
-      </div>
+      )}
     </div>
   );
 });

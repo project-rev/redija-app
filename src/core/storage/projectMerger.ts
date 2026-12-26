@@ -187,6 +187,8 @@ export function mergeMetadata(local: DocumentMetadata, remote: DocumentMetadata)
         ? local.foreignKeywords
         : remote.foreignKeywords,
     institutionLogoDataUrl: local.institutionLogoDataUrl || remote.institutionLogoDataUrl,
+    coverBackgroundImageDataUrl:
+      local.coverBackgroundImageDataUrl || remote.coverBackgroundImageDataUrl,
     dedicatory: local.dedicatory?.trim() || remote.dedicatory,
     acknowledgments: local.acknowledgments?.trim() || remote.acknowledgments,
     epigraph: local.epigraph?.trim() || remote.epigraph,

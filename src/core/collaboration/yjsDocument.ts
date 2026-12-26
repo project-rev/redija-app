@@ -139,6 +139,7 @@ export function collectProjectAssetReferences(
   };
 
   addIfRef(project.metadata?.institutionLogoDataUrl);
+  addIfRef(project.metadata?.coverBackgroundImageDataUrl);
 
   const scanBlocks = (blocks?: Block[]) => {
     if (!blocks) return;
@@ -200,8 +201,14 @@ export function extractProjectBinaryAssets(
   let nextMetadata: DocumentMetadata = project.metadata;
   if (isBinaryDataUrl(project.metadata.institutionLogoDataUrl)) {
     nextMetadata = {
-      ...project.metadata,
+      ...nextMetadata,
       institutionLogoDataUrl: storeAsset(project.metadata.institutionLogoDataUrl),
+    };
+  }
+  if (isBinaryDataUrl(project.metadata.coverBackgroundImageDataUrl)) {
+    nextMetadata = {
+      ...nextMetadata,
+      coverBackgroundImageDataUrl: storeAsset(project.metadata.coverBackgroundImageDataUrl),
     };
   }
 
@@ -287,8 +294,18 @@ export function rehydrateProjectBinaryAssets(
     const resolvedLogo = resolveAsset(project.metadata.institutionLogoDataUrl);
     if (resolvedLogo !== project.metadata.institutionLogoDataUrl) {
       nextMetadata = {
-        ...project.metadata,
+        ...nextMetadata,
         institutionLogoDataUrl: resolvedLogo,
+      };
+      projectChanged = true;
+    }
+  }
+  if (isAssetReference(project.metadata.coverBackgroundImageDataUrl)) {
+    const resolvedCoverBg = resolveAsset(project.metadata.coverBackgroundImageDataUrl);
+    if (resolvedCoverBg !== project.metadata.coverBackgroundImageDataUrl) {
+      nextMetadata = {
+        ...nextMetadata,
+        coverBackgroundImageDataUrl: resolvedCoverBg,
       };
       projectChanged = true;
     }

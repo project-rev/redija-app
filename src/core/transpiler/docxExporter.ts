@@ -1910,18 +1910,49 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
           ? block.meta.headers
           : ['Coluna 1', 'Coluna 2'];
         const rows = block.meta?.rows?.length ? block.meta.rows : [['Dado 1', 'Dado 2']];
-
-        // 1. Legenda acima no estilo nativo "Caption" ("Legenda")
-        bodyElements.push(
-          `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${buildRunXml(`${labelPrefix} ${itemNum} – ${caption}`, { bold: true, sizeHalfPt: smallSz })}</w:p>`,
+        const hideSource = Boolean(block.meta?.hideSource);
+        const effCapPos =
+          block.meta?.captionPosition === 'top' || block.meta?.captionPosition === 'bottom'
+            ? block.meta.captionPosition
+            : project.templateConfig?.tableCaptionPosition ?? 'top';
+        const cellSz = Math.max(
+          14,
+          Math.round(smallSz * ((block.meta?.tableFontSizeScale ?? 100) / 100)),
         );
+
+        const captionXml = `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${buildRunXml(`${labelPrefix} ${itemNum} – ${caption}`, { bold: true, sizeHalfPt: smallSz })}</w:p>`;
+        if (effCapPos !== 'bottom') {
+          bodyElements.push(captionXml);
+        }
 
         // 2. Tabela nativa e editável do Word (<w:tbl>)
         const colCount = Math.max(1, headers.length);
-        const colWidthTwips = Math.floor(layout.usableWidthTwips / colCount);
-        const gridCols = Array(colCount)
-          .fill(`<w:gridCol w:w="${colWidthTwips}"/>`)
-          .join('');
+        const rawWeights = Array.from({ length: colCount }, (_, i) => {
+          const w = block.meta?.tableColWidths?.[i];
+          return typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : 1;
+        });
+        const totalWeight = rawWeights.reduce((a, b) => a + b, 0) || colCount;
+        const colTwipsArr = rawWeights.map((w) =>
+          Math.max(400, Math.floor((layout.usableWidthTwips * w) / totalWeight)),
+        );
+        const gridCols = colTwipsArr.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
+
+        const getColJc = (cIdx: number) => block.meta?.tableColAligns?.[cIdx] ?? 'left';
+
+        const merges = block.meta?.tableMerges ?? [];
+        const coveredHoriz = new Set<string>();
+        const coveredVert = new Set<string>();
+        const originMap = new Map<string, { rowspan: number; colspan: number }>();
+        for (const m of merges) {
+          originMap.set(`${m.row}:${m.col}`, { rowspan: m.rowspan, colspan: m.colspan });
+          for (let dr = 0; dr < m.rowspan; dr++) {
+            for (let dc = 0; dc < m.colspan; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              if (dc > 0) coveredHoriz.add(`${m.row + dr}:${m.col + dc}`);
+              else coveredVert.add(`${m.row + dr}:${m.col + dc}`);
+            }
+          }
+        }
 
         // Na ABNT/IBGE, Tabela é aberta nas laterais e Quadro é fechado nos 4 lados
         const sideBorder = isBox
@@ -1930,24 +1961,46 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
 
         const tblBorders = `<w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="666666"/>${sideBorder}<w:bottom w:val="single" w:sz="6" w:space="0" w:color="666666"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="A0A0A0"/></w:tblBorders>`;
 
-        const headerCellsXml = headers
-          .map(
-            (h) =>
-              `<w:tc><w:tcPr><w:tcW w:w="${colWidthTwips}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F0F0F0"/></w:tcPr><w:p><w:pPr><w:spacing w:before="60" w:after="60" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="left"/></w:pPr>${buildRunXml(h.trim(), { bold: true, sizeHalfPt: smallSz })}</w:p></w:tc>`,
-          )
-          .join('');
-
-        const headerRowXml = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${headerCellsXml}</w:tr>`;
+        const headerCellParts: string[] = [];
+        for (let colIdx = 0; colIdx < colCount; colIdx++) {
+          if (coveredHoriz.has(`-1:${colIdx}`)) continue;
+          const origin = originMap.get(`-1:${colIdx}`);
+          const span = origin?.colspan ?? 1;
+          const spanWidth = colTwipsArr
+            .slice(colIdx, colIdx + span)
+            .reduce((a, b) => a + b, 0);
+          const gridSpanXml = span > 1 ? `<w:gridSpan w:val="${span}"/>` : '';
+          headerCellParts.push(
+            `<w:tc><w:tcPr><w:tcW w:w="${spanWidth}" w:type="dxa"/>${gridSpanXml}<w:shd w:val="clear" w:color="auto" w:fill="F0F0F0"/></w:tcPr><w:p><w:pPr><w:spacing w:before="60" w:after="60" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="${getColJc(colIdx)}"/></w:pPr>${buildRunXml((headers[colIdx] ?? '').trim(), { bold: true, sizeHalfPt: cellSz })}</w:p></w:tc>`,
+          );
+        }
+        const headerRowXml = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${headerCellParts.join('')}</w:tr>`;
 
         const bodyRowsXml = rows
-          .map((row) => {
-            const cells = headers
-              .map((_, colIdx) => {
-                const cellVal = (row[colIdx] ?? '').trim();
-                return `<w:tc><w:tcPr><w:tcW w:w="${colWidthTwips}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="60" w:after="60" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="left"/></w:pPr>${buildTextRunsWithLatinItalics(cellVal, { sizeHalfPt: smallSz })}</w:p></w:tc>`;
-              })
-              .join('');
-            return `<w:tr>${cells}</w:tr>`;
+          .map((row, rIdx) => {
+            const cellParts: string[] = [];
+            for (let colIdx = 0; colIdx < colCount; colIdx++) {
+              if (coveredHoriz.has(`${rIdx}:${colIdx}`)) continue;
+              if (coveredVert.has(`${rIdx}:${colIdx}`)) {
+                cellParts.push(
+                  `<w:tc><w:tcPr><w:tcW w:w="${colTwipsArr[colIdx]}" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc>`,
+                );
+                continue;
+              }
+              const origin = originMap.get(`${rIdx}:${colIdx}`);
+              const colspan = origin?.colspan ?? 1;
+              const rowspan = origin?.rowspan ?? 1;
+              const spanWidth = colTwipsArr
+                .slice(colIdx, colIdx + colspan)
+                .reduce((a, b) => a + b, 0);
+              const gridSpanXml = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : '';
+              const vMergeXml = rowspan > 1 ? '<w:vMerge w:val="restart"/>' : '';
+              const cellVal = (row[colIdx] ?? '').trim();
+              cellParts.push(
+                `<w:tc><w:tcPr><w:tcW w:w="${spanWidth}" w:type="dxa"/>${gridSpanXml}${vMergeXml}</w:tcPr><w:p><w:pPr><w:spacing w:before="60" w:after="60" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="${getColJc(colIdx)}"/></w:pPr>${buildTextRunsWithLatinItalics(cellVal, { sizeHalfPt: cellSz })}</w:p></w:tc>`,
+              );
+            }
+            return `<w:tr>${cellParts.join('')}</w:tr>`;
           })
           .join('');
 
@@ -1955,10 +2008,16 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
           `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>${tblBorders}<w:tblCellMar><w:top w:w="80" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${gridCols}</w:tblGrid>${headerRowXml}${bodyRowsXml}</w:tbl>`,
         );
 
-        // 3. Fonte abaixo
-        bodyElements.push(
-          `<w:p><w:pPr><w:spacing w:before="60" w:after="160" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>${buildRunXml(`${labels.source}: ${source}.`, { sizeHalfPt: smallSz })}</w:p>`,
-        );
+        if (effCapPos === 'bottom') {
+          bodyElements.push(captionXml);
+        }
+
+        // 3. Fonte abaixo (opcional)
+        if (!hideSource) {
+          bodyElements.push(
+            `<w:p><w:pPr><w:spacing w:before="60" w:after="160" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>${buildRunXml(`${labels.source}: ${source}.`, { sizeHalfPt: smallSz })}</w:p>`,
+          );
+        }
         break;
       }
 
@@ -1967,17 +2026,23 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
         const caption = (block.meta?.caption?.trim() || 'Sem legenda').replace(/\.+$/, '');
         const source = (block.meta?.source?.trim() || 'do autor').replace(/\.+$/, '');
         const widthPct = Math.min(100, Math.max(10, Number(block.meta?.imageWidthPct) || 80));
+        const imgAlign = block.meta?.imageAlign ?? 'center';
+        const hideSource = Boolean(block.meta?.hideSource);
+        const effCapPos =
+          block.meta?.captionPosition === 'top' || block.meta?.captionPosition === 'bottom'
+            ? block.meta.captionPosition
+            : project.templateConfig?.figureCaptionPosition ?? 'top';
         const rawImages = getBlockImages(block);
 
-        // 1. Legenda acima no estilo nativo "Caption" ("Legenda"): "Figura 1 – …"
-        bodyElements.push(
-          `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${buildRunXml(`${labels.figure} ${figNum} – ${caption}`, { bold: true, sizeHalfPt: smallSz })}</w:p>`,
-        );
+        const captionXml = `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${buildRunXml(`${labels.figure} ${figNum} – ${caption}`, { bold: true, sizeHalfPt: smallSz })}</w:p>`;
+        if (effCapPos !== 'bottom') {
+          bodyElements.push(captionXml);
+        }
 
         if (rawImages.length === 0) {
           missingImages.push({ figureNumber: figNum, caption, blockId: block.id });
           bodyElements.push(
-            `<w:p><w:pPr><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>${buildRunXml('[imagem indisponível]', { italic: true })}</w:p>`,
+            `<w:p><w:pPr><w:ind w:firstLine="0"/><w:jc w:val="${imgAlign}"/></w:pPr>${buildRunXml('[imagem indisponível]', { italic: true })}</w:p>`,
           );
         } else if (rawImages.length === 1) {
           const item = rawImages[0];
@@ -1985,13 +2050,17 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
           if (!validated) {
             missingImages.push({ figureNumber: figNum, caption, blockId: block.id });
             bodyElements.push(
-              `<w:p><w:pPr><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>${buildRunXml('[imagem indisponível]', { italic: true })}</w:p>`,
+              `<w:p><w:pPr><w:ind w:firstLine="0"/><w:jc w:val="${imgAlign}"/></w:pPr>${buildRunXml('[imagem indisponível]', { italic: true })}</w:p>`,
             );
           } else {
             const rId = registerMedia(validated);
             const maxWidthEmu = layout.usableWidthEmu;
             const targetWidthEmu = Math.round(layout.usableWidthEmu * (widthPct / 100));
-            const maxHeightEmu = Math.round(layout.usableHeightEmu * 0.75);
+            const maxHeightEmu =
+              typeof block.meta?.imageMaxHeightCm === 'number' &&
+              Number.isFinite(block.meta.imageMaxHeightCm)
+                ? Math.round(block.meta.imageMaxHeightCm * 360000)
+                : Math.round(layout.usableHeightEmu * 0.75);
             const { cx, cy } = computeImageExtentEmu(
               validated.widthPx,
               validated.heightPx,
@@ -2008,11 +2077,11 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
               caption,
             );
             bodyElements.push(
-              `<w:p><w:pPr><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>${drawingXml}</w:p>`,
+              `<w:p><w:pPr><w:ind w:firstLine="0"/><w:jc w:val="${imgAlign}"/></w:pPr>${drawingXml}</w:p>`,
             );
             if (item.label?.trim()) {
               bodyElements.push(
-                `<w:p><w:pPr><w:spacing w:before="40" w:after="40"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>${buildRunXml(item.label.trim(), { sizeHalfPt: smallSz })}</w:p>`,
+                `<w:p><w:pPr><w:spacing w:before="40" w:after="40"/><w:ind w:firstLine="0"/><w:jc w:val="${imgAlign}"/></w:pPr>${buildRunXml(item.label.trim(), { sizeHalfPt: smallSz })}</w:p>`,
               );
             }
           }
@@ -2034,7 +2103,11 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
           const maxCellWidthEmu = Math.floor(
             (layout.usableWidthEmu * (widthPct / 100)) / colCount,
           );
-          const maxCellHeightEmu = Math.round(layout.usableHeightEmu * 0.5);
+          const maxCellHeightEmu =
+            typeof block.meta?.imageMaxHeightCm === 'number' &&
+            Number.isFinite(block.meta.imageMaxHeightCm)
+              ? Math.round(block.meta.imageMaxHeightCm * 360000)
+              : Math.round(layout.usableHeightEmu * 0.5);
 
           let hasReportedMissingForBlock = false;
           const cellElements: string[] = rawImages.map((item, idx) => {
@@ -2098,14 +2171,20 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
             '<w:tblBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>';
 
           bodyElements.push(
-            `<w:tbl><w:tblPr><w:jc w:val="center"/>${noBorders}</w:tblPr><w:tblGrid>${gridColsXml}</w:tblGrid>${gridRowsXml.join('')}</w:tbl>`,
+            `<w:tbl><w:tblPr><w:jc w:val="${imgAlign}"/>${noBorders}</w:tblPr><w:tblGrid>${gridColsXml}</w:tblGrid>${gridRowsXml.join('')}</w:tbl>`,
           );
         }
 
-        // 3. Fonte abaixo
-        bodyElements.push(
-          `<w:p><w:pPr><w:spacing w:before="60" w:after="160" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>${buildRunXml(`${labels.source}: ${source}.`, { sizeHalfPt: smallSz })}</w:p>`,
-        );
+        if (effCapPos === 'bottom') {
+          bodyElements.push(captionXml);
+        }
+
+        // 3. Fonte abaixo (opcional)
+        if (!hideSource) {
+          bodyElements.push(
+            `<w:p><w:pPr><w:spacing w:before="60" w:after="160" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="${imgAlign}"/></w:pPr>${buildRunXml(`${labels.source}: ${source}.`, { sizeHalfPt: smallSz })}</w:p>`,
+          );
+        }
         break;
       }
 
@@ -2114,10 +2193,13 @@ export async function buildDocxArchive(project: DocumentProject): Promise<DocxEx
         if (!rawCode) break;
         const caption = block.meta?.caption?.trim().replace(/\.+$/, '');
         const source = block.meta?.source?.trim().replace(/\.+$/, '');
+        const codePrefix = block.meta?.codeLabelPrefix ?? 'Algoritmo';
 
         if (caption) {
+          const titleText =
+            codePrefix && codePrefix !== 'none' ? `${codePrefix} – ${caption}` : caption;
           bodyElements.push(
-            `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${buildRunXml(`Algoritmo – ${caption}`, { bold: true, sizeHalfPt: smallSz })}</w:p>`,
+            `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${buildRunXml(titleText, { bold: true, sizeHalfPt: smallSz })}</w:p>`,
           );
         }
 
