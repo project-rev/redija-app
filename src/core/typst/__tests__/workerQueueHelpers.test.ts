@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   computeUnsentBinaryAssets,
   createSerializedCompileQueue,
+  createSerializedTaskQueue,
   storeWorkerBinaryAssets,
 } from '../workerQueueHelpers';
 import {
@@ -130,5 +131,57 @@ describe('workerQueueHelpers — Cache binário LRU e fila latest-wins do Worker
 
     // Evita warning de import não utilizado caso vi seja usado em extensões futuras
     expect(vi).toBeDefined();
+  });
+
+  it('createSerializedTaskQueue serializa acessos concorrentes ao TypstRenderer e continua após erro', async () => {
+    const queue = createSerializedTaskQueue();
+    let active = 0;
+    let maxActive = 0;
+    const order: string[] = [];
+
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const t1 = queue.enqueue(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('start:render-pages');
+      await firstGate;
+      order.push('end:render-pages');
+      active -= 1;
+      return 'ok-1';
+    });
+
+    const t2 = queue.enqueue(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('start:failing-job');
+      active -= 1;
+      throw new Error('falha simulada');
+    });
+
+    const t3 = queue.enqueue(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('run:get-pages-info');
+      active -= 1;
+      return 92;
+    });
+
+    releaseFirst();
+
+    await expect(t1).resolves.toBe('ok-1');
+    await expect(t2).rejects.toThrow('falha simulada');
+    await expect(t3).resolves.toBe(92);
+
+    expect(maxActive).toBe(1);
+    expect(order).toEqual([
+      'start:render-pages',
+      'end:render-pages',
+      'start:failing-job',
+      'run:get-pages-info',
+    ]);
   });
 });

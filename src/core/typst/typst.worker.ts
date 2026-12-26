@@ -37,6 +37,7 @@ import {
 } from './packageRegistry';
 import {
   createSerializedCompileQueue,
+  createSerializedTaskQueue,
   storeWorkerBinaryAssets,
 } from './workerQueueHelpers';
 import { normalizeSyncAnchors, type SyncAnchor } from './syncAnchors';
@@ -137,6 +138,7 @@ const workerAccessModel = createTypstMemoryAccessModel();
 const workerPackageRegistry = new WorkerPackageRegistry(workerAccessModel);
 const binaryAssetCache = new Map<string, Uint8Array>();
 const compileQueue = createSerializedCompileQueue();
+const renderQueue = createSerializedTaskQueue();
 const MAX_RETAINED_VECTOR_ARTIFACTS = 4;
 const compiledVectorArtifacts = new Map<number, Uint8Array>();
 
@@ -423,27 +425,48 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           const format =
             type === 'compile-pdf' ? CompileFormatEnum.pdf : CompileFormatEnum.vector;
 
-          const compileResult = await compiler.compile({
-            mainFilePath: '/main.typ',
-            format,
-            diagnostics: 'full',
-          });
-
-          const artifact = compileResult.result;
-          const diagnostics = (compileResult.diagnostics ?? []) as TypstDiagnostic[];
-
+          let artifact: Uint8Array | undefined;
+          let diagnostics: TypstDiagnostic[];
           let syncAnchors: SyncAnchor[] | undefined = undefined;
-          if (type === 'compile-vector' && artifact && extractSyncAnchors) {
-            try {
-              const rawAnchors = await compiler.query({
-                mainFilePath: '/main.typ',
-                selector: '<redija-sync>',
-                field: 'value',
-              });
-              syncAnchors = normalizeSyncAnchors(rawAnchors);
-            } catch (syncErr) {
-              console.warn('[TypstSync] Falha ao consultar âncoras de sincronização:', syncErr);
-            }
+
+          if (type === 'compile-vector' && extractSyncAnchors) {
+            // Usa `runWithWorld` para compilar o vetor e consultar `<redija-sync>` no mesmo
+            // snapshot já compilado (evita também o bug de duplo `JSON.parse` em `compiler.query`
+            // no `@myriaddreamin/typst.ts@0.8.0-rc4`).
+            const worldResult = await compiler.runWithWorld(
+              { mainFilePath: '/main.typ' },
+              async (world) => {
+                const res = await world.vector({ diagnostics: 'full' });
+                let anchors: SyncAnchor[] | undefined;
+                if (res.result) {
+                  try {
+                    const rawAnchors = await world.query({
+                      selector: '<redija-sync>',
+                      field: 'value',
+                    });
+                    anchors = normalizeSyncAnchors(rawAnchors);
+                  } catch (syncErr) {
+                    console.warn('[TypstSync] Falha ao consultar âncoras de sincronização:', syncErr);
+                  }
+                }
+                return {
+                  result: res.result,
+                  diagnostics: (res.diagnostics ?? []) as TypstDiagnostic[],
+                  syncAnchors: anchors,
+                };
+              },
+            );
+            artifact = worldResult.result;
+            diagnostics = worldResult.diagnostics;
+            syncAnchors = worldResult.syncAnchors;
+          } else {
+            const compileResult = await compiler.compile({
+              mainFilePath: '/main.typ',
+              format,
+              diagnostics: 'full',
+            });
+            artifact = compileResult.result;
+            diagnostics = (compileResult.diagnostics ?? []) as TypstDiagnostic[];
           }
 
           const compileTimeMs = Math.round(performance.now() - start);
@@ -457,14 +480,16 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
               storeCompiledVectorArtifact(id, artifact);
             }
             try {
-              const renderer = await getRenderer();
-              pages = await renderer.runWithSession(
-                {
-                  format: 'vector',
-                  artifactContent: artifact,
-                },
-                async (session: RenderSession) => session.retrievePagesInfo(),
-              );
+              pages = await renderQueue.enqueue(async () => {
+                const renderer = await getRenderer();
+                return renderer.runWithSession(
+                  {
+                    format: 'vector',
+                    artifactContent: artifact,
+                  },
+                  async (session: RenderSession) => session.retrievePagesInfo(),
+                );
+              });
             } catch (pageErr) {
               console.warn('Erro ao obter metadados de páginas no compilador:', pageErr);
             }
@@ -517,7 +542,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
   if (data.type === 'get-pages-info') {
     const { id, artifact, artifactId } = data;
-    void (async () => {
+    void renderQueue.enqueue(async () => {
       try {
         const resolved = resolveVectorArtifact(artifact, artifactId);
         if (!resolved) {
@@ -541,7 +566,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         };
         self.postMessage(res);
       }
-    })();
+    });
     return;
   }
 
@@ -561,7 +586,11 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     } = data;
     latestRenderRequestId = id;
 
-    void (async () => {
+    void renderQueue.enqueue(async () => {
+      // Descarta imediatamente se já chegou um pedido mais recente ou cancelamento enquanto aguardava na fila
+      if (latestRenderRequestId !== id) {
+        return;
+      }
       try {
         const resolved = resolveVectorArtifact(artifact, artifactId);
         if (!resolved) {
@@ -654,6 +683,6 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           self.postMessage(doneMsg);
         }
       }
-    })();
+    });
   }
 };
