@@ -252,7 +252,13 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   };
 
   // Debounce da compilação quando o projeto muda (primeira compilação dispara rápido)
+  const latestProjectRef = useRef(project);
   useEffect(() => {
+    latestProjectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    const activeProject = latestProjectRef.current;
     const currentId = ++latestCompileId.current;
     const debounceMs = isInitializedRef.current ? 300 : 50;
     const timer = setTimeout(async () => {
@@ -263,7 +269,8 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
         let extraFiles: Record<string, string> | undefined = undefined;
         let packageArchives: Record<string, Uint8Array> | undefined = undefined;
         if (capabilities.effectiveType === 'universe_custom') {
-          const pkgId = project.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
+          const pkgId =
+            activeProject.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
           let pkgAssets = universeAssetsCacheRef.current.get(pkgId);
           if (!pkgAssets) {
             pkgAssets = await resolveProjectUniverseAssets(pkgId);
@@ -279,9 +286,9 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
 
         // Garante que ponteiros `redija-asset:<hash>` do formato ativo sejam resolvidos antes da compilação
         const compileTarget =
-          collectProjectAssetReferences(project, { scope: 'active' }).length > 0
-            ? await hydrateProjectAssets(project, { scope: 'active' })
-            : project;
+          collectProjectAssetReferences(activeProject, { scope: 'active' }).length > 0
+            ? await hydrateProjectAssets(activeProject, { scope: 'active' })
+            : activeProject;
         if (currentId !== latestCompileId.current) return;
 
         const files = generateTypstFiles(compileTarget, extraFiles, { includeSyncAnchors: true });
@@ -331,7 +338,17 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     }, debounceMs);
 
     return () => clearTimeout(timer);
-  }, [project, capabilities.effectiveType]);
+  }, [
+    project.id,
+    project.templateType,
+    project.institutionalTemplateSlug,
+    project.metadata,
+    project.blocks,
+    project.references,
+    project.templateConfig,
+    project.formats,
+    capabilities.effectiveType,
+  ]);
 
   const basePageWidthPx = isFullWidth || isCompact
     ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)

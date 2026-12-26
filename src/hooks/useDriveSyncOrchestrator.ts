@@ -426,20 +426,36 @@ export function useDriveSyncOrchestrator({
     performProjectDriveSyncRef.current = performProjectDriveSync;
   }, [performProjectDriveSync]);
 
-  // Agenda sincronização adaptativa (8s leve / 15s pesado, maxWait 60s) ao alterar o projeto
+  // Agenda sincronização adaptativa (8s leve / 15s pesado, maxWait 60s) ao alterar o projeto em O(1),
+  // adiando o cálculo de assinatura completa para o momento do flush em `performProjectDriveSync`.
+  const lastScheduledProjectRef = useRef<DocumentProject | null>(null);
   useEffect(() => {
     if (!isStorageReady || !isAuthenticated || !user || projectsCount === 0) return;
     if (project.canEdit === false) return;
     if (!project.isSharedWithMe && project.ownerEmail && project.ownerEmail !== user.email) return;
 
-    const knownFileId = project.driveFileId || driveFileIdByProjectIdRef.current[project.id];
-    const signature = getProjectContentSignature(project);
-    if (knownFileId && lastSyncedSignatureRef.current[project.id] === signature) {
+    const prev = lastScheduledProjectRef.current;
+    lastScheduledProjectRef.current = project;
+    if (prev === project) return;
+    // Ignora atualizações apenas de estado de sync sem alteração de conteúdo
+    if (
+      prev &&
+      prev.id === project.id &&
+      prev.blocks === project.blocks &&
+      prev.metadata === project.metadata &&
+      prev.references === project.references &&
+      prev.templateConfig === project.templateConfig &&
+      prev.formats === project.formats &&
+      prev.writingGoals === project.writingGoals &&
+      prev.journey === project.journey &&
+      prev.name === project.name
+    ) {
       return;
     }
 
-    const payloadBytes = new TextEncoder().encode(signature).byteLength;
-    schedulerRef.current?.markDirty(payloadBytes);
+    // Estimativa O(1) do porte do documento para escolher debounce leve (8s) vs pesado (15s)
+    const estimatedPayloadBytes = project.blocks.length * 1024 + project.references.length * 512;
+    schedulerRef.current?.markDirty(estimatedPayloadBytes);
   }, [project, isStorageReady, isAuthenticated, user, projectsCount]);
 
   // Flush imediato em visibilitychange (hidden), pagehide e Ctrl+S / Cmd+S

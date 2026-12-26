@@ -213,10 +213,23 @@ export const Editor = React.memo<EditorProps>(({
   const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
 
   const refIndexMapBlocks = referenceOrdering === 'citation_order' ? blocks : undefined;
-  const refIndexMap = useMemo(
-    () => getReferenceIndexMap(references, referenceOrdering, refIndexMapBlocks),
-    [references, referenceOrdering, refIndexMapBlocks],
-  );
+  const prevRefIndexMapRef = useRef<Map<string, number>>(new Map());
+  const refIndexMap = useMemo(() => {
+    const next = getReferenceIndexMap(references, referenceOrdering, refIndexMapBlocks);
+    const prev = prevRefIndexMapRef.current;
+    if (prev.size === next.size) {
+      let same = true;
+      for (const [k, v] of next.entries()) {
+        if (prev.get(k) !== v) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return prev;
+    }
+    prevRefIndexMapRef.current = next;
+    return next;
+  }, [references, referenceOrdering, refIndexMapBlocks]);
   const hasAnyImageBlock = useMemo(() => blocks.some((b) => b.type === 'image'), [blocks]);
   const referencedAssetHashes = useMemo(() => {
     const hashes = new Set<string>();

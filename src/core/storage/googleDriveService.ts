@@ -731,24 +731,40 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 
   const query = encodeURIComponent("name contains '.redija' and trashed = false");
   const fields = encodeURIComponent(
-    'files(id, name, modifiedTime, headRevisionId, ownedByMe, capabilities(canEdit), sharedWithMeTime, sharingUser, owners, appProperties)',
+    'nextPageToken, files(id, name, modifiedTime, headRevisionId, ownedByMe, capabilities(canEdit), sharedWithMeTime, sharingUser, owners, appProperties)',
   );
 
-  const response = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=modifiedTime desc`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    },
-  );
+  const allFiles: GoogleDriveApiFile[] = [];
+  let pageToken: string | undefined;
+  let pagesFetched = 0;
+  const MAX_PAGES = 20;
 
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.error?.message || 'Erro ao consultar projetos do Google Drive.');
-  }
+  do {
+    const pageParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const response = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=modifiedTime desc&pageSize=100${pageParam}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+    );
 
-  const data = await response.json();
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error?.message || 'Erro ao consultar projetos do Google Drive.');
+    }
 
-  const projectFiles = ((data.files || []) as GoogleDriveApiFile[]).filter(
+    const data = (await response.json()) as {
+      files?: GoogleDriveApiFile[];
+      nextPageToken?: string;
+    };
+    if (Array.isArray(data.files)) {
+      allFiles.push(...data.files);
+    }
+    pageToken = data.nextPageToken;
+    pagesFetched++;
+  } while (pageToken && pagesFetched < MAX_PAGES);
+
+  const projectFiles = allFiles.filter(
     (f) =>
       f.appProperties?.isRedijaCustomTemplates !== 'true' &&
       f.appProperties?.isRedijaReferenceLibrary !== 'true' &&

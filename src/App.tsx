@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { FileEdit, Loader2, PanelLeftOpen, PanelRightOpen } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { Sidebar } from '@/components/Sidebar';
@@ -25,13 +25,24 @@ import { JourneyModal } from '@/components/journey/JourneyModal';
 import { ShareAchievementCardModal } from '@/components/journey/ShareAchievementCardModal';
 import { BackupNoticeBanner } from '@/components/BackupNoticeBanner';
 import { LoginScreen } from '@/components/LoginScreen';
-import { DocsPage } from '@/components/docs/DocsPage';
-import { PublicReadPage } from '@/components/public/PublicReadPage';
-import { ModelsPublicPages } from '@/components/modelos/ModelsPublicPages';
-import { OpenSharedProjectScreen } from '@/components/collaboration/OpenSharedProjectScreen';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ImportProgressModal } from '@/components/import/ImportProgressModal';
 import { HelpAssistantModal } from '@/components/help/HelpAssistantModal';
+
+const DocsPage = lazy(() =>
+  import('@/components/docs/DocsPage').then((m) => ({ default: m.DocsPage })),
+);
+const PublicReadPage = lazy(() =>
+  import('@/components/public/PublicReadPage').then((m) => ({ default: m.PublicReadPage })),
+);
+const ModelsPublicPages = lazy(() =>
+  import('@/components/modelos/ModelsPublicPages').then((m) => ({ default: m.ModelsPublicPages })),
+);
+const OpenSharedProjectScreen = lazy(() =>
+  import('@/components/collaboration/OpenSharedProjectScreen').then((m) => ({
+    default: m.OpenSharedProjectScreen,
+  })),
+);
 import { IMPORT_ACCEPT } from '@/core/storage/documentImporter';
 import { PaneRestoreRail } from '@/components/ui/PaneRestoreRail';
 import { useGoogleAuth } from '@/core/auth/GoogleAuthContext';
@@ -934,71 +945,85 @@ export const App: React.FC = () => {
     e.preventDefault();
   };
 
+  const routeFallback = (
+    <div className="min-h-screen flex items-center justify-center bg-surface text-fg-muted">
+      <Loader2 className="w-6 h-6 animate-spin text-brand-700" aria-label="Carregando página" />
+    </div>
+  );
+
   if (route === 'open-shared') {
     return (
-      <OpenSharedProjectScreen
-        fileId={sharedFileId}
-        isAuthenticated={isAuthenticated}
-        isAuthLoading={isAuthLoading}
-        userEmail={user?.email}
-        onLogin={() => login(false)}
-        getValidAccessToken={getValidAccessToken}
-        onProjectLoaded={async (loaded) => {
-          const ownerToSave = user?.email ?? activeOwner;
-          const projectToSave: DocumentProject = {
-            ...loaded,
-            ownerEmail: loaded.ownerEmail || ownerToSave,
-          };
-          await saveProject(projectToSave, false);
-          const refreshed = await listProjects(ownerToSave);
-          setProjects(refreshed);
-          setProject(projectToSave);
-          openProjectRoute(projectToSave.id, { replace: true });
-          toast.success(
-            projectToSave.canEdit === false
-              ? `"${projectToSave.name}" aberto em modo somente leitura.`
-              : `"${projectToSave.name}" aberto para colaboração.`,
-          );
-        }}
-        onGoHome={() => goHomeRoute()}
-      />
+      <Suspense fallback={routeFallback}>
+        <OpenSharedProjectScreen
+          fileId={sharedFileId}
+          isAuthenticated={isAuthenticated}
+          isAuthLoading={isAuthLoading}
+          userEmail={user?.email}
+          onLogin={() => login(false)}
+          getValidAccessToken={getValidAccessToken}
+          onProjectLoaded={async (loaded) => {
+            const ownerToSave = user?.email ?? activeOwner;
+            const projectToSave: DocumentProject = {
+              ...loaded,
+              ownerEmail: loaded.ownerEmail || ownerToSave,
+            };
+            await saveProject(projectToSave, false);
+            const refreshed = await listProjects(ownerToSave);
+            setProjects(refreshed);
+            setProject(projectToSave);
+            openProjectRoute(projectToSave.id, { replace: true });
+            toast.success(
+              projectToSave.canEdit === false
+                ? `"${projectToSave.name}" aberto em modo somente leitura.`
+                : `"${projectToSave.name}" aberto para colaboração.`,
+            );
+          }}
+          onGoHome={() => goHomeRoute()}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'read') {
     return (
-      <PublicReadPage
-        fileId={readFileId}
-        isDark={darkMode}
-        onToggleDarkMode={toggleDarkMode}
-        onNavigateHome={() => navigateTo('/')}
-      />
+      <Suspense fallback={routeFallback}>
+        <PublicReadPage
+          fileId={readFileId}
+          isDark={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          onNavigateHome={() => navigateTo('/')}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'docs') {
     return (
-      <DocsPage
-        isDark={darkMode}
-        onToggleDarkMode={toggleDarkMode}
-        isSessionActive={isSessionActive}
-        initialSectionId={sectionId}
-        onNavigateApp={() => navigateTo('/')}
-      />
+      <Suspense fallback={routeFallback}>
+        <DocsPage
+          isDark={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          isSessionActive={isSessionActive}
+          initialSectionId={sectionId}
+          onNavigateApp={() => navigateTo('/')}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'modelos') {
     return (
-      <ModelsPublicPages
-        modelSlug={modelSlug}
-        darkMode={darkMode}
-        onToggleDarkMode={toggleDarkMode}
-        onNavigateHome={() => navigateTo('/')}
-        onNavigateDocs={() => navigateTo('/docs')}
-        onNavigateToModels={navigateToModels}
-        onUseModel={useModelRoute}
-      />
+      <Suspense fallback={routeFallback}>
+        <ModelsPublicPages
+          modelSlug={modelSlug}
+          darkMode={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          onNavigateHome={() => navigateTo('/')}
+          onNavigateDocs={() => navigateTo('/docs')}
+          onNavigateToModels={navigateToModels}
+          onUseModel={useModelRoute}
+        />
+      </Suspense>
     );
   }
 
