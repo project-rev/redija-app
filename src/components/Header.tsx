@@ -638,8 +638,8 @@ export const Header = React.memo<HeaderProps>(({
                     type="button"
                     onClick={() => setIsDownloadMenuOpen((prev) => !prev)}
                     className="touch-target flex items-center justify-center gap-1.5 p-1.5 md:px-2.5 text-sm font-medium rounded-lg bg-brand-700 text-white hover:bg-brand-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition-colors"
-                    title="Exportar e baixar trabalho (PDF, Word, ZIP ou Typst)"
-                    aria-label="Exportar e baixar trabalho"
+                    title="Exportar documento (PDF, Word, ZIP ou Typst)"
+                    aria-label="Exportar documento"
                     aria-expanded={isDownloadMenuOpen}
                     aria-controls={downloadMenuId}
                     aria-haspopup="menu"
