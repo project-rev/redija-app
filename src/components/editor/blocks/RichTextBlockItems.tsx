@@ -39,6 +39,9 @@ interface RichTextBlockItemsProps {
   onRemoveBlock: (id: string) => void;
   onChangeBlockType: (id: string, type: BlockType) => void;
   onOpenSlashMenu: (id: string) => void;
+  onSplitBlock?: (id: string, beforeHtml: string, afterHtml: string, nextType?: BlockType) => void;
+  onMergeWithPrevious?: (id: string, remainingHtml: string) => void;
+  onNavigateBlock?: (id: string, direction: 'up' | 'down') => void;
 }
 
 export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
@@ -60,6 +63,9 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
   onRemoveBlock,
   onChangeBlockType,
   onOpenSlashMenu,
+  onSplitBlock,
+  onMergeWithPrevious,
+  onNavigateBlock,
 }) => {
   if (block.type === 'paragraph') {
     const currentAlign: BlockAlignment = block.meta?.textAlign ?? 'inherit';
@@ -123,6 +129,19 @@ export const RichTextBlockItems = React.memo<RichTextBlockItemsProps>(({
           onEnter={() => onAddBlock(block.id, 'paragraph')}
           onBackspaceEmpty={() => onRemoveBlock(block.id)}
           onSlashCommand={() => onOpenSlashMenu(block.id)}
+          onSplitBlock={
+            onSplitBlock
+              ? (beforeHtml, afterHtml) => onSplitBlock(block.id, beforeHtml, afterHtml, 'paragraph')
+              : undefined
+          }
+          onMergeWithPrevious={
+            onMergeWithPrevious
+              ? (remainingHtml) => onMergeWithPrevious(block.id, remainingHtml)
+              : undefined
+          }
+          onNavigateBlock={
+            onNavigateBlock ? (dir) => onNavigateBlock(block.id, dir) : undefined
+          }
           placeholder='Escreva aqui. Use "/" para blocos ABNT, "@" para citar ou selecione o texto para formatar.'
           className={`text-sm leading-relaxed text-slate-800 ${alignTextClass}`}
         />

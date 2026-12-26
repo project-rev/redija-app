@@ -47,8 +47,14 @@ export const ALLOWED_INSTITUTION_LOGO_MIMES = [
 /**
  * Estima o tamanho real em bytes de uma Data URL (`data:image/...;base64,...`).
  */
-export function getDataUrlByteSize(dataUrl?: string | null): number {
+export function getDataUrlByteSize(
+  dataUrl?: string | null,
+  assetByteSizesByHash?: Record<string, number>,
+): number {
   if (!dataUrl) return 0;
+  if (assetByteSizesByHash && dataUrl in assetByteSizesByHash) {
+    return Math.max(0, assetByteSizesByHash[dataUrl]);
+  }
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx === -1) return new Blob([dataUrl]).size;
   const base64 = dataUrl.slice(commaIdx + 1);

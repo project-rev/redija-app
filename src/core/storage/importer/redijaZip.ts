@@ -59,21 +59,68 @@ export async function importFromRedijaZip(
     assetsByStem.set(assetStem(name), name);
   }
 
-  for (const block of project.blocks) {
-    if (block.type !== 'image' || block.meta?.imageDataUrl) continue;
-    // Nome exato: `img_b1` não pode pegar `img_b10.png` nem `img_b1_2.png` (subimagem)
-    const expectedStem = assetStem(getVirtualImagePath(block.id, 'x'));
-    const candidateAsset = assetsByStem.get(expectedStem);
-    if (!candidateAsset) continue;
-    const bytes = await zip.files[candidateAsset].async('uint8array');
+  const readAssetAsDataUrl = async (stem: string): Promise<string | undefined> => {
+    const candidate = assetsByStem.get(stem.toLowerCase());
+    if (!candidate) return undefined;
+    const bytes = await zip.files[candidate].async('uint8array');
     throwIfCancelled(signal);
-    const ext = candidateAsset.split('.').pop() || 'png';
-    block.meta = {
-      ...block.meta,
-      caption: block.meta?.caption || 'Figura importada',
-      source: block.meta?.source || 'do autor',
-      imageDataUrl: uint8ArrayToDataUrl(bytes, ext),
-    };
+    const ext = candidate.split('.').pop() || 'png';
+    return uint8ArrayToDataUrl(bytes, ext);
+  };
+
+  if (!project.metadata.institutionLogoDataUrl) {
+    const logoUrl = await readAssetAsDataUrl('logo_instituicao');
+    if (logoUrl) {
+      project.metadata = { ...project.metadata, institutionLogoDataUrl: logoUrl };
+    }
+  }
+
+  if (!project.metadata.coverBackgroundImageDataUrl) {
+    const coverBgUrl = await readAssetAsDataUrl('capa_fundo');
+    if (coverBgUrl) {
+      project.metadata = { ...project.metadata, coverBackgroundImageDataUrl: coverBgUrl };
+    }
+  }
+
+  const rehydrateBlocks = async (blocks: DocumentProject['blocks']) => {
+    for (const block of blocks) {
+      if (block.type !== 'image') continue;
+      if (!block.meta?.imageDataUrl) {
+        // Nome exato: `img_b1` não pode pegar `img_b10.png` nem `img_b1_2.png` (subimagem)
+        const expectedStem = assetStem(getVirtualImagePath(block.id, 'x'));
+        const dataUrl = await readAssetAsDataUrl(expectedStem);
+        if (dataUrl) {
+          block.meta = {
+            ...block.meta,
+            caption: block.meta?.caption || 'Figura importada',
+            source: block.meta?.source || 'do autor',
+            imageDataUrl: dataUrl,
+          };
+        }
+      }
+
+      if (block.meta?.subImages && block.meta.subImages.length > 0) {
+        const updatedSubImages = [...block.meta.subImages];
+        for (let idx = 0; idx < updatedSubImages.length; idx++) {
+          const sub = updatedSubImages[idx];
+          if (sub.dataUrl) continue;
+          const subStem = assetStem(getVirtualImagePath(`${block.id}_${idx + 2}`, 'x'));
+          const subUrl = await readAssetAsDataUrl(subStem);
+          if (subUrl) {
+            updatedSubImages[idx] = { ...sub, dataUrl: subUrl };
+          }
+        }
+        block.meta = { ...block.meta, subImages: updatedSubImages };
+      }
+    }
+  };
+
+  await rehydrateBlocks(project.blocks);
+  if (project.formats?.defense?.blocks) {
+    await rehydrateBlocks(project.formats.defense.blocks);
+  }
+  if (project.formats?.poster?.blocks) {
+    await rehydrateBlocks(project.formats.poster.blocks);
   }
 
   return project;

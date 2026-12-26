@@ -213,10 +213,23 @@ export const Editor = React.memo<EditorProps>(({
   const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
 
   const refIndexMapBlocks = referenceOrdering === 'citation_order' ? blocks : undefined;
-  const refIndexMap = useMemo(
-    () => getReferenceIndexMap(references, referenceOrdering, refIndexMapBlocks),
-    [references, referenceOrdering, refIndexMapBlocks],
-  );
+  const prevRefIndexMapRef = useRef<Map<string, number>>(new Map());
+  const refIndexMap = useMemo(() => {
+    const next = getReferenceIndexMap(references, referenceOrdering, refIndexMapBlocks);
+    const prev = prevRefIndexMapRef.current;
+    if (prev.size === next.size) {
+      let same = true;
+      for (const [k, v] of next.entries()) {
+        if (prev.get(k) !== v) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return prev;
+    }
+    prevRefIndexMapRef.current = next;
+    return next;
+  }, [references, referenceOrdering, refIndexMapBlocks]);
   const hasAnyImageBlock = useMemo(() => blocks.some((b) => b.type === 'image'), [blocks]);
   const referencedAssetHashes = useMemo(() => {
     const hashes = new Set<string>();
@@ -436,6 +449,76 @@ export const Editor = React.memo<EditorProps>(({
     },
     [addBlock],
   );
+
+  const splitBlock = useCallback(
+    (id: string, beforeHtml: string, afterHtml: string, nextType: BlockType = 'paragraph') => {
+      if (readOnlyRef.current) return;
+      const currentBlocks = blocksRef.current;
+      const index = currentBlocks.findIndex((b) => b.id === id);
+      if (index === -1) return;
+      const newId = crypto.randomUUID();
+      const newBlock: Block = {
+        id: newId,
+        type: nextType,
+        content: afterHtml,
+        meta: createDefaultMetaForType(nextType),
+      };
+      const next = [...currentBlocks];
+      next[index] = { ...next[index], content: beforeHtml };
+      next.splice(index + 1, 0, newBlock);
+      onChangeBlocksRef.current(next);
+      setActiveMenuBlockId(null);
+      setMenuSearch('');
+      setFocusedBlockId(newId);
+    },
+    [],
+  );
+
+  const mergeBlockWithPrevious = useCallback((id: string, remainingHtml: string) => {
+    if (readOnlyRef.current) return;
+    const currentBlocks = blocksRef.current;
+    const index = currentBlocks.findIndex((b) => b.id === id);
+    if (index <= 0) return;
+    const prev = currentBlocks[index - 1];
+    const mergeableTypes: BlockType[] = ['paragraph', 'bullet', 'numbered', 'quote_long'];
+    if (!mergeableTypes.includes(prev.type)) return;
+
+    const stripOuterP = (html: string) =>
+      html.trim().replace(/^<p>/i, '').replace(/<\/p>$/i, '');
+    const leftInner = stripOuterP(prev.content || '');
+    const rightInner = stripOuterP(remainingHtml || '');
+    const combined =
+      leftInner && rightInner
+        ? `<p>${leftInner}${rightInner}</p>`
+        : leftInner
+          ? `<p>${leftInner}</p>`
+          : rightInner
+            ? `<p>${rightInner}</p>`
+            : '';
+
+    const next = currentBlocks
+      .map((b, i) => (i === index - 1 ? { ...b, content: combined } : b))
+      .filter((b) => b.id !== id);
+    onChangeBlocksRef.current(next);
+    setFocusedBlockId(prev.id);
+  }, []);
+
+  const navigateAdjacentBlock = useCallback((id: string, direction: 'up' | 'down') => {
+    const currentBlocks = blocksRef.current;
+    const index = currentBlocks.findIndex((b) => b.id === id);
+    if (index === -1) return;
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    const target = currentBlocks[targetIndex];
+    if (!target) return;
+    setFocusedBlockId(target.id);
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-block-id="${target.id}"]`);
+      const focusable = row?.querySelector<HTMLElement>(
+        '.ProseMirror, textarea, input[type="text"]',
+      );
+      focusable?.focus();
+    });
+  }, []);
 
   const addNewSlide = () => {
     const titleId = crypto.randomUUID();
@@ -1607,6 +1690,9 @@ export const Editor = React.memo<EditorProps>(({
               onAddBelow={addBelowDefault}
               onAddParagraphBelow={addParagraphBelow}
               onAddBlock={addBlock}
+              onSplitBlock={splitBlock}
+              onMergeWithPrevious={mergeBlockWithPrevious}
+              onNavigateBlock={navigateAdjacentBlock}
               onToggleMenu={handleToggleMenu}
               onOpenSlashMenu={handleOpenSlashMenu}
               onChangeMenuSearch={setMenuSearch}

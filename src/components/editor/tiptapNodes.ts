@@ -48,7 +48,7 @@ export const HighlightMark = Mark.create({
             : '#fef08a';
           return {
             'data-bg': hex,
-            style: `background-color: ${hex}; border-radius: 2px; padding: 0 2px;`,
+            style: `background-color: ${hex}; color: #0f172a; border-radius: 2px; padding: 0 2px;`,
           };
         },
       },

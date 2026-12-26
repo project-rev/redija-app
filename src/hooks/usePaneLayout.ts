@@ -3,8 +3,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 export type ResizingPane = 'sidebar' | 'preview' | null;
 export type PaneId = 'sidebar' | 'editor' | 'preview';
 
-// Abaixo de 1280px os três painéis não cabem lado a lado com folga: usa abas.
-const COMPACT_MQ = '(max-width: 1279px)';
+// Abaixo de 960px usa abas; em notebooks 13" / tablets landscape permite Texto + PDF lado a lado.
+const COMPACT_MQ = '(max-width: 959px)';
 
 /** Largura mínima da área do editor no layout desktop. */
 export const MIN_EDITOR_WIDTH = 480;

@@ -610,8 +610,33 @@ export async function setProjectDriveTrashSync(
   await db.projects.put({ ...target, driveTrashSync });
 }
 
+/**
+ * Remove blobs órfãos de `db.projectAssets` que não são mais referenciados
+ * por nenhum projeto (ativo ou na lixeira), evitando crescimento indefinido do IndexedDB.
+ */
+export async function gcOrphanProjectAssets(): Promise<number> {
+  const allProjects = await db.projects.toArray();
+  const referenced = new Set<string>();
+  for (const proj of allProjects) {
+    for (const ref of collectProjectAssetReferences(proj, { scope: 'all' })) {
+      referenced.add(ref);
+    }
+  }
+
+  const allAssetKeys = await db.projectAssets.toCollection().primaryKeys();
+  const orphanKeys = (allAssetKeys as string[]).filter((key) => !referenced.has(key));
+  if (orphanKeys.length > 0) {
+    await db.projectAssets.bulkDelete(orphanKeys);
+    for (const key of orphanKeys) {
+      assetDataUrlCache.delete(key);
+    }
+  }
+  return orphanKeys.length;
+}
+
 export async function deleteProject(id: string): Promise<void> {
   await db.projects.delete(id);
+  await gcOrphanProjectAssets().catch(() => 0);
 }
 
 export async function loadInitialActiveProject(ownerEmail?: string | null): Promise<{

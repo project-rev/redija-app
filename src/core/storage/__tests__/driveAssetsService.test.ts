@@ -24,6 +24,7 @@ describe('driveAssetsService (Marco 6B)', () => {
     expect(resolveDriveAssetMode({}, { forceInline: true })).toBe('inline');
     expect(resolveDriveAssetMode({ isSharedWithMe: true })).toBe('inline');
     expect(resolveDriveAssetMode({ sharedBy: { email: 'colega@usp.br' } })).toBe('inline');
+    expect(resolveDriveAssetMode({ hasCollaborators: true })).toBe('inline');
     const mockPublicLink: PublicReadingLink = {
       pdfFileId: 'pub_pdf_1',
       allowRedijaDownload: false,

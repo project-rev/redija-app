@@ -252,7 +252,13 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
   };
 
   // Debounce da compilação quando o projeto muda (primeira compilação dispara rápido)
+  const latestProjectRef = useRef(project);
   useEffect(() => {
+    latestProjectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    const activeProject = latestProjectRef.current;
     const currentId = ++latestCompileId.current;
     const debounceMs = isInitializedRef.current ? 300 : 50;
     const timer = setTimeout(async () => {
@@ -263,7 +269,8 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
         let extraFiles: Record<string, string> | undefined = undefined;
         let packageArchives: Record<string, Uint8Array> | undefined = undefined;
         if (capabilities.effectiveType === 'universe_custom') {
-          const pkgId = project.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
+          const pkgId =
+            activeProject.templateConfig?.universePackage || '@preview/charged-ieee:0.1.4';
           let pkgAssets = universeAssetsCacheRef.current.get(pkgId);
           if (!pkgAssets) {
             pkgAssets = await resolveProjectUniverseAssets(pkgId);
@@ -279,9 +286,9 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
 
         // Garante que ponteiros `redija-asset:<hash>` do formato ativo sejam resolvidos antes da compilação
         const compileTarget =
-          collectProjectAssetReferences(project, { scope: 'active' }).length > 0
-            ? await hydrateProjectAssets(project, { scope: 'active' })
-            : project;
+          collectProjectAssetReferences(activeProject, { scope: 'active' }).length > 0
+            ? await hydrateProjectAssets(activeProject, { scope: 'active' })
+            : activeProject;
         if (currentId !== latestCompileId.current) return;
 
         const files = generateTypstFiles(compileTarget, extraFiles, { includeSyncAnchors: true });
@@ -331,7 +338,17 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
     }, debounceMs);
 
     return () => clearTimeout(timer);
-  }, [project, capabilities.effectiveType]);
+  }, [
+    project.id,
+    project.templateType,
+    project.institutionalTemplateSlug,
+    project.metadata,
+    project.blocks,
+    project.references,
+    project.templateConfig,
+    project.formats,
+    capabilities.effectiveType,
+  ]);
 
   const basePageWidthPx = isFullWidth || isCompact
     ? Math.min(680, typeof window !== 'undefined' ? Math.max(260, window.innerWidth - 48) : 680)
@@ -823,10 +840,20 @@ export const PdfPreview = React.memo<PdfPreviewProps>(({
 
       {/* Painel de Diagnósticos / Erros */}
       {(diagnostics.length > 0 || runtimeError) && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs text-red-800 space-y-1 shrink-0">
-          <div className="flex items-center gap-1.5 font-semibold text-red-900">
-            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-            <span>Atenção na compilação do documento</span>
+        <div
+          role="alert"
+          className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs text-red-800 space-y-1 shrink-0"
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold text-red-900">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <span>Atenção na compilação do documento</span>
+            </span>
+            {pages.length > 0 && (
+              <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                Prévia desatualizada
+              </span>
+            )}
           </div>
           {runtimeError && <p className="text-xs text-red-700">{runtimeError}</p>}
           {diagnostics.map((d, idx) => (

@@ -9,6 +9,7 @@ import {
   serializeRedijaPayload,
   type SerializeRedijaOptions,
 } from '@/core/collaboration/yjsDocument';
+import type { DriveAssetRef } from './driveAssetsService';
 
 const REDIJA_MIME_TYPE = 'application/json';
 
@@ -730,24 +731,40 @@ export async function listDriveProjects(accessToken: string): Promise<DriveProje
 
   const query = encodeURIComponent("name contains '.redija' and trashed = false");
   const fields = encodeURIComponent(
-    'files(id, name, modifiedTime, headRevisionId, ownedByMe, capabilities(canEdit), sharedWithMeTime, sharingUser, owners, appProperties)',
+    'nextPageToken, files(id, name, modifiedTime, headRevisionId, ownedByMe, capabilities(canEdit), sharedWithMeTime, sharingUser, owners, appProperties)',
   );
 
-  const response = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=modifiedTime desc`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    },
-  );
+  const allFiles: GoogleDriveApiFile[] = [];
+  let pageToken: string | undefined;
+  let pagesFetched = 0;
+  const MAX_PAGES = 20;
 
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.error?.message || 'Erro ao consultar projetos do Google Drive.');
-  }
+  do {
+    const pageParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const response = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=modifiedTime desc&pageSize=100${pageParam}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+    );
 
-  const data = await response.json();
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error?.message || 'Erro ao consultar projetos do Google Drive.');
+    }
 
-  const projectFiles = ((data.files || []) as GoogleDriveApiFile[]).filter(
+    const data = (await response.json()) as {
+      files?: GoogleDriveApiFile[];
+      nextPageToken?: string;
+    };
+    if (Array.isArray(data.files)) {
+      allFiles.push(...data.files);
+    }
+    pageToken = data.nextPageToken;
+    pagesFetched++;
+  } while (pageToken && pagesFetched < MAX_PAGES);
+
+  const projectFiles = allFiles.filter(
     (f) =>
       f.appProperties?.isRedijaCustomTemplates !== 'true' &&
       f.appProperties?.isRedijaReferenceLibrary !== 'true' &&
@@ -815,11 +832,14 @@ export async function listTrashedDriveProjectIds(accessToken: string): Promise<S
   );
 }
 
-export async function loadProjectFromDrive(
+export async function loadProjectWithAssetsFromDrive(
   fileId: string,
   accessToken: string,
   accessInfo?: DriveFileAccessInfo,
-): Promise<DocumentProject> {
+): Promise<{
+  project: DocumentProject;
+  externalAssets?: Record<string, DriveAssetRef>;
+}> {
   const response = await fetch(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
     {
@@ -840,7 +860,9 @@ export async function loadProjectFromDrive(
     typeof response.text === 'function'
       ? await response.text()
       : JSON.stringify(await response.json());
-  const { project: loadedProject } = parseRedijaPayload(rawText, { assignNewId: false });
+  const { project: loadedProject, externalAssets } = parseRedijaPayload(rawText, {
+    assignNewId: false,
+  });
 
   loadedProject.driveFileId = fileId;
   loadedProject.driveSyncedAt = new Date().toISOString();
@@ -853,7 +875,16 @@ export async function loadProjectFromDrive(
     }
   }
 
-  return loadedProject;
+  return { project: loadedProject, externalAssets };
+}
+
+export async function loadProjectFromDrive(
+  fileId: string,
+  accessToken: string,
+  accessInfo?: DriveFileAccessInfo,
+): Promise<DocumentProject> {
+  const { project } = await loadProjectWithAssetsFromDrive(fileId, accessToken, accessInfo);
+  return project;
 }
 
 async function setDriveFileTrashed(
@@ -1026,18 +1057,27 @@ export async function inviteCollaborator(
   return { openUrl };
 }
 
-export async function sendRedijaShareInviteEmail(payload: {
-  toEmail: string;
-  projectName: string;
-  openUrl: string;
-  role: 'writer' | 'reader';
-  inviterName?: string;
-  inviterEmail?: string;
-}): Promise<boolean> {
+export async function sendRedijaShareInviteEmail(
+  payload: {
+    toEmail: string;
+    projectName: string;
+    openUrl: string;
+    role: 'writer' | 'reader';
+    inviterName?: string;
+    inviterEmail?: string;
+  },
+  accessToken: string,
+): Promise<boolean> {
+  if (!accessToken || accessToken.startsWith('mock_dev_token')) {
+    return false;
+  }
   try {
     const res = await fetch('/api/share-invite', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
       body: JSON.stringify(payload),
     });
     return res.ok;

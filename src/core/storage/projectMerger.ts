@@ -201,7 +201,7 @@ export function mergeMetadata(local: DocumentMetadata, remote: DocumentMetadata)
   };
 }
 
-function mergeProjectJourney(
+export function mergeProjectJourney(
   local?: ProjectJourneyData,
   remote?: ProjectJourneyData,
 ): ProjectJourneyData | undefined {
@@ -244,7 +244,7 @@ function mergeProjectJourney(
   };
 }
 
-function mergeProjectFormats(
+export function mergeProjectFormats(
   local?: DocumentProject['formats'],
   remote?: DocumentProject['formats'],
 ): DocumentProject['formats'] | undefined {

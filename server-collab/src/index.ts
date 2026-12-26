@@ -34,9 +34,11 @@ const wss = new WebSocketServer({
   maxPayload: MAX_MESSAGE_BYTES,
 });
 
+const AUTH_TIMEOUT_MS = Number(process.env.AUTH_TIMEOUT_MS || 10_000);
+
 wss.on('connection', (ws, req) => {
   const origin = req.headers.origin;
-  if (ALLOWED_ORIGINS.length > 0 && origin && !ALLOWED_ORIGINS.includes(origin)) {
+  if (ALLOWED_ORIGINS.length > 0 && (!origin || !ALLOWED_ORIGINS.includes(origin))) {
     ws.close(4403, 'Origin not allowed');
     return;
   }
@@ -50,19 +52,41 @@ wss.on('connection', (ws, req) => {
   }
 
   let authenticatedPeer: Awaited<ReturnType<InMemoryCollabHub['authenticatePeer']>> = null;
+  let isAuthenticating = false;
+
+  const authTimer = setTimeout(() => {
+    if (!authenticatedPeer) {
+      ws.close(4401, 'Auth timeout');
+    }
+  }, AUTH_TIMEOUT_MS);
+  authTimer.unref?.();
 
   ws.on('message', async (raw) => {
     const text = typeof raw === 'string' ? raw : raw.toString('utf8');
     if (!authenticatedPeer) {
+      if (isAuthenticating) {
+        return;
+      }
+      isAuthenticating = true;
       try {
         const msg = JSON.parse(text) as CollabServerMessage;
         if (msg.type !== 'auth' || !msg.token) {
+          clearTimeout(authTimer);
           ws.close(4401, 'Auth required');
           return;
         }
-        authenticatedPeer = await hub.authenticatePeer(roomId, msg.senderId, msg.token, ws);
+        const peer = await hub.authenticatePeer(roomId, msg.senderId, msg.token, ws);
+        clearTimeout(authTimer);
+        if (ws.readyState !== 1) {
+          if (peer) hub.removePeer(roomId, peer);
+          return;
+        }
+        authenticatedPeer = peer;
       } catch {
+        clearTimeout(authTimer);
         ws.close(4401, 'Invalid auth payload');
+      } finally {
+        isAuthenticating = false;
       }
       return;
     }
@@ -71,6 +95,7 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
+    clearTimeout(authTimer);
     if (authenticatedPeer) {
       hub.removePeer(roomId, authenticatedPeer);
       authenticatedPeer = null;

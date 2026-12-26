@@ -481,6 +481,7 @@ export const TableGridBlockItem = React.memo<TableGridBlockItemProps>(({ block, 
                               e.currentTarget.blur();
                             }
                           }}
+                          aria-label={`Célula linha ${rIdx + 1}, coluna ${cIdx + 1}`}
                           placeholder="..."
                           className={`w-full bg-transparent focus:outline-none ${alignClass(getColAlign(cIdx))}`}
                         />
@@ -501,6 +502,7 @@ export const TableGridBlockItem = React.memo<TableGridBlockItemProps>(({ block, 
                   <td className="w-7 p-1 text-center border-l border-slate-100">
                     <button
                       type="button"
+                      tabIndex={-1}
                       onClick={() => handleDeleteRow(rIdx)}
                       title={`Excluir linha ${rIdx + 1}`}
                       aria-label={`Excluir linha ${rIdx + 1}`}

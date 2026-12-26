@@ -16,7 +16,8 @@ import {
   MAIN_FILE,
 } from './typstGenerator';
 import { exportToBibtex } from './abntLinter';
-import { serializeBackup } from '../storage/db';
+import { hydrateProjectAssets } from '../storage/db';
+import { serializeRedijaPayload } from '../collaboration/yjsDocument';
 
 export {
   buildDocxArchive,
@@ -117,12 +118,13 @@ Este pacote contém o código-fonte completo do seu trabalho acadêmico, incluin
  * do template selecionado, imagens reais na pasta `assets/`, BibTeX, cópia `.redija` e `README.md`.
  */
 export async function exportTypstProjectZip(project: DocumentProject): Promise<Blob> {
+  const hydratedProject = await hydrateProjectAssets(project, { scope: 'all' });
   const zip = new JSZip();
-  const capabilities = getTemplateCapabilities(project);
+  const capabilities = getTemplateCapabilities(hydratedProject);
   const templateFile = getTemplateFileName(capabilities.effectiveType);
 
   // 1. Arquivos fonte Typst
-  const files = generateTypstFiles(project);
+  const files = generateTypstFiles(hydratedProject);
   // Converte caminhos virtuais absolutos "/assets/..." e "/refs.bib" em relativos para portabilidade CLI
   const portableMainTyp = files[MAIN_FILE]
     .replace(/(image\(\s*["'])\/assets\//g, '$1assets/')
@@ -137,7 +139,7 @@ export async function exportTypstProjectZip(project: DocumentProject): Promise<B
   }
 
   // 2. Extrai imagens reais do projeto e salva na pasta assets/
-  const binaryAssets = extractBinaryAssets(project);
+  const binaryAssets = extractBinaryAssets(hydratedProject);
   const assetsFolder = zip.folder('assets');
   if (assetsFolder) {
     for (const [vPath, bytes] of Object.entries(binaryAssets)) {
@@ -151,11 +153,11 @@ export async function exportTypstProjectZip(project: DocumentProject): Promise<B
   if (files['refs.bib']) {
     zip.file('refs.bib', files['refs.bib']);
   }
-  if (project.references && project.references.length > 0) {
+  if (hydratedProject.references && hydratedProject.references.length > 0) {
     const ordered = getOrderedReferences(
-      project.references,
-      project.templateConfig?.referenceOrdering ?? 'alphabetical',
-      project.blocks,
+      hydratedProject.references,
+      hydratedProject.templateConfig?.referenceOrdering ?? 'alphabetical',
+      hydratedProject.blocks,
     );
     const bibtex = exportToBibtex(ordered);
     zip.file('referencias.bib', bibtex);
@@ -163,14 +165,14 @@ export async function exportTypstProjectZip(project: DocumentProject): Promise<B
 
   // 4. Cópia de segurança .redija para reabrir no RedijaApp a qualquer momento
   try {
-    const backupJson = serializeBackup(project);
-    zip.file(`${getCleanProjectSlug(project.name)}.redija`, backupJson);
+    const backupJson = serializeRedijaPayload(hydratedProject, { assetMode: 'inline' });
+    zip.file(`${getCleanProjectSlug(hydratedProject.name)}.redija`, backupJson);
   } catch (err) {
     console.warn('Erro ao incluir backup no pacote:', err);
   }
 
   // 5. Guia de instruções README.md
-  zip.file('README.md', generateReadme(project, templateFile, usesRefsBib));
+  zip.file('README.md', generateReadme(hydratedProject, templateFile, usesRefsBib));
 
   return await zip.generateAsync({
     type: 'blob',

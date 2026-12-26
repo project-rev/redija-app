@@ -14,6 +14,7 @@ import {
   deleteProject,
   getProject,
   getProjectAssetBlobs,
+  hydrateProjectAssets,
   listAllProjectsForOwner,
   listProjects,
   moveProjectToTrash,
@@ -57,7 +58,7 @@ import {
   getDriveFileAccessInfo,
   listDriveProjects,
   listTrashedDriveProjectIds,
-  loadProjectFromDrive,
+  loadProjectWithAssetsFromDrive,
   saveProjectPdfToDrive,
   saveProjectToDrive,
 } from '@/core/storage/googleDriveService';
@@ -331,6 +332,7 @@ export function useDriveSyncOrchestrator({
           assetMode: 'inline' | 'externalized';
           externalAssets?: Record<string, DriveAssetRef>;
         } = { assetMode: 'inline' };
+        let payloadProject = projectToSync;
 
         if (assetMode === 'externalized' && !token.startsWith('mock_dev_token')) {
           const refs = collectProjectAssetReferences(projectToSync);
@@ -344,10 +346,12 @@ export function useDriveSyncOrchestrator({
               externalAssets: uploadedRefs,
             };
           }
+        } else {
+          payloadProject = await hydrateProjectAssets(projectToSync, { scope: 'all' });
         }
 
         const { fileId, modifiedTime, headRevisionId, mergedProject } = await saveProjectToDrive(
-          projectToSync,
+          payloadProject,
           token,
           serializeOptions,
         );
@@ -422,20 +426,36 @@ export function useDriveSyncOrchestrator({
     performProjectDriveSyncRef.current = performProjectDriveSync;
   }, [performProjectDriveSync]);
 
-  // Agenda sincronização adaptativa (8s leve / 15s pesado, maxWait 60s) ao alterar o projeto
+  // Agenda sincronização adaptativa (8s leve / 15s pesado, maxWait 60s) ao alterar o projeto em O(1),
+  // adiando o cálculo de assinatura completa para o momento do flush em `performProjectDriveSync`.
+  const lastScheduledProjectRef = useRef<DocumentProject | null>(null);
   useEffect(() => {
     if (!isStorageReady || !isAuthenticated || !user || projectsCount === 0) return;
     if (project.canEdit === false) return;
     if (!project.isSharedWithMe && project.ownerEmail && project.ownerEmail !== user.email) return;
 
-    const knownFileId = project.driveFileId || driveFileIdByProjectIdRef.current[project.id];
-    const signature = getProjectContentSignature(project);
-    if (knownFileId && lastSyncedSignatureRef.current[project.id] === signature) {
+    const prev = lastScheduledProjectRef.current;
+    lastScheduledProjectRef.current = project;
+    if (prev === project) return;
+    // Ignora atualizações apenas de estado de sync sem alteração de conteúdo
+    if (
+      prev &&
+      prev.id === project.id &&
+      prev.blocks === project.blocks &&
+      prev.metadata === project.metadata &&
+      prev.references === project.references &&
+      prev.templateConfig === project.templateConfig &&
+      prev.formats === project.formats &&
+      prev.writingGoals === project.writingGoals &&
+      prev.journey === project.journey &&
+      prev.name === project.name
+    ) {
       return;
     }
 
-    const payloadBytes = new TextEncoder().encode(signature).byteLength;
-    schedulerRef.current?.markDirty(payloadBytes);
+    // Estimativa O(1) do porte do documento para escolher debounce leve (8s) vs pesado (15s)
+    const estimatedPayloadBytes = project.blocks.length * 1024 + project.references.length * 512;
+    schedulerRef.current?.markDirty(estimatedPayloadBytes);
   }, [project, isStorageReady, isAuthenticated, user, projectsCount]);
 
   // Flush imediato em visibilitychange (hidden), pagehide e Ctrl+S / Cmd+S
@@ -640,6 +660,7 @@ export function useDriveSyncOrchestrator({
         const currentProjects = allLocal.filter((p) => !p.deletedAt);
         const trashedLocal = allLocal.filter((p) => Boolean(p.deletedAt));
         const seenKeys = new Set<string>();
+        const mergedProjectIds = new Set<string>();
 
         for (const summary of driveSummaries) {
           if (tombstonedFileIds.has(summary.id) || trashPlan.skipFileIds.has(summary.id)) {
@@ -682,7 +703,16 @@ export function useDriveSyncOrchestrator({
               summary.canEdit !== (existsLocally.canEdit ?? true);
             if (remoteTime > localTime + 2000 || revisionChanged || permChanged) {
               try {
-                const remoteLoaded = await loadProjectFromDrive(summary.id, token);
+                const { project: rawRemoteLoaded, externalAssets } =
+                  await loadProjectWithAssetsFromDrive(summary.id, token);
+                const remoteLoaded = await hydrateExternalDriveAssets(
+                  rawRemoteLoaded,
+                  externalAssets,
+                  token,
+                );
+                if (externalAssets) {
+                  driveExternalAssetsByProjectIdRef.current[remoteLoaded.id] = externalAssets;
+                }
                 remoteLoaded.ownerEmail = user.email;
                 remoteLoaded.isSharedWithMe = summary.isSharedWithMe;
                 if (summary.sharedBy) remoteLoaded.sharedBy = summary.sharedBy;
@@ -693,6 +723,7 @@ export function useDriveSyncOrchestrator({
                 const hydratedLocal = (await getProject(existsLocally.id)) ?? existsLocally;
                 const { mergedProject } = mergeCollaborativeProjects(hydratedLocal, remoteLoaded);
                 await saveProject(mergedProject, false);
+                mergedProjectIds.add(mergedProject.id);
                 hasNewOrUpdated = true;
               } catch (err) {
                 console.warn(`Erro ao mesclar alterações do Drive para ${summary.name}:`, err);
@@ -790,8 +821,14 @@ export function useDriveSyncOrchestrator({
           setProjects(all);
           const currentActive = activeProjectRef.current;
           const activeUpdated = all.find((p) => p.id === currentActive.id);
-          if (activeUpdated && activeUpdated.driveFileId !== currentActive.driveFileId) {
+          if (
+            activeUpdated &&
+            (activeUpdated.driveFileId !== currentActive.driveFileId ||
+              mergedProjectIds.has(currentActive.id))
+          ) {
             const hydratedActive = (await getProject(activeUpdated.id)) ?? activeUpdated;
+            lastSyncedSignatureRef.current[hydratedActive.id] =
+              getProjectContentSignature(hydratedActive);
             setProject(hydratedActive);
           }
         }

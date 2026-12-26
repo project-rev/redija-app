@@ -55,7 +55,7 @@ const LATEX_COMMA_LIST_COMMANDS = new Set([
 ]);
 
 const LATEX_FILE_COMMANDS =
-  /\\(input|include|includeonly|subfile|import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom|InputIfFileExists|IfFileExists|lstinputlisting|verbatiminput|inputminted|VerbatimInput|includegraphics|bibliography|addbibresource|usepackage|RequirePackage|LoadClass|LoadClassWithOptions|documentclass)(?![a-zA-Z@])\s*(\[[^\]]*\])?\s*(\{[^}]*\}|\S+)?(?:\s*(\{[^}]*\}))?/g;
+  /\\(input|include|includeonly|subfile|import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom|InputIfFileExists|IfFileExists|lstinputlisting|verbatiminput|inputminted|VerbatimInput|includegraphics|graphicspath|bibliography|addbibresource|usepackage|RequirePackage|LoadClass|LoadClassWithOptions|documentclass)(?![a-zA-Z@])\s*(\[[^\]]*\])?\s*(\{[^}]*\}|\S+)?(?:\s*(\{[^}]*\}))?/g;
 
 /**
  * Lista referências a arquivos em LaTeX que poderiam ler algo fora do projeto enviado

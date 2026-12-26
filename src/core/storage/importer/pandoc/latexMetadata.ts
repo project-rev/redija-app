@@ -46,12 +46,40 @@ const COURSE_LINE = /^(?:curso|programa\s+de\s+p[óo]s|bacharelado|licenciatura)
 /** Marcador interno de quebra de linha (caractere de uso privado, nunca presente no texto). */
 const BREAK = '';
 
+const LATEX_ACCENT_MAP: Record<string, Record<string, string>> = {
+  "'": { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', y: 'ý', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú', Y: 'Ý', c: 'ć', C: 'Ć' },
+  '`': { a: 'à', e: 'è', i: 'ì', o: 'ò', u: 'ù', A: 'À', E: 'È', I: 'Ì', O: 'Ò', U: 'Ù' },
+  '^': { a: 'â', e: 'ê', i: 'î', o: 'ô', u: 'û', A: 'Â', E: 'Ê', I: 'Î', O: 'Ô', U: 'Û' },
+  '~': { a: 'ã', o: 'õ', n: 'ñ', A: 'Ã', O: 'Õ', N: 'Ñ' },
+  '"': { a: 'ä', e: 'ë', i: 'ï', o: 'ö', u: 'ü', A: 'Ä', E: 'Ë', I: 'Ï', O: 'Ö', U: 'Ü' },
+  c: { c: 'ç', C: 'Ç' },
+};
+
+function decodeLatexAccents(text: string): string {
+  return text
+    .replace(/\\(['`^~"])\s*\{?\\?([a-zA-Z])\}?/g, (match, acc: string, ch: string) => {
+      const normalized = ch === 'i' ? 'i' : ch;
+      return LATEX_ACCENT_MAP[acc]?.[normalized] ?? match;
+    })
+    .replace(/\\c\s*\{([cC])\}/g, (_match, ch: string) => LATEX_ACCENT_MAP.c[ch] ?? ch)
+    .replace(/\\c\s+([cC])\b/g, (_match, ch: string) => LATEX_ACCENT_MAP.c[ch] ?? ch);
+}
+
 /** Remove marcação LaTeX simples de um texto de metadado. `\\` e `\par` viram `lineSep`. */
 export function cleanLatex(text: string, lineSep = ', '): string {
-  return text
+  let cleaned = decodeLatexAccents(text)
     .replace(/%.*$/gm, '')
-    .replace(/\\(?:par\b|newline\b|\\)\s*/g, BREAK)
-    .replace(/\\(?:textbf|textit|emph|textsc|textrm|MakeUppercase|uppercase)\s*\{([^{}]*)\}/g, '$1')
+    .replace(/\\(?:par\b|newline\b|\\)\s*/g, BREAK);
+
+  // Desembrulha comandos de formatação aninhados (até 3 níveis)
+  for (let i = 0; i < 3; i++) {
+    cleaned = cleaned.replace(
+      /\\(?:textbf|textit|emph|textsc|textrm|MakeUppercase|uppercase)\s*\{([^{}]*)\}/g,
+      '$1',
+    );
+  }
+
+  return cleaned
     .replace(/\\([&%#_$])/g, '$1')
     .replace(/~/g, ' ')
     .replace(/\\[a-zA-Z]+\*?(\[[^\]]*\])?/g, '')

@@ -51,6 +51,7 @@ interface CustomizerStructureTabProps {
   onCoverBgUpload?: (file: File) => void;
   onReplaceCoverBgDataUrl?: (dataUrl: string) => void;
   onRemoveCoverBg?: () => void;
+  defaultLogoHeightCm?: number;
 }
 
 export const CustomizerStructureTab: React.FC<CustomizerStructureTabProps> = ({
@@ -64,6 +65,7 @@ export const CustomizerStructureTab: React.FC<CustomizerStructureTabProps> = ({
   onCoverBgUpload,
   onReplaceCoverBgDataUrl,
   onRemoveCoverBg,
+  defaultLogoHeightCm,
 }) => {
   const showPreTextualStructureToggles = scope?.showPreTextualStructureToggles !== false;
   const showPosterSettings = Boolean(scope?.showPosterSettings);
@@ -71,7 +73,9 @@ export const CustomizerStructureTab: React.FC<CustomizerStructureTabProps> = ({
   const [editingTarget, setEditingTarget] = useState<'logo' | 'coverBg' | null>(null);
   const [showPreOrder, setShowPreOrder] = useState(false);
 
-  const logoHeightCm = config.coverLogoHeightCm ?? (showPosterSettings ? 6 : showPresentationSettings ? 1.5 : 2.2);
+  const logoHeightCm =
+    config.coverLogoHeightCm ??
+    (showPosterSettings ? 6 : showPresentationSettings ? 1.5 : (defaultLogoHeightCm ?? 2.4));
   const logoPos = config.coverLogoPosition ?? 'top';
   const logoAlign: HorizontalAlign = config.coverLogoAlign ?? 'center';
   const natureWidthPct = config.titlePageNatureWidthPct ?? 50;
